@@ -65,6 +65,7 @@ describe("portal API rate-limit policies", () => {
       request_github_access: { limit: 10, windowSeconds: 3600 },
       publish_app_to_azure: { limit: 6, windowSeconds: 3600 },
       repair_publishing_setup: { limit: 3, windowSeconds: 3600 },
+      add_app_database: { limit: 3, windowSeconds: 3600 },
       retry_publish: { limit: 6, windowSeconds: 3600 },
       set_app_environment: { limit: 10, windowSeconds: 3600 },
       set_my_github_username: { limit: 10, windowSeconds: 3600 },

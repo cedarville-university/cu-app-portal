@@ -369,6 +369,7 @@ describe("portal MCP route authentication", () => {
       "publish_app_to_azure",
       "get_publish_status",
       "repair_publishing_setup",
+      "add_app_database",
       "retry_publish",
       "get_app_environment",
       "set_app_environment",

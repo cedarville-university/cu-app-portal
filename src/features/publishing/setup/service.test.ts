@@ -226,6 +226,17 @@ function createDeps(
 }
 
 describe("publishing setup service", () => {
+  it("retains the new database target if later web app repair fails", async () => {
+    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...noFeatureAppRequest,
+      submittedConfig: { ...noFeatureAppRequest.submittedConfig, databaseProvider: "postgresql" } } as never);
+    const deps = createDeps();
+    deps.arm.putWebApp.mockRejectedValue(new Error("web app unavailable"));
+    await expect(repairPublishingSetup("req_123", deps)).rejects.toThrow();
+    expect(prisma.appRequest.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ azurePostgresServer: deps.config.postgresServer,
+        azureDatabaseName: expect.stringMatching(/^db_/) }),
+    }));
+  });
   it("retains PostgreSQL cleanup details when MCP enrollment blocks repair", async () => {
     vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({...noFeatureAppRequest,template:{slug:"mcp-server"},submittedConfig:{databaseProvider:"postgresql",entraLogin:true}} as never);
     const deps=createDeps({ensureMcpIdentity:vi.fn().mockRejectedValue(new Error("enrollment required"))});
@@ -1149,7 +1160,7 @@ describe("publishing setup service", () => {
     ).rejects.toThrow(/no longer current/i);
 
     expect(deps.arm.putWebApp).toHaveBeenCalledTimes(1);
-    expect(prisma.appRequest.updateMany).toHaveBeenNthCalledWith(2, {
+    expect(prisma.appRequest.updateMany).toHaveBeenNthCalledWith(3, {
       where: {
         id: "req_123",
         publishingSetupStatus: "REPAIRING",

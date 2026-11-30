@@ -1,5 +1,9 @@
 # CU Launch Setup
 
+## Database addition through MCP
+
+The CU Launch plugin supports `add_app_database` for existing managed apps. No new schema migration or UI is required. The tool uses the existing Azure PostgreSQL, Key Vault, and publishing setup identities and permissions. Its dedicated limit defaults to three calls per actor per hour; `PORTAL_MCP_RATE_DATABASE_MAX` may only lower that limit. Deploy the portal and refresh MCP metadata plus workspace plugin source version `1.0.7+codex.20261130` to expose the capability. See [tool behavior and rollout checks](codex-workspace-plugin.md#add-a-database-to-an-existing-app).
+
 The advanced MCP template uses per-server delegated Entra resources rather than the shared browser-login registration. It remains disabled pending a live pilot. See [MCP setup](mcp-servers.md#identity-and-operator-setup) for guarded `AZURE_PUBLISH_MCP_AUTOMATION_ENABLED` and `AZURE_PUBLISH_MCP_CLIENT_IDS` operator settings. Apply migration `20261116160000_add_app_mcp_configuration` before this portal/worker version.
 
 ## Optional GitHub profile step after UI sign-in

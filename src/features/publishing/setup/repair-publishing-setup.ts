@@ -16,6 +16,7 @@ import { getPublishingSetupRepairEligibility } from "@/features/publishing/eligi
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { repairPublishingSetup } from "./service";
+import { databaseAdditionConfig } from "./database-addition";
 
 const SETUP_REPAIR_FAILURE_SUMMARY =
   "Publishing setup could not be completed. Share the support reference with the portal support team.";
@@ -27,6 +28,10 @@ type RepairableAppRequest = {
   publishStatus: PublishStatus;
   publishingSetupStatus: PublishingSetupStatus;
   publishingSetupErrorSummary: string | null;
+  template: { slug: string };
+  submittedConfig: Prisma.JsonValue;
+  updatedAt: Date;
+  azureDatabaseName: string | null;
   repositoryImport: {
     preparationStatus: RepositoryPreparationStatus;
   } | null;
@@ -92,7 +97,7 @@ async function loadAccessibleAppRequest(
         input.actorUserId,
         actorIsAdmin,
       ),
-      include: { repositoryImport: true },
+      include: { repositoryImport: true, template: { select: { slug: true } } },
     });
   } catch {
     throw new PortalApiError(
@@ -169,6 +174,7 @@ async function restoreClaimAfterAuthorizationLoss(
   appRequest: RepairableAppRequest,
   attemptClaimedAt: Date,
   dependencies: RepairPublishingSetupDependencies,
+  restoreConfig: boolean,
 ) {
   await dependencies.prisma.appRequest.updateMany({
     where: {
@@ -179,6 +185,7 @@ async function restoreClaimAfterAuthorizationLoss(
     data: {
       publishingSetupStatus: appRequest.publishingSetupStatus,
       publishingSetupErrorSummary: appRequest.publishingSetupErrorSummary,
+      ...(restoreConfig ? { submittedConfig: appRequest.submittedConfig as Prisma.InputJsonObject } : {}),
     },
   });
 }
@@ -187,8 +194,32 @@ export async function repairPublishingSetupForActor(
   input: RepairPublishingSetupInput,
   dependencies: RepairPublishingSetupDependencies = defaultDependencies,
 ): Promise<{ status: PublishingSetupStatus }> {
+  return runSetupRepairForActor(input, dependencies, false);
+}
+
+export async function addAppDatabaseForActor(
+  input: RepairPublishingSetupInput,
+  dependencies: RepairPublishingSetupDependencies = defaultDependencies,
+): Promise<{ status: PublishingSetupStatus }> {
+  return runSetupRepairForActor(input, dependencies, true);
+}
+
+async function runSetupRepairForActor(
+  input: RepairPublishingSetupInput,
+  dependencies: RepairPublishingSetupDependencies,
+  addDatabase: boolean,
+): Promise<{ status: PublishingSetupStatus }> {
   const appRequest = await loadAccessibleAppRequest(input, dependencies);
-  requireRepairEligibility(appRequest, dependencies);
+  const addition = addDatabase ? databaseAdditionConfig(appRequest) : null;
+  // Adding a database is also valid after first-time setup completed but before
+  // first publish. Ordinary repair keeps its existing eligibility behavior.
+  requireRepairEligibility(addition && appRequest.publishStatus === "NOT_STARTED" &&
+    appRequest.publishingSetupStatus === "READY"
+    ? { ...appRequest, publishingSetupStatus: "NOT_CHECKED" } : appRequest, dependencies);
+  if (addition?.alreadySelected && appRequest.azureDatabaseName && appRequest.publishingSetupStatus === "READY") {
+    return { status: "READY" };
+  }
+  const unconfirmedStatus = addition ? "NEEDS_REPAIR" : appRequest.publishingSetupStatus;
 
   const attemptClaimedAt = new Date();
   const claimed = await dependencies.prisma.appRequest.updateMany({
@@ -198,6 +229,7 @@ export async function repairPublishingSetupForActor(
       repositoryStatus: "READY",
       publishStatus: appRequest.publishStatus,
       publishingSetupStatus: appRequest.publishingSetupStatus,
+      ...(addition ? { updatedAt: appRequest.updatedAt } : {}),
       ...(appRequest.sourceOfTruth === "IMPORTED_REPOSITORY"
         ? {
             repositoryImport: {
@@ -210,6 +242,7 @@ export async function repairPublishingSetupForActor(
       publishingSetupStatus: "REPAIRING",
       publishingSetupErrorSummary: null,
       updatedAt: attemptClaimedAt,
+      ...(addition ? { submittedConfig: addition.config } : {}),
     },
   });
 
@@ -225,6 +258,7 @@ export async function repairPublishingSetupForActor(
       requestId: input.requestId,
       actorUserId: input.actorUserId,
       source: input.source,
+      ...(addition ? { databaseProvider: "postgresql" } : {}),
       ...(input.portalOperation && input.idempotencyKey
         ? {
             operation: input.portalOperation,
@@ -249,6 +283,7 @@ export async function repairPublishingSetupForActor(
       appRequest,
       attemptClaimedAt,
       dependencies,
+      Boolean(addition),
     );
     throw error;
   }
@@ -264,7 +299,7 @@ export async function repairPublishingSetupForActor(
 
     const status = await readRepairStatus(
       input.requestId,
-      appRequest.publishingSetupStatus,
+      unconfirmedStatus,
       dependencies,
     );
     if (status === "BLOCKED") {
@@ -280,7 +315,7 @@ export async function repairPublishingSetupForActor(
       return {
         status: await readRepairStatus(
           input.requestId,
-          appRequest.publishingSetupStatus,
+          unconfirmedStatus,
           dependencies,
         ),
       };
@@ -310,7 +345,7 @@ export async function repairPublishingSetupForActor(
     if (failed.count !== 1) {
       const status = await readRepairStatus(
         input.requestId,
-        appRequest.publishingSetupStatus,
+        unconfirmedStatus,
         dependencies,
       );
       if (status === "BLOCKED") {

@@ -1316,7 +1316,15 @@ export async function repairPublishingSetup(
         databaseName: names.databaseName,
         tags,
       });
-      if (appRequest.template.slug === "mcp-server") await persistRepairAppRequestWrite({appRequestId,db,claimedRepairAttempt,preserveAttemptIdentity:true,data:{azureResourceGroup:deps.config.resourceGroup,azurePostgresServer:deps.config.postgresServer,azureDatabaseName:names.databaseName}});
+      // Keep the target for cleanup and retry even if a later setup step fails.
+      await persistRepairAppRequestWrite({
+        appRequestId, db, claimedRepairAttempt, preserveAttemptIdentity: true,
+        data: {
+          azureResourceGroup: deps.config.resourceGroup,
+          azurePostgresServer: deps.config.postgresServer,
+          azureDatabaseName: names.databaseName,
+        },
+      });
     }
 
     repairStep = "azure_resource_access";

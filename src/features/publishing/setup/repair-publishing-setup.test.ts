@@ -11,6 +11,7 @@ import {
 import type { QueuePublishDependencies } from "../queue-publish";
 import { retryPublishForActor } from "../retry-publish";
 import {
+  addAppDatabaseForActor,
   repairPublishingSetupForActor,
   type RepairPublishingSetupDependencies,
 } from "./repair-publishing-setup";
@@ -23,6 +24,10 @@ const repairableRequest = {
   publishingSetupStatus: "NEEDS_REPAIR" as const,
   publishingSetupErrorSummary: "Previous safe summary.",
   repositoryImport: null,
+  template: { slug: "web-app" },
+  submittedConfig: { databaseProvider: "none", entraLogin: true, description: "Preserve me" },
+  updatedAt: new Date("2026-11-30T12:00:00Z"),
+  azureDatabaseName: null,
 };
 
 function createDependencies(): RepairPublishingSetupDependencies {
@@ -44,6 +49,156 @@ function createDependencies(): RepairPublishingSetupDependencies {
     recordAuditEvent: vi.fn(recordAuditEvent).mockResolvedValue(undefined),
   } as unknown as RepairPublishingSetupDependencies;
 }
+
+describe("addAppDatabaseForActor", () => {
+  const input = { requestId: "request-123", actorUserId: "owner-123", source: "codex-mcp" as const,
+    portalOperation: "add_app_database", idempotencyKey: "53b6240b-2f6f-4ab8-bf70-3458b861bf3f" };
+
+  it.each([["owner", false], ["collaborator", false], ["admin", true]] as const)(
+    "checks current app permissions for %s", async (actorUserId, isAdmin) => {
+      const deps = createDependencies();
+      vi.mocked(deps.userHasAdminRole).mockResolvedValue(isAdmin);
+      await addAppDatabaseForActor({ ...input, actorUserId }, deps);
+      expect(deps.appAccessWhere).toHaveBeenLastCalledWith(input.requestId, actorUserId, isAdmin);
+      const authorize = vi.mocked(deps.repairPublishingSetup).mock.calls[0][2]!.authorizeProviderMutation!;
+      vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValueOnce(null);
+      await expect(authorize()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+  it.each(["QUEUED", "PROVISIONING", "DEPLOYING", "DELETED"] as const)("blocks additions during %s publishing", async (publishStatus) => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest, publishStatus });
+    await expect(addAppDatabaseForActor(input, deps)).rejects.toMatchObject({ code: "ACTION_REQUIRED" });
+    expect(deps.prisma.appRequest.updateMany).not.toHaveBeenCalled();
+    expect(deps.repairPublishingSetup).not.toHaveBeenCalled();
+  });
+
+  it("atomically saves PostgreSQL with the setup claim and preserves the other choices", async () => {
+    const deps = createDependencies();
+    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY" });
+    expect(deps.prisma.appRequest.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: expect.objectContaining({ updatedAt: repairableRequest.updatedAt, publishingSetupStatus: "NEEDS_REPAIR" }),
+      data: expect.objectContaining({ publishingSetupStatus: "REPAIRING", submittedConfig: {
+        ...repairableRequest.submittedConfig, databaseProvider: "postgresql",
+      } }),
+    }));
+    expect(deps.repairPublishingSetup).toHaveBeenCalledWith(input.requestId, undefined,
+      expect.objectContaining({ statusAlreadyClaimed: true, authorizeProviderMutation: expect.any(Function) }));
+    expect(deps.recordAuditEvent).toHaveBeenCalledWith("PUBLISHING_SETUP_REPAIR_REQUESTED",
+      expect.objectContaining({ operation: "add_app_database", databaseProvider: "postgresql" }));
+  });
+
+  it("adds to an unpublished app whose previous setup was already READY", async () => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
+      publishingSetupStatus: "READY", publishStatus: "NOT_STARTED" });
+    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY" });
+    expect(deps.repairPublishingSetup).toHaveBeenCalledOnce();
+  });
+
+  it("keeps imported feature choices consistent while preserving authentication and runtime", async () => {
+    const deps = createDependencies();
+    const submittedConfig = { ...repairableRequest.submittedConfig, entraLogin: false,
+      importFeatures: { databaseProvider: "none", entraLogin: false },
+      importRuntime: { framework: "express" } };
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
+      sourceOfTruth: "IMPORTED_REPOSITORY", submittedConfig,
+      repositoryImport: { preparationStatus: "COMMITTED" } });
+    await addAppDatabaseForActor(input, deps);
+    expect(deps.prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ repositoryImport: { is: { preparationStatus: "COMMITTED" } } }),
+      data: expect.objectContaining({ submittedConfig: { ...submittedConfig, databaseProvider: "postgresql",
+        importFeatures: { databaseProvider: "postgresql", entraLogin: false } } }),
+    }));
+  });
+
+  it("persists explicit imported feature choices for legacy imports so later preparation retains PostgreSQL", async () => {
+    const deps = createDependencies();
+    const submittedConfig = { databaseProvider: "none", entraLogin: false, importRuntime: { framework: "express" } };
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
+      sourceOfTruth: "IMPORTED_REPOSITORY", submittedConfig,
+      repositoryImport: { preparationStatus: "COMMITTED" } });
+    await addAppDatabaseForActor(input, deps);
+    expect(deps.prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ submittedConfig: { ...submittedConfig, databaseProvider: "postgresql",
+        importFeatures: { databaseProvider: "postgresql", entraLogin: false } } }),
+    }));
+  });
+
+  it("does not reuse old READY status when the new setup status cannot be read", async () => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
+      publishingSetupStatus: "READY", publishStatus: "SUCCEEDED" });
+    vi.mocked(deps.prisma.appRequest.findUnique).mockRejectedValue(new Error("database unavailable"));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "NEEDS_REPAIR" });
+    } finally { errorLog.mockRestore(); }
+  });
+
+  it.each(["http-server", "unknown"])("rejects unsupported imported %s before writing", async (framework) => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
+      sourceOfTruth: "IMPORTED_REPOSITORY", repositoryImport: { preparationStatus: "COMMITTED" },
+      submittedConfig: { databaseProvider: "none", importRuntime: { framework } } });
+    await expect(addAppDatabaseForActor(input, deps)).rejects.toMatchObject({ code: "ACTION_REQUIRED" });
+    expect(deps.prisma.appRequest.updateMany).not.toHaveBeenCalled();
+    expect(deps.repairPublishingSetup).not.toHaveBeenCalled();
+  });
+
+  it("returns ready without reconfiguring an existing ready database", async () => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
+      publishingSetupStatus: "READY", azureDatabaseName: "db_existing",
+      submittedConfig: { databaseProvider: "postgresql" } });
+    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY" });
+    expect(deps.prisma.appRequest.updateMany).not.toHaveBeenCalled();
+    expect(deps.repairPublishingSetup).not.toHaveBeenCalled();
+  });
+
+  it.each(["CHECKING", "REPAIRING"] as const)("rejects busy %s setup", async (publishingSetupStatus) => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest, publishingSetupStatus });
+    await expect(addAppDatabaseForActor(input, deps)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(deps.prisma.appRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects stale configuration claims before provider calls", async () => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.updateMany).mockResolvedValue({ count: 0 });
+    await expect(addAppDatabaseForActor(input, deps)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(deps.repairPublishingSetup).not.toHaveBeenCalled();
+  });
+
+  it("returns quiet not-found without mutations", async () => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue(null);
+    await expect(addAppDatabaseForActor(input, deps)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(deps.prisma.appRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("retains enabled configuration after a provider failure for a safe later repair", async () => {
+    const deps = createDependencies();
+    vi.mocked(deps.repairPublishingSetup).mockRejectedValue(new Error("private provider failure"));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "NEEDS_REPAIR" });
+      expect(deps.prisma.appRequest.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        data: { publishingSetupStatus: "NEEDS_REPAIR", publishingSetupErrorSummary: expect.any(String) },
+      }));
+    } finally { errorLog.mockRestore(); }
+  });
+
+  it("restores the saved choices if authorization is lost before provider work", async () => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValueOnce(repairableRequest).mockResolvedValueOnce(null);
+    await expect(addAppDatabaseForActor(input, deps)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(deps.prisma.appRequest.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ submittedConfig: repairableRequest.submittedConfig }),
+    }));
+    expect(deps.repairPublishingSetup).not.toHaveBeenCalled();
+  });
+});
 
 describe("repairPublishingSetupForActor", () => {
   let dependencies: RepairPublishingSetupDependencies;
