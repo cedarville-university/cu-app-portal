@@ -85,6 +85,7 @@ describe("CU Launch workspace plugin package", () => {
       "publish_app_to_azure",
       "get_publish_status",
       "repair_publishing_setup",
+      "add_app_database",
       "retry_publish",
       "set_app_environment",
       "get_app_environment",
@@ -160,6 +161,7 @@ describe("CU Launch workspace plugin package", () => {
       "request_github_access",
       "publish_app_to_azure",
       "repair_publishing_setup",
+      "add_app_database",
       "retry_publish",
       "set_app_environment",
       "set_my_github_username",
@@ -223,6 +225,17 @@ describe("CU Launch workspace plugin package", () => {
     expect(skill).toMatch(/secret entry and replacement[\s\S]{0,80}CU Launch UI/i);
     expect(skill).toMatch(/may briefly restart/i);
     expect(skill).toMatch(/metadata-only/i);
+  });
+
+  it("guides database addition separately from application changes and publishing", () => {
+    const skill = readFileSync(resolve(skillRoot, "SKILL.md"), "utf8");
+    expect(skill).toContain("add_app_database");
+    expect(skill).toMatch(/may briefly restart/i);
+    expect(skill).toContain("DATABASE_URL");
+    expect(skill).toContain("deployment-manifest.json");
+    expect(skill).toMatch(/versioned.*migrations/i);
+    expect(skill).toMatch(/does not.*deploy/i);
+    expect(skill).toMatch(/never.*credentials/i);
   });
 
   it("keeps implicit invocation and the approved skill interface metadata", () => {

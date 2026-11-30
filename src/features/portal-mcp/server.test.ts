@@ -137,6 +137,7 @@ function dependencies(): PortalMcpDependencies {
     repairPublishingSetupForActor: vi.fn(async () => ({
       status: "READY" as const,
     })),
+    addAppDatabaseForActor: vi.fn(async () => ({ status: "READY" as const })),
     retryPublishForActor: vi.fn(async () => ({
       attemptId: "attempt-2",
       status: "QUEUED" as const,
@@ -214,6 +215,7 @@ describe("portal MCP server contract", () => {
       "publish_app_to_azure",
       "get_publish_status",
       "repair_publishing_setup",
+      "add_app_database",
       "retry_publish",
       "get_app_environment",
       "set_app_environment",
@@ -250,6 +252,7 @@ describe("portal MCP server contract", () => {
     const destructiveMutationNames = [
       "publish_app_to_azure",
       "repair_publishing_setup",
+      "add_app_database",
       "retry_publish",
     ];
 

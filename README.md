@@ -1,5 +1,7 @@
 # CU Launch
 
+Existing apps can add managed PostgreSQL through the CU Launch plugin's `add_app_database` tool. It provisions the database and secure connection settings without deploying code; the app still needs database integration and migrations. See [database addition through MCP](docs/portal/codex-workspace-plugin.md#add-a-database-to-an-existing-app).
+
 The advanced MCP server starter and CU Launch–Plugin Creator handoff are approved for production rollout. The starter retains Azure hosting, requires Cedarville sign-in, and offers optional managed PostgreSQL, defaulting to no database. See [MCP servers](docs/portal/mcp-servers.md) and the [production rollout record](docs/portal/mcp-server-production-rollout-2026-11-17.md) for current deployment status and per-server Entra enrollment.
 
 Azure deployments keep the Next.js runtime cache in writable `/home/cu-app-portal/next-cache` storage. The deployment package links `.next/cache` there, and `npm start` creates the target before starting the server. See [technical operations](docs/portal/technical-operations.md) for deployment details.

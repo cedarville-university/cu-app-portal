@@ -1,5 +1,19 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## Add a database to an existing app
+
+`add_app_database` accepts only `{ appId, idempotencyKey }`, with a UUID key for each explicitly requested operation. Owners, collaborators, and current portal administrators can enable managed PostgreSQL on an accessible existing app; missing and foreign apps share quiet `NOT_FOUND`. Access is checked again before cached results and before provider mutations. Strict input rejects credentials and caller-supplied provider targets.
+
+The repository must be READY, imported preparation must be COMMITTED, and publishing/setup cannot be active. Generated templates must support PostgreSQL; imports need a recorded Next.js, Express, or FastAPI server. Static/unknown runtimes require preparation or an explicitly approved migration first. No replacement app, re-import, or UI change is needed.
+
+The service atomically changes the saved database selection (including imported feature choices) with its existing setup claim. It preserves authentication and other configuration, provisions through the existing publishing setup repair service, and stores managed `DATABASE_URL` in Key Vault. This refreshes publishing prerequisites and live settings, which may briefly restart the app, but dispatches no deployment. A ready existing database is a no-op. Partial provisioning retains PostgreSQL selection and resource identifiers for recovery; never assume a failed operation rolled back or delete a retained database to retry.
+
+The result contains `appId`, `databaseProvider`, `publishingSetupStatus`, `deploymentDispatched: false`, `applicationChangesRequired: true`, and `applicationGuidance`. READY means infrastructure setup only. BLOCKED/NEEDS_REPAIR or other statuses are incomplete; inspect `get_app` and obtain a separately requested repair when appropriate. A replay returns recorded status, so use `get_app` for subsequent current setup status. Never return connection strings or provider payloads. Application guidance covers server-only `DATABASE_URL`, versioned non-destructive migrations, row permissions, local testing, and updating `app-portal/deployment-manifest.json` to match PostgreSQL while preserving runtime/authentication. Imported readiness requires matching service selections. The caller still needs to implement/review application changes and separately authorize publishing or a push that auto-deploys.
+
+The dedicated rate limit is three operations per actor per hour, with lower-only `PORTAL_MCP_RATE_DATABASE_MAX`. Reuse identical input and UUID after uncertain transport responses; cached replay lasts seven days. The existing idempotency table and audit event (`PUBLISHING_SETUP_REPAIR_REQUESTED`, correlated with operation `add_app_database` and database provider) require no new migration.
+
+Source package `1.0.7+codex.20261130` and MCP server `1.4.0` prepare this capability. Deploy the portal and sync the managed plugin source through the existing release process without changing plugin identity or sharing. Refresh connection metadata. Before claiming live availability, verify a disposable no-database app, an already-ready no-op, a denied user/revoked-access replay, an unsupported static import, safe partial failure/recovery, and local application integration. Local tests are source verification, not rollout evidence.
+
 The source plugin now includes an advanced MCP-server/Plugin Creator route, including the registered App connection needed for ChatGPT cloud. Both pilot variants passed native ChatGPT Work and Codex calls; the user subsequently approved [production rollout](mcp-server-production-rollout-2026-11-17.md). `get_app` adds nullable nonsecret `mcp` connection metadata; existing tools, access checks, and mutation replay rules remain unchanged. See [MCP servers](mcp-servers.md) and [agent evaluations](mcp-agent-evaluations.md). Source version 1.0.6+codex.20261117 does not prove installed workspace availability; the production rollout record distinguishes source version from the saved live plugin release.
 
 This runbook is for portal operations, Entra administrators, and Codex
@@ -197,6 +211,7 @@ the approved App Service settings or secret store:
 | `PORTAL_MCP_RATE_GITHUB_ACCESS_MAX` | Optional limit, at most 10 requests / hour. |
 | `PORTAL_MCP_RATE_PUBLISH_MAX` | Optional limit, at most 6 requests / hour. |
 | `PORTAL_MCP_RATE_REPAIR_MAX` | Optional limit, at most 3 requests / hour. |
+| `PORTAL_MCP_RATE_DATABASE_MAX` | Optional database-addition limit, at most 3 requests / hour. |
 | `PORTAL_MCP_RATE_RETRY_MAX` | Optional limit, at most 6 requests / hour. |
 | `PORTAL_MCP_RATE_ENVIRONMENT_MAX` | Optional limit, at most 10 requests / hour, per batch. |
 | `PORTAL_MCP_RATE_PROFILE_MAX` | Optional limit, at most 10 profile saves / hour. |
