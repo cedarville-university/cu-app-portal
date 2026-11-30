@@ -53,6 +53,8 @@ Production rejects the database transport. There is no inline publishing fallbac
 
 The `Deploy Publishing Worker` GitHub workflow builds and smoke-tests the image, scans it, pushes an immutable image, and updates both jobs by digest. It expects the infrastructure and schema migration to exist; it does not create infrastructure or apply database migrations.
 
+The runtime stage explicitly refreshes libraries inherited from the digest-pinned Debian base. Keep PAM (`libpam-modules`, `libpam-modules-bin`, `libpam-runtime`, `libpam0g`), `libzstd1`, and `zlib1g` in that installation list alongside the existing runtime packages: `apt-get update` alone leaves inherited versions unchanged. Debian supplies Bookworm security fixes for [CVE-2025-6020](https://security-tracker.debian.org/tracker/CVE-2025-6020), [CVE-2026-124851](https://security-tracker.debian.org/tracker/CVE-2026-124851), and [CVE-2026-85091](https://security-tracker.debian.org/tracker/CVE-2026-85091). Preserve the blocking HIGH/CRITICAL image scan; do not bypass it to recover a deployment.
+
 Existing stranded records such as FRED App can be recovered through the new admin action or the scheduled recovery job after rollout. Local implementation and tests do not update those live records.
 
 The health-fallback change requires migration `20261019180000_publish_health_warning` before deploying either the portal or publishing worker. Active interrupted attempts use the fallback during recovery. Settled failed attempts can now be reconciled by the app health service described below.
