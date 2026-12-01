@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PortalApiError } from "@/features/portal-api/errors";
 import type { PortalMcpServer, PortalMcpToolContext } from "../server";
 import { registerRefreshAppStatusTool } from "./refresh-app-status";
+import { executeIdempotentMutationWithMetadata, type PortalApiOperationStore, type PortalApiOperationRecord } from "@/features/portal-api/idempotency";
 
 const input = { appId: "app", idempotencyKey: "00000000-0000-4000-8000-000000000001" };
 function fixture() {
@@ -11,6 +12,7 @@ function fixture() {
     getAccessibleAppSummary: vi.fn().mockResolvedValue({ id: "app", database: { addDatabase: { allowed: true } } }),
     refreshAppStatusForActor: vi.fn().mockResolvedValue({ outcome: "RECONCILED", observedAt: "2026-12-01T12:00:00Z", deploymentDispatched: false }),
     claimPortalRateLimit: vi.fn(),
+    claimAppStatusRefresh: vi.fn().mockResolvedValue(undefined),
     executeIdempotentMutationWithMetadata: vi.fn(async (options: { execute: () => Promise<unknown>; claimRateLimit: () => Promise<void> }) => {
       await options.claimRateLimit();
       return { value: await options.execute(), operation: { execution: "EXECUTED", id: "op", completedAt: "2026-12-01T12:00:00Z" } };
@@ -22,6 +24,45 @@ function fixture() {
 }
 
 describe("refresh_app_status adapter", () => {
+  it("does not cache a cooldown denial, allowing the same UUID to execute after the cooldown", async () => {
+    const f = fixture();
+    let record: PortalApiOperationRecord | null = null;
+    const store: PortalApiOperationStore = {
+      deleteExpired: async () => {}, find: async () => record,
+      create: async value => record = { ...value, id: "op", createdAt: new Date(), updatedAt: new Date() },
+      update: async (_id, value) => record = { ...record!, ...value, updatedAt: new Date() },
+    };
+    f.context.executeIdempotentMutationWithMetadata.mockImplementation(options => executeIdempotentMutationWithMetadata({
+      ...options, store, actorUserId: "owner", operation: "refresh_app_status", input: { appId: "app" },
+      idempotencyKey: input.idempotencyKey, expiresInSeconds: 300,
+    }));
+    f.context.claimAppStatusRefresh.mockRejectedValueOnce(new PortalApiError("RATE_LIMITED", "Another refresh is active.", 30));
+    expect(await f.invoke()).toMatchObject({ isError: true, structuredContent: { code: "RATE_LIMITED" } });
+    expect(record).toBeNull();
+    expect(await f.invoke()).toMatchObject({ structuredContent: { operation: { execution: "EXECUTED" } } });
+    expect(f.context.refreshAppStatusForActor).toHaveBeenCalledOnce();
+  });
+
+  it("caches and replays real Date-bearing app summaries through the real idempotency helper", async () => {
+    const f = fixture();
+    let record: PortalApiOperationRecord | null = null;
+    const store: PortalApiOperationStore = {
+      deleteExpired: async () => {}, find: async () => record,
+      create: async value => record = { ...value, id: "op", createdAt: new Date(), updatedAt: new Date() },
+      update: async (_id, value) => record = { ...record!, ...value, updatedAt: new Date() },
+    };
+    f.context.getAccessibleAppSummary.mockResolvedValue({ id: "app", latestAttempt: { id: "attempt",
+      startedAt: new Date("2026-12-01T11:00:00Z"), finishedAt: new Date("2026-12-01T11:05:00Z") } });
+    f.context.executeIdempotentMutationWithMetadata.mockImplementation(options => executeIdempotentMutationWithMetadata({
+      ...options, store, actorUserId: "owner", operation: "refresh_app_status", input: { appId: "app" },
+      idempotencyKey: input.idempotencyKey, expiresInSeconds: 300,
+    }));
+    expect(await f.invoke()).toMatchObject({ structuredContent: { operation: { execution: "EXECUTED" }, app: {
+      latestAttempt: { startedAt: "2026-12-01T11:00:00.000Z", finishedAt: "2026-12-01T11:05:00.000Z" } } } });
+    expect(await f.invoke()).toMatchObject({ structuredContent: { operation: { execution: "REPLAYED" } } });
+    expect(record!.state).toBe("SUCCEEDED");
+    expect(f.context.refreshAppStatusForActor).toHaveBeenCalledOnce();
+  });
   it("returns reconciled state, database eligibility and operation evidence", async () => {
     const f = fixture();
     expect(await f.invoke()).toMatchObject({ structuredContent: { outcome: "RECONCILED", deploymentDispatched: false,

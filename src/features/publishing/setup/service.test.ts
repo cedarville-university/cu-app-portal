@@ -226,6 +226,14 @@ function createDeps(
 }
 
 describe("publishing setup service", () => {
+  it.each([[], "bad", 42])("rejects malformed legacy configuration %j before provider access", async submittedConfig => {
+    const deps = createDeps();
+    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...appRequest, submittedConfig } as never);
+    await expect(preflightPublishingSetup("req_123", deps)).rejects.toThrow(/selection|configuration/i);
+    expect(deps.arm.putPostgresDatabase).not.toHaveBeenCalled();
+    expect(deps.arm.putWebApp).not.toHaveBeenCalled();
+  });
+
   it("retains the new database target if later web app repair fails", async () => {
     vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...noFeatureAppRequest,
       submittedConfig: { ...noFeatureAppRequest.submittedConfig, databaseProvider: "postgresql" } } as never);

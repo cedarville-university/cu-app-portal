@@ -69,6 +69,8 @@ export type PortalAppSummary = {
 
 type PortalAppReadRecord = {
   azureDatabaseName?: string | null;
+  azurePostgresServer?: string | null;
+  azureResourceGroup?: string | null;
   publishingSetupCheckedAt?: Date | null;
   mcpConfiguration?: McpIdentityRecord | null;
   submittedConfig?: unknown;

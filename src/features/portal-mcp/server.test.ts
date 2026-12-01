@@ -142,6 +142,7 @@ function dependencies(): PortalMcpDependencies {
     })),
     addAppDatabaseForActor: vi.fn(async () => ({ status: "READY" as const, additionOutcome: "PROVISIONED" as const })),
     refreshAppStatusForActor: vi.fn().mockResolvedValue({ outcome: "RECONCILED", observedAt: "2026-12-01T12:00:00Z", attemptId: "attempt-1", deploymentDispatched: false }),
+    claimAppStatusRefresh: vi.fn().mockResolvedValue(undefined),
     retryPublishForActor: vi.fn(async () => ({
       attemptId: "attempt-2",
       status: "QUEUED" as const,

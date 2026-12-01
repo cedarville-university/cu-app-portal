@@ -32,7 +32,6 @@ function fixture(overrides: Record<string, unknown> = {}) {
   const app = { ...record, ...overrides };
   const deps = {
     loadApp: vi.fn().mockResolvedValue(app),
-    claimRefresh: vi.fn().mockResolvedValue(undefined),
     workflow: vi.fn().mockResolvedValue(run),
     health: vi.fn().mockResolvedValue({ verifiedAt: time }),
     audit: vi.fn().mockResolvedValue(undefined),
@@ -123,7 +122,6 @@ describe("scoped publish refresh", () => {
     const { deps } = fixture(); vi.mocked(deps.loadApp).mockResolvedValue(null);
     await expect(refreshAppStatusForActor(input, deps)).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(deps.workflow).not.toHaveBeenCalled();
-    expect(deps.claimRefresh).not.toHaveBeenCalled();
   });
 
   it("reauthorizes before saving an observation", async () => {
@@ -157,5 +155,23 @@ describe("scoped publish refresh", () => {
     const { deps } = fixture({ azureDefaultHostName: "localhost:1234", primaryPublishUrl: "http://127.0.0.1" });
     expect(await refreshAppStatusForActor(input, deps)).toMatchObject({ outcome: "ACTION_REQUIRED" });
     expect(deps.health).not.toHaveBeenCalled();
+  });
+
+  it("preserves newer setup failures and the public custom URL during deployment reconciliation", async () => {
+    const { deps } = fixture({ publishStatus: "FAILED", publishingSetupStatus: "NEEDS_REPAIR",
+      publishingSetupErrorSummary: "Database settings need repair.",
+      primaryPublishUrl: "https://custom.cedarville.edu", publishUrl: "https://custom.cedarville.edu" });
+    expect(await refreshAppStatusForActor(input, deps)).toMatchObject({ outcome: "RECONCILED" });
+    const data = vi.mocked(prisma.appRequest.updateMany).mock.calls[0][0].data!;
+    expect(data).not.toHaveProperty("publishingSetupStatus");
+    expect(data).not.toHaveProperty("publishingSetupErrorSummary");
+    expect(data).toMatchObject({ publishUrl: "https://custom.cedarville.edu" });
+  });
+
+  it("retains root-only availability warnings even when observing an already-settled app", async () => {
+    const { deps } = fixture({ publishStatus: "SUCCEEDED", publishAttempts: [{ ...original, status: "SUCCEEDED" }] });
+    vi.mocked(deps.health).mockResolvedValue({ verifiedAt: time, warningSummary: "The health route is missing; only the root returned 200." });
+    expect(await refreshAppStatusForActor(input, deps)).toMatchObject({ outcome: "OBSERVED", health: {
+      status: "WARNING", summary: "The health route is missing; only the root returned 200." } });
   });
 });

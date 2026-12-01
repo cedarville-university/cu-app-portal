@@ -359,7 +359,7 @@ function selectedDatabaseProvider(appRequest: SetupAppRequest): DatabaseProvider
   // default; addition and summaries still flag absent configuration for review.
   if (!isImportedAppRequest(appRequest) && submittedConfigObject(appRequest)?.databaseProvider == null) requireSetupTemplate(appRequest);
   const provider = resolveSelectedDatabaseProvider({ ...appRequest,
-    submittedConfig: submittedConfigObject(appRequest) ?? {},
+    submittedConfig: appRequest.submittedConfig == null ? {} : appRequest.submittedConfig,
     sourceOfTruth: isImportedAppRequest(appRequest) ? "IMPORTED_REPOSITORY" : "PORTAL_MANAGED_REPO" });
   if (provider === "unknown") throw new Error("The app database selection needs support review.");
   return provider;

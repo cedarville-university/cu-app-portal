@@ -12,6 +12,8 @@ export type DatabaseStateRecord = DatabaseSelection & {
   publishStatus: string;
   publishingSetupStatus: string;
   azureDatabaseName?: string | null;
+  azurePostgresServer?: string | null;
+  azureResourceGroup?: string | null;
   publishingSetupCheckedAt?: Date | null;
 };
 
@@ -35,7 +37,7 @@ export function resolveSelectedDatabaseProvider(app: DatabaseSelection): "none" 
   if (!object(app.submittedConfig)) return "unknown";
   const selected = app.submittedConfig.databaseProvider;
   if (selected === "none" || selected === "postgresql") return selected;
-  if (selected != null) return "unknown";
+  if (Object.hasOwn(app.submittedConfig, "databaseProvider")) return "unknown";
   if (app.sourceOfTruth === "IMPORTED_REPOSITORY") return "postgresql";
   if (app.sourceOfTruth !== "PORTAL_MANAGED_REPO") return "unknown";
   return getTemplateBySlug(app.template.slug)?.features.database.defaultProvider ?? "unknown";
@@ -45,14 +47,25 @@ export function databaseConfigurationIssue(app: DatabaseSelection): DatabaseAddi
   if (!["PORTAL_MANAGED_REPO", "IMPORTED_REPOSITORY"].includes(app.sourceOfTruth)) return "MANAGED_REPOSITORY_REQUIRED";
   const saved = app.submittedConfig;
   if (!object(saved) || resolveSelectedDatabaseProvider(app) === "unknown") return "CONFIGURATION_INVALID";
+  if (Object.hasOwn(saved, "entraLogin") && typeof saved.entraLogin !== "boolean") return "CONFIGURATION_INVALID";
   if (app.sourceOfTruth === "IMPORTED_REPOSITORY") {
     if (saved.importFeatures !== undefined && !object(saved.importFeatures)) return "CONFIGURATION_INVALID";
-    if (!object(saved.importRuntime) || !["nextjs", "express", "fastapi"].includes(String(saved.importRuntime.framework))) return "UNSUPPORTED_RUNTIME";
+    const features = saved.importFeatures;
+    if (object(features) && (
+      Object.hasOwn(features, "databaseProvider") && features.databaseProvider !== resolveSelectedDatabaseProvider(app)
+      || Object.hasOwn(features, "entraLogin") && (typeof features.entraLogin !== "boolean" || features.entraLogin !== (saved.entraLogin ?? true))
+    )) return "CONFIGURATION_INVALID";
+    if (!object(saved.importRuntime) || typeof saved.importRuntime.framework !== "string" || !["nextjs", "express", "fastapi"].includes(saved.importRuntime.framework)) return "UNSUPPORTED_RUNTIME";
   } else {
     const template = getTemplateBySlug(app.template.slug);
     if (!template || template.features.database.mode === "unsupported" || !template.features.database.providerOptions.includes("postgresql")) return "UNSUPPORTED_RUNTIME";
   }
   return null;
+}
+
+function hasRecordedDatabaseTarget(app: DatabaseStateRecord) {
+  return [app.azureDatabaseName, app.azurePostgresServer, app.azureResourceGroup]
+    .every(value => typeof value === "string" && value.trim().length > 0);
 }
 
 export function getAddAppDatabaseEligibility(app: DatabaseStateRecord): DatabaseAdditionEligibility {
@@ -70,7 +83,7 @@ export function getAddAppDatabaseEligibility(app: DatabaseStateRecord): Database
         ? "get_app_import_status" : "open_portal_for_advanced_management" };
   return { allowed: true, reason: null, nextAction: "add_app_database",
     operation: selected !== "postgresql" ? "PROVISION"
-      : app.azureDatabaseName && app.publishingSetupStatus === "READY" ? "NO_OP" : "RESUME" };
+      : hasRecordedDatabaseTarget(app) && app.publishingSetupStatus === "READY" ? "NO_OP" : "RESUME" };
 }
 
 export type AppDatabaseState = {
@@ -89,7 +102,7 @@ export function resolveAppDatabaseState(app: DatabaseStateRecord): AppDatabaseSt
     : provider === "none" ? "NOT_SELECTED"
     : ["REPAIRING", "CHECKING"].includes(app.publishingSetupStatus) ? "PROVISIONING"
     : ["NEEDS_REPAIR", "BLOCKED"].includes(app.publishingSetupStatus) ? "NEEDS_REPAIR"
-    : app.azureDatabaseName && app.publishingSetupStatus === "READY" ? "READY"
+    : app.publishingSetupStatus === "READY" ? hasRecordedDatabaseTarget(app) ? "READY" : "UNKNOWN"
     : app.azureDatabaseName ? "UNKNOWN" : "NOT_PROVISIONED";
   return { provider, provisioningStatus, addDatabase,
     evidenceSource: invalid ? "unknown" : "recorded_setup",

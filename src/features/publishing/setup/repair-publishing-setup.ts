@@ -33,6 +33,8 @@ type RepairableAppRequest = {
   submittedConfig: Prisma.JsonValue;
   updatedAt: Date;
   azureDatabaseName: string | null;
+  azurePostgresServer?: string | null;
+  azureResourceGroup?: string | null;
   repositoryImport: {
     preparationStatus: RepositoryPreparationStatus;
   } | null;
@@ -230,7 +232,7 @@ async function runSetupRepairForActor(
     if (!eligibility.allowed) throw new PortalApiError(eligibility.reason === "SETUP_IN_PROGRESS" ? "CONFLICT" : "ACTION_REQUIRED",
       `Database addition requires action: ${eligibility.reason}. Inspect get_app for next steps.`);
   } else requireRepairEligibility(appRequest, dependencies);
-  if (addition?.alreadySelected && appRequest.azureDatabaseName && appRequest.publishingSetupStatus === "READY") {
+  if (addition && getAddAppDatabaseEligibility(appRequest).operation === "NO_OP") {
     return { status: "READY", additionOutcome: "ALREADY_ENABLED" };
   }
   const unconfirmedStatus = addition ? "NEEDS_REPAIR" : appRequest.publishingSetupStatus;

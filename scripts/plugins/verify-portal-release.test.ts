@@ -10,6 +10,13 @@ function response(result: unknown) { return Response.json({ jsonrpc: "2.0", id: 
 const discovery = { supportedVersions: ["2026-07-28"], _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } };
 
 describe("portal release catalog verification", () => {
+  it("never sends the delegated token to an unapproved HTTPS MCP destination", async () => {
+    const fetchImpl = vi.fn().mockImplementation(async (_url, init) =>
+      JSON.parse(init.body).method === "server/discover" ? response(discovery) : response({ tools: [tool] }));
+    await expect(readMcpCatalog({ url: "https://unapproved.example/api/mcp", token: "never-leave-approved-origin", fetchImpl }))
+      .rejects.toThrow(/approved|destination|endpoint/i);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
   it("rejects credential arguments at the CLI without echoing their values", () => {
     const result = spawnSync(process.execPath, [resolve("scripts/plugins/verify-portal-release.mjs"), "--token", "do-not-echo-this-value"], { encoding: "utf8" });
     expect(result.status).toBe(1);
@@ -30,24 +37,24 @@ describe("portal release catalog verification", () => {
     const fetchImpl = vi.fn().mockResolvedValueOnce(response(discovery))
       .mockResolvedValueOnce(response({ tools: [tool], nextCursor: "page2" }))
       .mockResolvedValueOnce(response({ tools: [{ name: "list_my_apps", inputSchema: { type: "object" } }] }));
-    const catalog = await readMcpCatalog({ url: "https://portal.example.edu/api/mcp", token: "synthetic-private-token", fetchImpl });
+    const catalog = await readMcpCatalog({ url: "https://launch.cedarville.edu/api/mcp", token: "synthetic-private-token", fetchImpl });
     expect(catalog.tools.map((item: { name: string }) => item.name)).toEqual(["get_app", "list_my_apps"]);
     expect(catalog.serverInfo).toEqual(serverInfo);
-    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(Array(3).fill("https://portal.example.edu/api/mcp"));
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(Array(3).fill("https://launch.cedarville.edu/api/mcp"));
     expect(JSON.parse(fetchImpl.mock.calls[2][1].body).params.cursor).toBe("page2");
     expect(fetchImpl.mock.calls[0][1].redirect).toBe("manual");
     expect(new Headers(fetchImpl.mock.calls[0][1].headers).get("Authorization")).toBe("Bearer synthetic-private-token");
     expect(JSON.stringify(catalog)).not.toContain("synthetic-private-token");
   });
 
-  it.each(["http://portal.example.edu/api/mcp", "https://user:password@portal.example.edu/api/mcp", "https://portal.example.edu/api/mcp?token=secret", "https://portal.example.edu/other"])("refuses unsafe endpoint %s before sending credentials", async url => {
+  it.each(["http://portal.example.edu/api/mcp", "https://user:password@portal.example.edu/api/mcp", "https://launch.cedarville.edu/api/mcp?token=secret", "https://portal.example.edu/other"])("refuses unsafe endpoint %s before sending credentials", async url => {
     const fetchImpl = vi.fn();
     await expect(readMcpCatalog({ url, token: "token", fetchImpl })).rejects.toThrow(/endpoint/i);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("rejects redirects and provider errors without echoing bodies or credentials", async () => {
-    const options = { url: "https://portal.example.edu/api/mcp", token: "never-echo" };
+    const options = { url: "https://launch.cedarville.edu/api/mcp", token: "never-echo" };
     for (const status of [302, 401, 403, 500]) {
       const fetchImpl = vi.fn().mockResolvedValue(new Response("never-echo secret=provider", { status }));
       await expect(readMcpCatalog({ ...options, fetchImpl })).rejects.toSatisfy((error: unknown) => error instanceof Error && !error.message.includes("never-echo") && !error.message.includes("provider"));
@@ -55,7 +62,7 @@ describe("portal release catalog verification", () => {
   });
 
   it("rejects repeated cursors, malformed catalogs and unexpected protocol versions", async () => {
-    const options = { url: "https://portal.example.edu/api/mcp", token: "token" };
+    const options = { url: "https://launch.cedarville.edu/api/mcp", token: "token" };
     await expect(readMcpCatalog({ ...options, fetchImpl: vi.fn().mockResolvedValue(response({ supportedVersions: ["old"] })) })).rejects.toThrow(/protocol/i);
     const fetchImpl = vi.fn().mockResolvedValueOnce(response(discovery)).mockImplementation(async () => response({ tools: [tool], nextCursor: "same" }));
     await expect(readMcpCatalog({ ...options, fetchImpl })).rejects.toThrow(/catalog/i);

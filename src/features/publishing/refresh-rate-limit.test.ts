@@ -26,8 +26,10 @@ it("shares the app cooldown between different actors and permits another app", a
   const now = new Date("2026-12-01T12:00:00Z");
   await claimAppStatusRefresh("owner", "app", now);
   await expect(claimAppStatusRefresh("collaborator", "app", now)).rejects.toMatchObject({ code: "RATE_LIMITED", retryAfterSeconds: 30 });
+  await expect(claimAppStatusRefresh("collaborator", "app", now)).rejects.toMatchObject({
+    message: expect.stringContaining("2026-12-01T12:00:30.000Z") });
   await expect(claimAppStatusRefresh("collaborator", "other", now)).resolves.toBeUndefined();
-  expect(locks).toEqual([["refresh_app_status:app"], ["refresh_app_status:app"], ["refresh_app_status:other"]]);
+  expect(locks).toEqual([["refresh_app_status:app"], ["refresh_app_status:app"], ["refresh_app_status:app"], ["refresh_app_status:other"]]);
   expect(events).toHaveLength(2);
 });
 

@@ -9,14 +9,12 @@ import { verifyPublishedUrl } from "./azure/verify-deployment";
 import { inspectRecordedPublishWorkflow, settleObservedPublish, PublishObservationSuperseded } from "./recovery";
 import { isPublishAttemptStale } from "./worker-lease";
 import { AZURE_DEPLOY_WORKFLOW_PATH } from "./workflow-triggers";
-import { claimAppStatusRefresh } from "./refresh-rate-limit";
 import type { VerificationResult } from "./run-publish-attempt";
 
 type RefreshApp = Prisma.AppRequestGetPayload<{ include: { template: true; mcpConfiguration: true; publishAttempts: true } }>;
 type RefreshAttempt = RefreshApp["publishAttempts"][number];
 export type RefreshStatusDependencies = {
   loadApp(actorUserId: string, appId: string): Promise<RefreshApp | null>;
-  claimRefresh: typeof claimAppStatusRefresh;
   workflow(attempt: RefreshAttempt, app: RefreshApp): ReturnType<typeof inspectRecordedPublishWorkflow>;
   health(url: string, app: RefreshApp): Promise<VerificationResult>;
   audit: typeof recordAuditEvent;
@@ -29,10 +27,9 @@ const defaults: RefreshStatusDependencies = {
       include: { template: true, mcpConfiguration: true,
         publishAttempts: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1 } } });
   },
-  claimRefresh: claimAppStatusRefresh,
   workflow: (attempt, app) => inspectRecordedPublishWorkflow({ ...attempt, appRequest: app }, 5_000),
   async health(url, app) {
-    if (app.template.slug !== "mcp-server") return verifyPublishedUrl(url, { timeoutMs: 5_000 });
+    if (app.template.slug !== "mcp-server") return verifyPublishedUrl(url, { timeoutMs: 5_000, strictHealth: true });
     const config = app.mcpConfiguration;
     if (!config || new URL(config.endpointUrl).origin !== url) throw new Error("MCP endpoint differs from its managed hostname.");
     const probe = await probeMcpDeployment(config, { maxAttempts: 1,
@@ -48,10 +45,9 @@ export async function refreshAppStatusForActor(input: { requestId: string; actor
   if (!app) throw new PortalApiError("NOT_FOUND", "App not found.");
   const attempt = app.publishAttempts[0];
   if (input.attemptId && attempt?.id !== input.attemptId) throw new PortalApiError("NOT_FOUND", "Publish attempt not found for this app.");
-  await deps.claimRefresh(input.actorUserId, app.id, deps.now());
   type Outcome = "RECONCILED" | "OBSERVED" | "BUSY" | "WAITING" | "ACTION_REQUIRED" | "SUPERSEDED" | "UNAVAILABLE";
   let workflow: { status: "completed" | "pending" | "unknown"; conclusion: "success" | "failure" | "unknown" } = { status: "unknown", conclusion: "unknown" };
-  let health: { status: "NOT_CHECKED" | "HEALTHY" | "UNHEALTHY"; checkedAt: string | null } = { status: "NOT_CHECKED", checkedAt: null };
+  let health: { status: "NOT_CHECKED" | "HEALTHY" | "WARNING" | "UNHEALTHY"; checkedAt: string | null; summary: string | null } = { status: "NOT_CHECKED", checkedAt: null, summary: null };
   const finish = async (outcome: Outcome, retryAfterSeconds: number | null = null) => {
     const observedAt = deps.now().toISOString();
     await deps.audit(outcome === "RECONCILED" ? "PUBLISH_RECOVERED" : "APP_STATUS_REFRESHED", {
@@ -77,7 +73,8 @@ export async function refreshAppStatusForActor(input: { requestId: string; actor
   if (workflow.conclusion === "success") {
     if (!url) return finish("ACTION_REQUIRED");
     verification = await deps.health(url, app).catch(() => undefined);
-    health = { status: verification ? "HEALTHY" : "UNHEALTHY", checkedAt: deps.now().toISOString() };
+    health = { status: verification ? verification.warningSummary ? "WARNING" : "HEALTHY" : "UNHEALTHY",
+      checkedAt: deps.now().toISOString(), summary: verification?.warningSummary ?? null };
     if (!verification) return finish("WAITING", 30);
   }
   if (attempt.workerLeaseExpiresAt && attempt.workerLeaseExpiresAt > deps.now()) {

@@ -3,6 +3,19 @@ import { describe, expect, it, vi } from "vitest";
 import { verifyPublishedUrl } from "./verify-deployment";
 
 describe("verifyPublishedUrl", () => {
+  it.each([500, 302, 401])("strict refresh rejects contradictory health %i even when the homepage works", async status => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(new Response("App", { status: 200 }));
+    await expect(verifyPublishedUrl("https://app.example.test", { fetchImpl, strictHealth: true })).rejects.toThrow(/health/i);
+  });
+
+  it("strict refresh allows a missing health route only with an explicit root-only warning", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response("App", { status: 200 }));
+    expect(await verifyPublishedUrl("https://app.example.test", { fetchImpl, strictHealth: true }))
+      .toMatchObject({ warningSummary: expect.stringContaining("missing") });
+  });
+
   it("accepts the fixed public health endpoint", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
 

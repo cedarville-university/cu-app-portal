@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PortalApiError } from "@/features/portal-api/errors";
 import { portalMcpInputSchema, portalToolFailure, portalToolSuccess } from "../result";
 import type { PortalMcpServer, PortalMcpToolContext } from "../server";
+import type { Prisma } from "@prisma/client";
 
 const inputSchema = z.object({ appId: z.string().min(1).max(128), attemptId: z.string().min(1).max(128).optional(), idempotencyKey: z.string().uuid() }).strict();
 
@@ -20,10 +21,17 @@ export function registerRefreshAppStatusTool(server: PortalMcpServer, context: P
       const result = await context.executeIdempotentMutationWithMetadata({
         actorUserId: context.actor.userId, operation: "refresh_app_status", idempotencyKey,
         input: { appId, ...(attemptId ? { attemptId } : {}) }, expiresInSeconds: 300,
-        claimRateLimit: () => context.claimPortalRateLimit(context.actor.userId, "refresh_app_status"),
+        // Rate denials occur before the idempotency claim, so a cooldown does
+        // not leave a cached failed operation after its window has expired.
+        claimRateLimit: async () => {
+          await context.claimPortalRateLimit(context.actor.userId, "refresh_app_status");
+          await context.claimAppStatusRefresh(context.actor.userId, appId);
+        },
         execute: async () => {
           const observation = await context.refreshAppStatusForActor({ requestId: appId, actorUserId: context.actor.userId, ...(attemptId ? { attemptId } : {}) });
-          const app = await context.getAccessibleAppSummary(context.actor, appId);
+          // Match the JSON wire shape before the strict idempotency serializer
+          // sees Prisma Date values in the latest-attempt summary.
+          const app = JSON.parse(JSON.stringify(await context.getAccessibleAppSummary(context.actor, appId))) as Prisma.JsonObject;
           return { ...observation, app };
         },
         resultReferences: value => ({ appRequestId: appId, ...(value.attemptId ? { publishAttemptId: value.attemptId } : {}) }),

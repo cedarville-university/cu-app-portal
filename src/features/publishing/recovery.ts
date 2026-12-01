@@ -69,7 +69,7 @@ export async function settleObservedPublish(attempt: RecoveryAttempt, success: b
       where: { id: app.id, updatedAt: app.updatedAt, publishStatus: app.publishStatus, publishingSetupStatus: app.publishingSetupStatus,
         azureWebAppName: app.azureWebAppName, azureDefaultHostName: app.azureDefaultHostName,
         primaryPublishUrl: app.primaryPublishUrl, repositoryOwner: app.repositoryOwner, repositoryName: app.repositoryName },
-      data: success ? { publishStatus: "SUCCEEDED", publishUrl: url, publishingSetupStatus: "READY", publishingSetupErrorSummary: null,
+      data: success ? { publishStatus: "SUCCEEDED", publishUrl: app.primaryPublishUrl ?? app.publishUrl ?? url,
         publishErrorSummary: null, publishWarningSummary: recoveredWarning(app, verification?.warningSummary), lastPublishedAt: attempt.finishedAt ?? verification!.verifiedAt }
         : { publishStatus: "FAILED", publishErrorSummary: "The recorded GitHub deployment did not succeed. Review diagnostics before retrying." },
     });

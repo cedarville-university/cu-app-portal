@@ -116,6 +116,7 @@ describe("getAccessibleAppSummary", () => {
     mocks.appRequestFindFirst.mockResolvedValue(managedApp({
       submittedConfig: { databaseProvider: "postgresql", privateValue: "never-return" },
       azureDatabaseName: "campus_forms", publishingSetupStatus: "READY", publishStatus: "SUCCEEDED",
+      azurePostgresServer: "shared-postgres", azureResourceGroup: "rg-apps",
       publishingSetupCheckedAt: new Date("2026-12-01T12:00:00Z"),
     }));
     const summary = await getAccessibleAppSummary(collaborator, "app-1");

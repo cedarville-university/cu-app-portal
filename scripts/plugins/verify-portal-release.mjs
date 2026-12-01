@@ -6,6 +6,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const protocolVersion = "2026-07-28";
+// This is the administrator-configured canonical CU Launch MCP resource.
+// Changing credential destinations requires a reviewed source release, never
+// a CLI argument or a token-bearing redirect.
+const approvedMcpEndpoint = "https://launch.cedarville.edu/api/mcp";
 const toolNamePattern = /^[A-Za-z0-9_.-]{1,128}$/;
 
 class ReleaseVerificationError extends Error {
@@ -97,6 +101,7 @@ export async function readMcpCatalog({ url, token, fetchImpl = fetch }) {
   let endpoint;
   try { endpoint = new URL(url); } catch { fail("UNSAFE_ENDPOINT", "Invalid MCP endpoint."); }
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== "/api/mcp") fail("UNSAFE_ENDPOINT", "Use the approved HTTPS /api/mcp endpoint without credentials or query parameters.");
+  if (endpoint.href !== approvedMcpEndpoint) fail("UNAPPROVED_DESTINATION", "The MCP endpoint is not the approved credential destination.");
   if (!token || /\s/.test(token)) fail("AUTHENTICATION_REQUIRED", "A delegated release-verification token is required.");
   return collectCatalog(async (method, params) => {
     const request = requestFor(endpoint.href, method, params, token);

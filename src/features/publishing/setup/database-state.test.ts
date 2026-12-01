@@ -7,6 +7,7 @@ const app = {
   repositoryStatus: "READY" as const, repositoryImport: null,
   publishStatus: "SUCCEEDED" as const, publishingSetupStatus: "READY" as const,
   azureDatabaseName: null as string | null,
+  azurePostgresServer: "shared-postgres", azureResourceGroup: "rg-apps",
   publishingSetupCheckedAt: new Date("2026-12-01T12:00:00Z"),
 };
 
@@ -58,5 +59,25 @@ describe("recorded database state and addition eligibility", () => {
       publishingSetupStatus: "REPAIRING" })).toMatchObject({ provisioningStatus: "PROVISIONING" });
     expect(resolveAppDatabaseState({ ...app, submittedConfig: undefined })).toMatchObject({
       provider: "unknown", provisioningStatus: "UNKNOWN", evidenceSource: "unknown" });
+  });
+
+  it.each([
+    { databaseProvider: null, importRuntime: { framework: "express" } },
+    { databaseProvider: "postgresql", importRuntime: { framework: ["express"] } },
+    { databaseProvider: "postgresql", importRuntime: { framework: "express" }, importFeatures: { databaseProvider: "none", entraLogin: true } },
+    { databaseProvider: "postgresql", importRuntime: { framework: "express" }, importFeatures: { databaseProvider: null } },
+    { databaseProvider: "postgresql", entraLogin: false, importRuntime: { framework: "fastapi" }, importFeatures: { databaseProvider: "postgresql", entraLogin: true } },
+  ])("never advertises ready/no-op for malformed or conflicting imported choices %j", submittedConfig => {
+    expect(resolveAppDatabaseState({ ...app, sourceOfTruth: "IMPORTED_REPOSITORY", submittedConfig,
+      repositoryImport: { preparationStatus: "COMMITTED" }, azureDatabaseName: "app_db" })).toMatchObject({
+      provisioningStatus: "UNKNOWN", addDatabase: { allowed: false, operation: null } });
+  });
+
+  it.each([
+    { azureDatabaseName: null }, { azurePostgresServer: null }, { azureResourceGroup: null },
+  ])("requires complete recorded resource identity before ready/no-op %j", missing => {
+    expect(resolveAppDatabaseState({ ...app, submittedConfig: { databaseProvider: "postgresql" },
+      azureDatabaseName: "app_db", ...missing })).toMatchObject({ provisioningStatus: "UNKNOWN",
+      addDatabase: { allowed: true, operation: "RESUME" } });
   });
 });

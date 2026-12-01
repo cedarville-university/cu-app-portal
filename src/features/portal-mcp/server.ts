@@ -16,6 +16,7 @@ import { queuePublishForActor } from "@/features/publishing/queue-publish";
 import { retryPublishForActor } from "@/features/publishing/retry-publish";
 import { addAppDatabaseForActor, repairPublishingSetupForActor } from "@/features/publishing/setup/repair-publishing-setup";
 import { refreshAppStatusForActor } from "@/features/publishing/refresh-app-status";
+import { claimAppStatusRefresh } from "@/features/publishing/refresh-rate-limit";
 import { grantRepositoryAccessForActor } from "@/features/repositories/grant-repository-access";
 import { getActiveTemplateBySlug } from "@/features/templates/catalog";
 import { listPortalTemplateSummaries } from "@/features/templates/portal-api";
@@ -54,6 +55,7 @@ export type PortalMcpDependencies = {
   repairPublishingSetupForActor: typeof repairPublishingSetupForActor;
   addAppDatabaseForActor: typeof addAppDatabaseForActor;
   refreshAppStatusForActor: typeof refreshAppStatusForActor;
+  claimAppStatusRefresh: typeof claimAppStatusRefresh;
   retryPublishForActor: typeof retryPublishForActor;
   getActiveTemplateBySlug: typeof getActiveTemplateBySlug;
   executeIdempotentMutation: typeof executeIdempotentMutation;
@@ -88,6 +90,7 @@ const defaultDependencies: PortalMcpDependencies = {
   repairPublishingSetupForActor,
   addAppDatabaseForActor,
   refreshAppStatusForActor,
+  claimAppStatusRefresh,
   retryPublishForActor,
   getActiveTemplateBySlug,
   executeIdempotentMutation,

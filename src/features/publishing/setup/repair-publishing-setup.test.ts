@@ -28,6 +28,7 @@ const repairableRequest = {
   submittedConfig: { databaseProvider: "none", entraLogin: true, description: "Preserve me" },
   updatedAt: new Date("2026-11-30T12:00:00Z"),
   azureDatabaseName: null,
+  azurePostgresServer: "shared-postgres", azureResourceGroup: "rg-apps",
 };
 
 function createDependencies(): RepairPublishingSetupDependencies {

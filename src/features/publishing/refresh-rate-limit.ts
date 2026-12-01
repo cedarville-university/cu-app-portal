@@ -8,7 +8,7 @@ export async function claimAppStatusRefresh(actorUserId: string, appId: string, 
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${action}, 0))`;
     await tx.portalApiRateLimitEvent.deleteMany({ where: { action, expiresAt: { lte: now } } });
     const recent = await tx.portalApiRateLimitEvent.findFirst({ where: { action, expiresAt: { gt: now } }, orderBy: { createdAt: "desc" } });
-    if (recent) throw new PortalApiError("RATE_LIMITED", "This app was refreshed recently. Read get_app or wait before a new refresh.", Math.max(1, Math.ceil((recent.expiresAt.getTime() - now.getTime()) / 1000)));
+    if (recent) throw new PortalApiError("RATE_LIMITED", `A refresh was claimed at ${recent.createdAt.toISOString()}. Another fresh observation is available at ${recent.expiresAt.toISOString()}. This denial was not cached; retry the same operation after that time.`, Math.max(1, Math.ceil((recent.expiresAt.getTime() - now.getTime()) / 1000)));
     await tx.portalApiRateLimitEvent.create({ data: { actorUserId, action, createdAt: now, expiresAt: new Date(now.getTime() + 30_000) } });
   });
 }
