@@ -17,6 +17,7 @@ import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { repairPublishingSetup } from "./service";
 import { databaseAdditionConfig } from "./database-addition";
+import { getAddAppDatabaseEligibility } from "./database-state";
 
 const SETUP_REPAIR_FAILURE_SUMMARY =
   "Publishing setup could not be completed. Share the support reference with the portal support team.";
@@ -213,9 +214,11 @@ async function runSetupRepairForActor(
   const addition = addDatabase ? databaseAdditionConfig(appRequest) : null;
   // Adding a database is also valid after first-time setup completed but before
   // first publish. Ordinary repair keeps its existing eligibility behavior.
-  requireRepairEligibility(addition && appRequest.publishStatus === "NOT_STARTED" &&
-    appRequest.publishingSetupStatus === "READY"
-    ? { ...appRequest, publishingSetupStatus: "NOT_CHECKED" } : appRequest, dependencies);
+  if (addition) {
+    const eligibility = getAddAppDatabaseEligibility(appRequest);
+    if (!eligibility.allowed) throw new PortalApiError(eligibility.reason === "SETUP_IN_PROGRESS" ? "CONFLICT" : "ACTION_REQUIRED",
+      `Database addition requires action: ${eligibility.reason}. Inspect get_app for next steps.`);
+  } else requireRepairEligibility(appRequest, dependencies);
   if (addition?.alreadySelected && appRequest.azureDatabaseName && appRequest.publishingSetupStatus === "READY") {
     return { status: "READY" };
   }

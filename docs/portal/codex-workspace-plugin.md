@@ -52,6 +52,8 @@ exact `/api/mcp` path.
 
 The supported tool list is deliberately narrow:
 
+`get_app` includes a safe `database` summary: effective provider, recorded provisioning status, evidence source/check time, and `addDatabase` eligibility, operation, reason, and next action. `READY` describes infrastructure setup, not runtime SQL. Eligibility shares the mutation's policy but can change before the operation claims the app. Missing or conflicting configuration remains explicit rather than implying readiness.
+
 1. `list_app_templates`
 2. `list_my_apps`
 3. `create_app`
