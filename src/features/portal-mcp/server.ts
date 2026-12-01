@@ -16,7 +16,7 @@ import { createMcpHandler } from "mcp-handler";
 import { createGeneratedApp } from "@/features/app-requests/create-generated-app";
 import { getAccessibleAppSummary, getAccessiblePublishAttemptSummary } from "@/features/app-requests/get-app-summary";
 import { listOwnedAppSummaries } from "@/features/app-requests/list-owned-apps";
-import { executeIdempotentMutation } from "@/features/portal-api/idempotency";
+import { executeIdempotentMutation, executeIdempotentMutationWithMetadata } from "@/features/portal-api/idempotency";
 import type { PortalActor } from "@/features/portal-api/principal";
 import { claimPortalRateLimit } from "@/features/portal-api/rate-limit";
 import { queuePublishForActor } from "@/features/publishing/queue-publish";
@@ -73,6 +73,7 @@ export type PortalMcpDependencies = {
   retryPublishForActor: typeof retryPublishForActor;
   getActiveTemplateBySlug: typeof getActiveTemplateBySlug;
   executeIdempotentMutation: typeof executeIdempotentMutation;
+  executeIdempotentMutationWithMetadata: typeof executeIdempotentMutationWithMetadata;
   claimPortalRateLimit: typeof claimPortalRateLimit;
 };
 
@@ -105,6 +106,7 @@ const defaultDependencies: PortalMcpDependencies = {
   retryPublishForActor,
   getActiveTemplateBySlug,
   executeIdempotentMutation,
+  executeIdempotentMutationWithMetadata,
   claimPortalRateLimit,
 };
 

@@ -29,7 +29,7 @@ export function registerAddAppDatabaseTool(server: PortalMcpServer, context: Por
       const input = parsed.data;
       // Cached mutation results must not outlive the actor's app access.
       await context.getAccessibleAppSummary(context.actor, input.appId);
-      const result = await context.executeIdempotentMutation({
+      const envelope = await context.executeIdempotentMutationWithMetadata({
         actorUserId: context.actor.userId,
         operation: "add_app_database",
         idempotencyKey: input.idempotencyKey,
@@ -45,16 +45,23 @@ export function registerAddAppDatabaseTool(server: PortalMcpServer, context: Por
         }),
         resultReferences: () => ({ appRequestId: input.appId }),
       });
+      const result = envelope.value;
+      const additionOutcome = result.additionOutcome ?? null;
+      const outcomeSummary = additionOutcome === "ALREADY_ENABLED" ? "Managed PostgreSQL was already enabled; no provider changes were made."
+        : additionOutcome === "PROVISIONED" ? "Managed PostgreSQL setup was newly enabled."
+        : additionOutcome === "REPAIRED" ? "Previously selected PostgreSQL setup was completed."
+        : additionOutcome === "INCOMPLETE" ? "Database setup was not confirmed complete; inspect get_app before a separately requested repair."
+        : "This older result did not record whether setup was new or already enabled; inspect get_app for current recorded state.";
       return portalToolSuccess({
         appId: input.appId,
         databaseProvider: "postgresql",
         publishingSetupStatus: result.status,
+        additionOutcome,
+        operation: envelope.operation,
         deploymentDispatched: false,
         applicationChangesRequired: true,
         applicationGuidance,
-      }, result.status === "READY"
-        ? "Managed PostgreSQL setup is ready. No deployment was dispatched. Review the application guidance to connect and test the app; existing database code may already satisfy it."
-        : `Database setup status: ${result.status}. Setup is incomplete; inspect get_app before a separately requested repair. No deployment was dispatched.`);
+      }, `${envelope.operation.execution === "REPLAYED" ? `Cached result from ${envelope.operation.completedAt}; this is not a fresh check. ` : ""}${outcomeSummary} Setup status: ${result.status}. No deployment was dispatched. Review applicationGuidance to connect and test the app.`);
     } catch (error) { return portalToolFailure(error); }
   });
 }

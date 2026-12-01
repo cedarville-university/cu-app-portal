@@ -78,6 +78,11 @@ export type RepairPublishingSetupInput = {
   idempotencyKey?: string;
 };
 
+export type AddAppDatabaseResult = {
+  status: PublishingSetupStatus;
+  additionOutcome: "PROVISIONED" | "ALREADY_ENABLED" | "REPAIRED" | "INCOMPLETE";
+};
+
 function isStaleRepairAttempt(error: unknown) {
   return (
     error instanceof Error &&
@@ -201,17 +206,23 @@ export async function repairPublishingSetupForActor(
 export async function addAppDatabaseForActor(
   input: RepairPublishingSetupInput,
   dependencies: RepairPublishingSetupDependencies = defaultDependencies,
-): Promise<{ status: PublishingSetupStatus }> {
+): Promise<AddAppDatabaseResult> {
   return runSetupRepairForActor(input, dependencies, true);
 }
 
+function runSetupRepairForActor(input: RepairPublishingSetupInput, dependencies: RepairPublishingSetupDependencies, addDatabase: true): Promise<AddAppDatabaseResult>;
+function runSetupRepairForActor(input: RepairPublishingSetupInput, dependencies: RepairPublishingSetupDependencies, addDatabase: false): Promise<{ status: PublishingSetupStatus }>;
 async function runSetupRepairForActor(
   input: RepairPublishingSetupInput,
   dependencies: RepairPublishingSetupDependencies,
   addDatabase: boolean,
-): Promise<{ status: PublishingSetupStatus }> {
+): Promise<{ status: PublishingSetupStatus; additionOutcome?: AddAppDatabaseResult["additionOutcome"] }> {
   const appRequest = await loadAccessibleAppRequest(input, dependencies);
   const addition = addDatabase ? databaseAdditionConfig(appRequest) : null;
+  const result = (status: PublishingSetupStatus, completed = false) => ({ status,
+    ...(addition ? { additionOutcome: (completed && status === "READY"
+      ? addition.alreadySelected ? "REPAIRED" : "PROVISIONED" : "INCOMPLETE") as AddAppDatabaseResult["additionOutcome"] } : {}),
+  });
   // Adding a database is also valid after first-time setup completed but before
   // first publish. Ordinary repair keeps its existing eligibility behavior.
   if (addition) {
@@ -220,7 +231,7 @@ async function runSetupRepairForActor(
       `Database addition requires action: ${eligibility.reason}. Inspect get_app for next steps.`);
   } else requireRepairEligibility(appRequest, dependencies);
   if (addition?.alreadySelected && appRequest.azureDatabaseName && appRequest.publishingSetupStatus === "READY") {
-    return { status: "READY" };
+    return { status: "READY", additionOutcome: "ALREADY_ENABLED" };
   }
   const unconfirmedStatus = addition ? "NEEDS_REPAIR" : appRequest.publishingSetupStatus;
 
@@ -308,20 +319,18 @@ async function runSetupRepairForActor(
     if (status === "BLOCKED") {
       await notifyBlockedActor(input, dependencies);
     }
-    return { status };
+    return result(status, true);
   } catch (error) {
     if (isStaleRepairAttempt(error)) {
       console.warn(
         "Publishing setup repair attempt skipped after its claim changed.",
         { requestId: input.requestId, source: input.source },
       );
-      return {
-        status: await readRepairStatus(
+      return result(await readRepairStatus(
           input.requestId,
           unconfirmedStatus,
           dependencies,
-        ),
-      };
+        ));
     }
 
     const failureStatus =
@@ -354,14 +363,12 @@ async function runSetupRepairForActor(
       if (status === "BLOCKED") {
         await notifyBlockedActor(input, dependencies);
       }
-      return {
-        status,
-      };
+      return result(status);
     }
     if (failureStatus === "BLOCKED") {
       await notifyBlockedActor(input, dependencies);
     }
-    return { status: failureStatus };
+    return result(failureStatus);
   }
 }
 

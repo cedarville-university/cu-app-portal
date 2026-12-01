@@ -137,7 +137,7 @@ function dependencies(): PortalMcpDependencies {
     repairPublishingSetupForActor: vi.fn(async () => ({
       status: "READY" as const,
     })),
-    addAppDatabaseForActor: vi.fn(async () => ({ status: "READY" as const })),
+    addAppDatabaseForActor: vi.fn(async () => ({ status: "READY" as const, additionOutcome: "PROVISIONED" as const })),
     retryPublishForActor: vi.fn(async () => ({
       attemptId: "attempt-2",
       status: "QUEUED" as const,
@@ -147,6 +147,10 @@ function dependencies(): PortalMcpDependencies {
       await options.claimRateLimit();
       return options.execute();
     }) as PortalMcpDependencies["executeIdempotentMutation"],
+    executeIdempotentMutationWithMetadata: vi.fn(async (options) => {
+      await options.claimRateLimit();
+      return { value: await options.execute(), operation: { id: "op-1", execution: "EXECUTED", completedAt: "2026-12-01T12:00:00Z" } };
+    }) as PortalMcpDependencies["executeIdempotentMutationWithMetadata"],
     claimPortalRateLimit: vi.fn(async () => undefined),
   };
 }

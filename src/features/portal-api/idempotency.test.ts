@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PortalApiError } from "./errors";
 import {
   executeIdempotentMutation,
+  executeIdempotentMutationWithMetadata,
   type PortalApiOperationRecord,
   type PortalApiOperationStore,
 } from "./idempotency";
@@ -137,6 +138,27 @@ describe("stable portal API input JSON", () => {
 });
 
 describe("executeIdempotentMutation", () => {
+  it("reports fresh execution separately from replay while preserving original completion time", async () => {
+    const store = new InMemoryOperationStore();
+    const options = mutationOptions(store);
+    const first = await executeIdempotentMutationWithMetadata(options);
+    const replay = await executeIdempotentMutationWithMetadata(options);
+    expect(first.value).toEqual({ requestId: "req-1" });
+    expect(first.operation).toMatchObject({ id: "op-1", execution: "EXECUTED", completedAt: expect.any(String) });
+    expect(replay).toEqual({ value: first.value, operation: { ...first.operation, execution: "REPLAYED" } });
+    expect(options.execute).toHaveBeenCalledOnce();
+    expect(store.all()[0].safeResult).toEqual({ requestId: "req-1" });
+    expect(store.all()[0].safeResult).not.toHaveProperty("operation");
+  });
+
+  it("returns legacy cached values with replay metadata without inventing an outcome", async () => {
+    const store = new InMemoryOperationStore();
+    const options = mutationOptions(store, { execute: vi.fn().mockResolvedValue({ status: "READY" }) });
+    await executeIdempotentMutation(options);
+    expect(await executeIdempotentMutationWithMetadata(options)).toMatchObject({
+      value: { status: "READY" }, operation: { execution: "REPLAYED" } });
+  });
+
   it("replays a succeeded result for an identical key and canonical input", async () => {
     const store = new InMemoryOperationStore();
     const execute = vi.fn().mockResolvedValue({ requestId: "req-1" });

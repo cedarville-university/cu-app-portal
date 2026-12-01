@@ -12,12 +12,14 @@ function fixture() {
   const context = {
     actor: { userId: "owner", isAdmin: false },
     getAccessibleAppSummary: vi.fn().mockResolvedValue({ id: input.appId, sourceOfTruth: "PORTAL_MANAGED_REPO" }),
-    addAppDatabaseForActor: vi.fn().mockResolvedValue({ status: "READY" }),
+    addAppDatabaseForActor: vi.fn().mockResolvedValue({ status: "READY", additionOutcome: "PROVISIONED" }),
     claimPortalRateLimit: vi.fn().mockResolvedValue(undefined),
-    executeIdempotentMutation: vi.fn(async (options: { idempotencyKey: string; claimRateLimit: () => Promise<void>; execute: () => Promise<unknown> }) => {
-      if (cached.has(options.idempotencyKey)) return cached.get(options.idempotencyKey);
+    executeIdempotentMutationWithMetadata: vi.fn(async (options: { idempotencyKey: string; claimRateLimit: () => Promise<void>; execute: () => Promise<unknown> }) => {
+      const operation = { id: "operation-1", completedAt: "2026-12-01T12:00:00.000Z" };
+      if (cached.has(options.idempotencyKey)) return { value: cached.get(options.idempotencyKey), operation: { ...operation, execution: "REPLAYED" } };
       await options.claimRateLimit();
-      const result = await options.execute(); cached.set(options.idempotencyKey, result); return result;
+      const result = await options.execute(); cached.set(options.idempotencyKey, result);
+      return { value: result, operation: { ...operation, execution: "EXECUTED" } };
     }),
   };
   registerAddAppDatabaseTool(server as unknown as PortalMcpServer, context as unknown as PortalMcpToolContext);
@@ -32,6 +34,7 @@ describe("add_app_database MCP tool", () => {
     const result = await f.invoke();
     expect(result).toMatchObject({ structuredContent: { appId: input.appId, databaseProvider: "postgresql",
       publishingSetupStatus: "READY", deploymentDispatched: false, applicationChangesRequired: true } });
+    expect(result).toMatchObject({ structuredContent: { additionOutcome: "PROVISIONED", operation: { execution: "EXECUTED" } } });
     expect(JSON.stringify(result)).toMatch(/DATABASE_URL/);
     expect(JSON.stringify(result)).toMatch(/migration/i);
     expect(JSON.stringify(result)).toMatch(/deployment-manifest.json/);
@@ -42,11 +45,12 @@ describe("add_app_database MCP tool", () => {
 
   it("replays the same operation without provisioning or charging the limit twice", async () => {
     const f = fixture();
-    expect(await f.invoke()).toEqual(await f.invoke());
+    expect(await f.invoke()).toMatchObject({ structuredContent: { operation: { execution: "EXECUTED" } } });
+    expect(await f.invoke()).toMatchObject({ structuredContent: { additionOutcome: "PROVISIONED", operation: { execution: "REPLAYED" } } });
     expect(f.context.addAppDatabaseForActor).toHaveBeenCalledOnce();
     expect(f.context.claimPortalRateLimit).toHaveBeenCalledOnce();
     expect(f.context.claimPortalRateLimit).toHaveBeenCalledWith("owner", "add_app_database");
-    expect(f.context.executeIdempotentMutation).toHaveBeenCalledWith(expect.objectContaining({
+    expect(f.context.executeIdempotentMutationWithMetadata).toHaveBeenCalledWith(expect.objectContaining({
       operation: "add_app_database", actorUserId: "owner", input: { appId: input.appId }, expiresInSeconds: 604800,
     }));
   });
@@ -55,12 +59,18 @@ describe("add_app_database MCP tool", () => {
     const f = fixture(); await f.invoke();
     f.context.getAccessibleAppSummary.mockRejectedValueOnce(new PortalApiError("NOT_FOUND", "App not found."));
     expect(await f.invoke()).toMatchObject({ isError: true, structuredContent: { code: "NOT_FOUND" } });
-    expect(f.context.executeIdempotentMutation).toHaveBeenCalledOnce();
+    expect(f.context.executeIdempotentMutationWithMetadata).toHaveBeenCalledOnce();
   });
 
   it("does not claim a completed database when provider setup needs repair", async () => {
     const f = fixture(); f.context.addAppDatabaseForActor.mockResolvedValue({ status: "NEEDS_REPAIR" });
     expect(await f.invoke()).toMatchObject({ structuredContent: { publishingSetupStatus: "NEEDS_REPAIR" } });
+  });
+
+  it("does not invent an addition outcome for legacy cached results", async () => {
+    const f = fixture();
+    f.context.addAppDatabaseForActor.mockResolvedValue({ status: "READY" });
+    expect(await f.invoke()).toMatchObject({ structuredContent: { additionOutcome: null } });
   });
 
   it("does not provision after rate-limit denial and redacts provider exceptions", async () => {

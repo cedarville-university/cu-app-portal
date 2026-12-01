@@ -87,22 +87,31 @@ function restoreFailedOperation(record: PortalApiOperationRecord): never {
   );
 }
 
+export type IdempotentMutationResult<T> = {
+  value: T;
+  operation: { id: string; execution: "EXECUTED" | "REPLAYED"; completedAt: string };
+};
+
+function withMetadata<T>(value: T, record: PortalApiOperationRecord, execution: "EXECUTED" | "REPLAYED"): IdempotentMutationResult<T> {
+  return { value, operation: { id: record.id, execution, completedAt: record.updatedAt.toISOString() } };
+}
+
 async function resolveExisting<TResult>(
   record: PortalApiOperationRecord,
   inputDigest: string,
   claimRateLimit: () => Promise<void>,
   rateLimitAlreadyClaimed = false,
-): Promise<TResult> {
+): Promise<IdempotentMutationResult<TResult>> {
   if (record.inputDigest !== inputDigest || record.state === "PENDING") {
     if (!rateLimitAlreadyClaimed) await claimRateLimit();
     throw new PortalApiError("CONFLICT", "This operation is already being processed or has changed.");
   }
 
   if (record.state === "FAILED") restoreFailedOperation(record);
-  return record.safeResult as TResult;
+  return withMetadata(record.safeResult as TResult, record, "REPLAYED");
 }
 
-export async function executeIdempotentMutation<TInput, TResult>(options: {
+export type IdempotentMutationOptions<TInput, TResult> = {
   actorUserId: string;
   operation: string;
   idempotencyKey: string;
@@ -115,7 +124,13 @@ export async function executeIdempotentMutation<TInput, TResult>(options: {
     publishAttemptId?: string;
   };
   store?: PortalApiOperationStore;
-}): Promise<TResult> {
+};
+
+export async function executeIdempotentMutation<TInput, TResult>(options: IdempotentMutationOptions<TInput, TResult>): Promise<TResult> {
+  return (await executeIdempotentMutationWithMetadata(options)).value;
+}
+
+export async function executeIdempotentMutationWithMetadata<TInput, TResult>(options: IdempotentMutationOptions<TInput, TResult>): Promise<IdempotentMutationResult<TResult>> {
   if (!UUID_PATTERN.test(options.idempotencyKey)) {
     throw new PortalApiError("INVALID_INPUT", "A valid idempotency key is required.");
   }
@@ -130,7 +145,7 @@ export async function executeIdempotentMutation<TInput, TResult>(options: {
 
   const existing = await store.find(options.actorUserId, options.operation, options.idempotencyKey);
   if (existing) {
-    return resolveExisting(existing, inputDigest, options.claimRateLimit);
+    return resolveExisting<TResult>(existing, inputDigest, options.claimRateLimit);
   }
 
   await options.claimRateLimit();
@@ -151,7 +166,7 @@ export async function executeIdempotentMutation<TInput, TResult>(options: {
     if (!isUniqueViolation(error)) throw error;
     const racedRecord = await store.find(options.actorUserId, options.operation, options.idempotencyKey);
     if (!racedRecord) throw error;
-    return resolveExisting(racedRecord, inputDigest, options.claimRateLimit, true);
+    return resolveExisting<TResult>(racedRecord, inputDigest, options.claimRateLimit, true);
   }
 
   let result: TResult;
@@ -170,11 +185,11 @@ export async function executeIdempotentMutation<TInput, TResult>(options: {
   }
 
   const safeResult = stableJsonValue(result) as Prisma.JsonValue;
-  await store.update(record.id, {
+  const completed = await store.update(record.id, {
     state: "SUCCEEDED",
     safeResult,
     errorCode: null,
     ...options.resultReferences?.(result),
   });
-  return result;
+  return withMetadata(result, completed, "EXECUTED");
 }
