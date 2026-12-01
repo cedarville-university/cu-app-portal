@@ -26,6 +26,8 @@ const inviteKey = "00000000-0000-4000-8000-000000000003";
 const checkKey = "00000000-0000-4000-8000-000000000004";
 const request = { id: "app-1", repositoryStatus: "READY", repositoryOwner: "cedarville", repositoryName: "app-1", supportReference: "SUP-1" };
 const app: PortalAppSummary = {
+  database: { provider: "none", provisioningStatus: "NOT_SELECTED", evidenceSource: "recorded_setup", checkedAt: null,
+    addDatabase: { allowed: true, operation: "PROVISION", reason: null, nextAction: "add_app_database" } },
   id: "app-1", appName: "Example app", template: { slug: "web-app", name: "Custom Web App" },
   sourceOfTruth: "PORTAL_MANAGED_REPO", generationStatus: "SUCCEEDED", repositoryStatus: "READY",
   publishingSetupStatus: "NOT_CHECKED", publishStatus: "NOT_STARTED",

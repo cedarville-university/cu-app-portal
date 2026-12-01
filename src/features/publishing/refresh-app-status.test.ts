@@ -24,7 +24,7 @@ const record = {
   azureWebAppName: "app", azureDefaultHostName: "app.azurewebsites.net",
   publishStatus: "DEPLOYING", publishingSetupStatus: "READY", publishAttempts: [original],
 };
-const run = { id: "123", status: "completed", conclusion: "success", headBranch: "main",
+const run = { id: "123", url: "https://github.com/cedarville/app/actions/runs/123", status: "completed", conclusion: "success", headBranch: "main",
   headSha: "a".repeat(40), path: ".github/workflows/deploy-azure-app-service.yml" };
 const input = { requestId: "app", actorUserId: "owner" };
 

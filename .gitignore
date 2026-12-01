@@ -15,6 +15,7 @@ tsconfig.next.tsbuildinfo
 .artifacts
 test-results
 .worktrees
+.superpowers/
 .claude/worktrees
 dontpublish
 .idea

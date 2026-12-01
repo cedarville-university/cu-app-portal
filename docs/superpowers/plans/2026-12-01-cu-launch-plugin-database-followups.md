@@ -267,6 +267,12 @@ Use disposable apps with explicit pilot creation/publish authorization. For each
 
 ## Baseline verification and limits of this evaluation
 
+### P0 implementation record
+
+The P0 source increment (Tasks 1–3 and Task 8's release tooling/package preparation) is implemented on `codex/plugin-database-p0`. The portal package is `1.0.8+codex.20261201`, MCP server version `1.5.0`, and catalog revision `2026-12-01.database-p0`. No schema migration is required. Local verification includes the full Vitest suite (2,128 passing, two skipped), production portal build, publishing-worker build, actual local protocol catalog snapshot, and secret-safe verifier failure cases.
+
+Task 8's deployed-discovery, workspace sync, disposable pilot and fresh-chat visibility gates remain pending; local source verification does not satisfy them. Tasks 4–7 remain for the later P1/P2 increments. Standalone `tsc` has pre-existing test-file diagnostics, separately compared with the primary checkout; the production build succeeds.
+
 On December 1, 2026, the six targeted suites below passed: **96 tests**.
 
 ```bash

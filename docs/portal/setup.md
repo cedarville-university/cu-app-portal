@@ -1,5 +1,7 @@
 # CU Launch Setup
 
+For the optional CU Launch plugin, recorded database state, explicit addition outcomes and scoped publish refresh are documented in [workspace plugin operations](codex-workspace-plugin.md). Fresh refreshes default to 20 per actor per ten minutes (`PORTAL_MCP_RATE_REFRESH_MAX`, lower-only) and one per app per 30 seconds across actors. No P0 schema migration is required. Before advertising new plugin tools, verify deployed discovery and complete the separate workspace/host refresh gates in that runbook.
+
 ## Database addition through MCP
 
 The CU Launch plugin supports `add_app_database` for existing managed apps. No new schema migration or UI is required. The tool uses the existing Azure PostgreSQL, Key Vault, and publishing setup identities and permissions. Its dedicated limit defaults to three calls per actor per hour; `PORTAL_MCP_RATE_DATABASE_MAX` may only lower that limit. Deploy the portal and refresh MCP metadata plus workspace plugin source version `1.0.7+codex.20261130` to expose the capability. See [tool behavior and rollout checks](codex-workspace-plugin.md#add-a-database-to-an-existing-app).

@@ -14,7 +14,25 @@ The dedicated rate limit is three operations per actor per hour, with lower-only
 
 Addition results include `additionOutcome`: `PROVISIONED` (newly enabled setup), `ALREADY_ENABLED` (no provider writes), `REPAIRED` (previous selection completed), or `INCOMPLETE`. This does not establish that Azure physically created a new resource or that application code uses the database. `operation.execution` distinguishes `EXECUTED` from `REPLAYED`, with the original completion time. Replayed results are historical; use `get_app` for current recorded state. Older cached results return a null outcome instead of guessing.
 
-Source package `1.0.7+codex.20261130` and MCP server `1.4.0` prepare this capability. Deploy the portal and sync the managed plugin source through the existing release process without changing plugin identity or sharing. Refresh connection metadata. Before claiming live availability, verify a disposable no-database app, an already-ready no-op, a denied user/revoked-access replay, an unsupported static import, safe partial failure/recovery, and local application integration. Local tests are source verification, not rollout evidence.
+The initial database-addition release used package `1.0.7+codex.20261130` and MCP server `1.4.0`. The database-state/outcome/refresh follow-up uses package `1.0.8+codex.20261201`, MCP server `1.5.0`, and catalog revision `2026-12-01.database-p0`. Deploy the portal and sync the managed plugin source through the existing release process without changing plugin identity or sharing. Refresh connection metadata. Before claiming live availability, verify a disposable no-database app, an already-ready no-op, a denied user/revoked-access replay, an unsupported static import, safe partial failure/recovery, and local application integration. Local tests are source verification, not rollout evidence.
+
+## Tool catalog release gates
+
+`src/features/portal-mcp/tool-catalog.ts` owns approved tool registration, names, server version and catalog revision. The verifier reads actual local protocol discovery, checks packaged/operator coverage, and hashes normalized tool names, titles, descriptions, input/output schemas and risk annotations. Tool/object ordering does not change the digest. It uses the repository's current `2026-07-28` MCP protocol; it does not upgrade the deployed protocol or invent a legacy fallback.
+
+From the reviewed checkout, inspect the local snapshot with `npm run plugin:verify-release -- --snapshot`. For a machine-readable snapshot, use `node --import tsx scripts/plugins/verify-portal-release.mjs --snapshot` and redirect stdout to a local evidence file. This needs no bearer token or provider calls. A dirty snapshot is labeled `sourceDirty: true` and is not release evidence.
+
+From a clean reviewed checkout, provide the canonical HTTPS `/api/mcp` endpoint through `PORTAL_MCP_RELEASE_URL` and an existing approved delegated session token through `PORTAL_MCP_RELEASE_TOKEN`. Load the token using the approved secure environment mechanism; never pass it as a command argument, paste it into committed files, or include it in evidence. Run:
+
+```bash
+npm run plugin:verify-release -- --url "$PORTAL_MCP_RELEASE_URL"
+```
+
+The read-only verifier requests only `server/discover` and all `tools/list` pages. It rejects redirects, unexpected protocol/version, schema/annotation changes, repeated cursors, unsafe endpoint parameters, and oversized results. Errors omit response bodies and tokens. Its receipt includes backend commit, package/server/catalog versions, digest, tool count and verification time. It explicitly leaves `pluginHostVerified: false`.
+
+Use the [release evidence template](plugin-release-evidence-template.md) for each increment: apply required migrations (none for this P0 release), deploy backend and affected publishing worker, verify ordinary portal health, compare authenticated deployed discovery, sync the reviewed package, perform the host's supported refresh/reconnect, and open a fresh pilot chat. Verify `refresh_app_status` is visible and perform a harmless authorized read or validation denial. Tool-list notifications, when supported, are only a convenience; existing chats are not assumed to hot-reload.
+
+The current workflow has no approved delegated MCP verification session in CI. Authenticated verification remains an explicit operator gate; do not substitute browser cookies or an app-only token. Backend capability and user-visible host capability are separate gates. Preserve the previous tool contracts during package-refresh lag, and do not claim the full release verified until both gates have evidence.
 
 ## Refresh publishing state without deploying
 
@@ -36,7 +54,7 @@ instructions, and it does not authorize changes to portal UI workflows.
 The following is **locally verified** in the repository: disabled-by-default
 MCP configuration parsing; the protected `/api/mcp` route and
 `/.well-known/oauth-protected-resource` metadata route; bearer-token claim
-validation; twenty-two tool adapters; rate-limit and idempotency contracts; the
+validation; the registered tool adapters; rate-limit and idempotency contracts; the
 skills-only plugin package; its marketplace descriptor; and the guarded
 finalizer script.
 
@@ -86,6 +104,8 @@ The supported tool list is deliberately narrow:
 20. `prepare_imported_app`
 21. `verify_imported_app`
 22. `review_imported_app_login`
+23. `add_app_database`
+24. `refresh_app_status`
 
 `request_github_access` accepts only the signed-in actor's GitHub username already saved in CU Launch settings. The portal records the app, actor, and normalized username before asking GitHub to grant access so later collaborator removal can revoke every recorded identity even if the profile changes.
 

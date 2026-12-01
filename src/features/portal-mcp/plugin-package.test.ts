@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { PORTAL_TOOL_NAMES } from "./tool-catalog";
 
 const root = process.cwd();
 const pluginRoot = resolve(root, "plugins/cedarville-app-portal");
@@ -69,31 +70,7 @@ describe("CU Launch workspace plugin package", () => {
 
   it("keeps the workspace skill distinct and exposes every MCP tool", () => {
     const skill = readFileSync(resolve(skillRoot, "SKILL.md"), "utf8");
-    const tools = [
-      "adopt_existing_app",
-      "get_app_import_status",
-      "prepare_imported_app",
-      "verify_imported_app",
-      "review_imported_app_login",
-      "list_app_templates",
-      "list_my_apps",
-      "create_app",
-      "get_app",
-      "get_my_profile",
-      "set_my_github_username",
-      "request_github_access",
-      "publish_app_to_azure",
-      "get_publish_status",
-      "repair_publishing_setup",
-      "add_app_database",
-      "retry_publish",
-      "set_app_environment",
-      "get_app_environment",
-      "admin_list_apps",
-      "admin_debug_app",
-      "admin_find_users",
-      "admin_get_app_logs",
-    ];
+    const tools = PORTAL_TOOL_NAMES;
 
     expect(skill).toContain("name: cedarville-app-portal-workspace");
     for (const tool of tools) {
