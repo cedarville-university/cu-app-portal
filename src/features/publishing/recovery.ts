@@ -22,7 +22,15 @@ export type RecoveryEvidence = {
 };
 
 export const defaultRecoveryEvidence: RecoveryEvidence = {
-  async workflow(attempt) {
+  workflow: (attempt) => inspectRecordedPublishWorkflow(attempt),
+  async health(url, appId) {
+    const app=await prisma.appRequest.findUnique({where:{id:appId},select:{template:{select:{slug:true}}}});
+    if (!app) throw new Error("The recovery app is unavailable.");
+    return app.template.slug === "mcp-server" ? verifyMcpDeployment(appId,url) : verifyPublishedUrl(url);
+  },
+};
+
+export async function inspectRecordedPublishWorkflow(attempt: RecoveryAttempt, timeoutMs = 30_000) {
     const app = attempt.appRequest;
     if (!app.repositoryOwner || !app.repositoryName || !attempt.githubWorkflowRunId) throw new Error("The publish attempt has no recorded GitHub deployment run.");
     const config = loadGitHubAppConfig();
@@ -30,16 +38,44 @@ export const defaultRecoveryEvidence: RecoveryEvidence = {
     if (!installationId) throw new Error("GitHub installation is not configured for the app repository.");
     const github = createGitHubAppClient({
       appId: config.appId, privateKey: config.privateKey, installationId,
-      fetchImpl: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(30_000) }),
+      fetchImpl: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) }),
     });
     return github.getWorkflowRun({ owner: app.repositoryOwner, name: app.repositoryName, runId: attempt.githubWorkflowRunId });
-  },
-  async health(url, appId) {
-    const app=await prisma.appRequest.findUnique({where:{id:appId},select:{template:{select:{slug:true}}}});
-    if (!app) throw new Error("The recovery app is unavailable.");
-    return app.template.slug === "mcp-server" ? verifyMcpDeployment(appId,url) : verifyPublishedUrl(url);
-  },
-};
+}
+
+export class PublishObservationSuperseded extends Error {}
+
+// Observation-only settlement: no queue, provider mutation, retry or requeue.
+// Compare the exact worker generation and app snapshot inside one transaction.
+export async function settleObservedPublish(attempt: RecoveryAttempt, success: boolean, url: string | null, verification?: VerificationResult) {
+  const app = attempt.appRequest;
+  const now = new Date();
+  await prisma.$transaction(async tx => {
+    const latest = await tx.publishAttempt.findFirst({ where: { appRequestId: app.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+    if (!latest || latest.id !== attempt.id || latest.status !== attempt.status || latest.githubWorkflowRunId !== attempt.githubWorkflowRunId
+      || latest.workerToken !== attempt.workerToken
+      || (latest.workerLeaseExpiresAt?.getTime() ?? null) !== (attempt.workerLeaseExpiresAt?.getTime() ?? null)
+      || latest.workerLeaseExpiresAt && latest.workerLeaseExpiresAt > now) throw new PublishObservationSuperseded();
+    const changed = await tx.publishAttempt.updateMany({
+      where: { id: attempt.id, status: attempt.status, githubWorkflowRunId: attempt.githubWorkflowRunId,
+        workerToken: attempt.workerToken, workerLeaseExpiresAt: attempt.workerLeaseExpiresAt, workerHeartbeatAt: attempt.workerHeartbeatAt },
+      data: { status: success ? "SUCCEEDED" : "FAILED", stage: success ? "COMPLETED" : "FAILED",
+        errorSummary: success ? null : "The recorded GitHub deployment did not succeed. Review diagnostics before retrying.",
+        finishedAt: attempt.finishedAt ?? now, ...(verification ? { verifiedAt: verification.verifiedAt } : {}),
+        workerToken: null, workerLeaseExpiresAt: now, workerHeartbeatAt: now },
+    });
+    if (changed.count !== 1) throw new PublishObservationSuperseded();
+    const saved = await tx.appRequest.updateMany({
+      where: { id: app.id, updatedAt: app.updatedAt, publishStatus: app.publishStatus, publishingSetupStatus: app.publishingSetupStatus,
+        azureWebAppName: app.azureWebAppName, azureDefaultHostName: app.azureDefaultHostName,
+        primaryPublishUrl: app.primaryPublishUrl, repositoryOwner: app.repositoryOwner, repositoryName: app.repositoryName },
+      data: success ? { publishStatus: "SUCCEEDED", publishUrl: url, publishingSetupStatus: "READY", publishingSetupErrorSummary: null,
+        publishErrorSummary: null, publishWarningSummary: recoveredWarning(app, verification?.warningSummary), lastPublishedAt: attempt.finishedAt ?? verification!.verifiedAt }
+        : { publishStatus: "FAILED", publishErrorSummary: "The recorded GitHub deployment did not succeed. Review diagnostics before retrying." },
+    });
+    if (saved.count !== 1) throw new PublishObservationSuperseded();
+  }, { isolationLevel: "Serializable" });
+}
 
 export function recoveredWarning(app: RecoveryAttempt["appRequest"], healthWarning?: string) {
   // Recovery can verify an already dispatched run, but does not replay the

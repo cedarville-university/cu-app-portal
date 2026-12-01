@@ -164,6 +164,7 @@ function allowedNextActions(
 
   if (app.publishStatus !== "NOT_STARTED") {
     actions.push("get_publish_status");
+    actions.push("refresh_app_status");
   }
 
   if (resolveAppDatabaseState(app).addDatabase.allowed) actions.push("add_app_database");

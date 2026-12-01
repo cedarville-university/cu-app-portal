@@ -104,6 +104,14 @@ beforeEach(() => {
 });
 
 describe("getAccessibleAppSummary", () => {
+  it("offers scoped refresh when publishing may be stranded", async () => {
+    mocks.appRequestFindFirst.mockResolvedValue(managedApp({ publishStatus: "DEPLOYING", submittedConfig: { databaseProvider: "none" } }));
+    expect(await getAccessibleAppSummary(collaborator, "app-1")).toMatchObject({
+      allowedNextActions: expect.arrayContaining(["refresh_app_status"]),
+      database: { addDatabase: { allowed: false, reason: "PUBLISH_ACTIVE", nextAction: "refresh_app_status" } },
+    });
+  });
+
   it("exposes safe recorded database readiness and exact addition eligibility", async () => {
     mocks.appRequestFindFirst.mockResolvedValue(managedApp({
       submittedConfig: { databaseProvider: "postgresql", privateValue: "never-return" },
@@ -152,6 +160,7 @@ describe("getAccessibleAppSummary", () => {
         "repair_publishing_setup",
         "retry_publish",
         "get_publish_status",
+        "refresh_app_status",
         "add_app_database",
         "open_portal_for_advanced_management",
       ],

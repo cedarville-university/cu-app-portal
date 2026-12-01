@@ -4,6 +4,8 @@ Existing apps can add managed PostgreSQL through the CU Launch plugin's `add_app
 
 The plugin's `get_app` summary includes the selected database provider, recorded provisioning state and check time, and whether database addition is allowed with a specific next action. Recorded setup readiness does not verify that the running application connects to PostgreSQL.
 
+Use the plugin's `refresh_app_status` tool to inspect a finished deployment and safely reconcile a stranded publishing status without redeploying. It preserves active worker leases and returns current database eligibility after reconciliation. Database additions distinguish new setup, already-enabled no-ops, repairs, and cached replays.
+
 The advanced MCP server starter and CU Launch–Plugin Creator handoff are approved for production rollout. The starter retains Azure hosting, requires Cedarville sign-in, and offers optional managed PostgreSQL, defaulting to no database. See [MCP servers](docs/portal/mcp-servers.md) and the [production rollout record](docs/portal/mcp-server-production-rollout-2026-11-17.md) for current deployment status and per-server Entra enrollment.
 
 Azure deployments keep the Next.js runtime cache in writable `/home/cu-app-portal/next-cache` storage. The deployment package links `.next/cache` there, and `npm start` creates the target before starting the server. See [technical operations](docs/portal/technical-operations.md) for deployment details.

@@ -661,6 +661,18 @@ describe("createGitHubAppClient", () => {
     );
   });
 
+  it("retains branch, commit and workflow identity when inspecting a recorded run", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
+      .mockResolvedValueOnce(createJsonResponse({ id: 123, html_url: "https://github.com/org/app/actions/runs/123",
+        status: "completed", conclusion: "success", head_sha: "a".repeat(40), head_branch: "main",
+        path: ".github/workflows/deploy-azure-app-service.yml" }));
+    const client = createGitHubAppClient({ appId: "12345", installationId: "111", fetchImpl,
+      privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString() });
+    expect(await client.getWorkflowRun({ owner: "org", name: "app", runId: "123" })).toMatchObject({
+      headSha: "a".repeat(40), headBranch: "main", path: ".github/workflows/deploy-azure-app-service.yml" });
+  });
+
   it("deletes a repository and treats a missing repository as already deleted", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi

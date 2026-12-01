@@ -23,6 +23,8 @@ import { queuePublishForActor } from "@/features/publishing/queue-publish";
 import { retryPublishForActor } from "@/features/publishing/retry-publish";
 import { addAppDatabaseForActor, repairPublishingSetupForActor } from "@/features/publishing/setup/repair-publishing-setup";
 import { registerAddAppDatabaseTool } from "./tools/add-app-database";
+import { registerRefreshAppStatusTool } from "./tools/refresh-app-status";
+import { refreshAppStatusForActor } from "@/features/publishing/refresh-app-status";
 import { grantRepositoryAccessForActor } from "@/features/repositories/grant-repository-access";
 import { getActiveTemplateBySlug } from "@/features/templates/catalog";
 import { listPortalTemplateSummaries } from "@/features/templates/portal-api";
@@ -70,6 +72,7 @@ export type PortalMcpDependencies = {
   queuePublishForActor: typeof queuePublishForActor;
   repairPublishingSetupForActor: typeof repairPublishingSetupForActor;
   addAppDatabaseForActor: typeof addAppDatabaseForActor;
+  refreshAppStatusForActor: typeof refreshAppStatusForActor;
   retryPublishForActor: typeof retryPublishForActor;
   getActiveTemplateBySlug: typeof getActiveTemplateBySlug;
   executeIdempotentMutation: typeof executeIdempotentMutation;
@@ -103,6 +106,7 @@ const defaultDependencies: PortalMcpDependencies = {
   queuePublishForActor,
   repairPublishingSetupForActor,
   addAppDatabaseForActor,
+  refreshAppStatusForActor,
   retryPublishForActor,
   getActiveTemplateBySlug,
   executeIdempotentMutation,
@@ -126,6 +130,7 @@ export function registerPortalTools(
   registerGetPublishStatusTool(server, context);
   registerRepairPublishingSetupTool(server, context);
   registerAddAppDatabaseTool(server, context);
+  registerRefreshAppStatusTool(server, context);
   registerRetryPublishTool(server, context);
   registerGetAppEnvironmentTool(server, context);
   registerSetAppEnvironmentTool(server, context);

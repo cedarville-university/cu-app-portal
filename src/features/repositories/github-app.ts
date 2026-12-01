@@ -214,6 +214,9 @@ type GitHubWorkflowRunResponse = {
   html_url: string;
   status: string;
   conclusion: string | null;
+  head_sha?: string;
+  head_branch?: string;
+  path?: string;
 };
 
 type GitHubApiError = Error & {
@@ -1205,6 +1208,9 @@ export function createGitHubAppClient({
         url: run.html_url,
         status: run.status,
         conclusion: run.conclusion,
+        ...(run.head_sha ? { headSha: run.head_sha } : {}),
+        ...(run.head_branch ? { headBranch: run.head_branch } : {}),
+        ...(run.path ? { path: run.path } : {}),
       };
     },
   };
