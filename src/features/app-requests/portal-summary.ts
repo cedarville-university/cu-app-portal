@@ -19,6 +19,7 @@ import { buildMcpConnectionSummary, type McpConnectionSummary } from "@/features
 import type { McpIdentityRecord } from "@/features/mcp-servers/types";
 import { needsImportedLoginReview } from "@/features/repository-imports/login-review";
 import { resolveAppDatabaseState, type AppDatabaseState } from "@/features/publishing/setup/database-state";
+import { databaseIntegrationFramework, type DatabaseIntegrationFramework } from "@/features/publishing/setup/database-integration-guidance";
 
 export type PortalNextAction =
   | "add_app_database"
@@ -45,6 +46,7 @@ export type PortalPublishAttemptSummary = {
 };
 
 export type PortalAppSummary = {
+  integrationFramework?: DatabaseIntegrationFramework;
   database: AppDatabaseState;
   mcp?: McpConnectionSummary | null;
   id: string;
@@ -186,6 +188,7 @@ export function summarizePortalApp(
   return {
     id: app.id,
     database: resolveAppDatabaseState(app),
+    integrationFramework: databaseIntegrationFramework(app),
     mcp: app.template.slug === "mcp-server" ? buildMcpConnectionSummary(app.mcpConfiguration, {published:app.publishStatus === "SUCCEEDED"}) : null,
     appName: app.appName,
     template: app.template,

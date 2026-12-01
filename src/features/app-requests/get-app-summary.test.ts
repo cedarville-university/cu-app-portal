@@ -172,6 +172,7 @@ describe("getAccessibleAppSummary", () => {
       "database",
       "generationStatus",
       "id",
+      "integrationFramework",
       "latestAttempt",
       "liveUrl",
       "mcp",

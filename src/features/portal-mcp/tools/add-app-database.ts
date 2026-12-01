@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PortalApiError } from "@/features/portal-api/errors";
 import { portalMcpInputSchema, portalToolFailure, portalToolSuccess } from "../result";
 import type { PortalMcpServer, PortalMcpToolContext } from "../server";
+import { buildDatabaseIntegrationGuidance } from "@/features/publishing/setup/database-integration-guidance";
 
 export const addAppDatabaseToolInputSchema = z.object({
   appId: z.string().min(1).max(128),
@@ -28,7 +29,7 @@ export function registerAddAppDatabaseTool(server: PortalMcpServer, context: Por
       if (!parsed.success) throw new PortalApiError("INVALID_INPUT", "Provide an app ID and a valid idempotency UUID only.");
       const input = parsed.data;
       // Cached mutation results must not outlive the actor's app access.
-      await context.getAccessibleAppSummary(context.actor, input.appId);
+      const app = await context.getAccessibleAppSummary(context.actor, input.appId);
       const envelope = await context.executeIdempotentMutationWithMetadata({
         actorUserId: context.actor.userId,
         operation: "add_app_database",
@@ -61,6 +62,7 @@ export function registerAddAppDatabaseTool(server: PortalMcpServer, context: Por
         deploymentDispatched: false,
         applicationChangesRequired: true,
         applicationGuidance,
+        integrationGuidance: buildDatabaseIntegrationGuidance({ framework: app.integrationFramework ?? "unknown", sourceOfTruth: app.sourceOfTruth }),
       }, `${envelope.operation.execution === "REPLAYED" ? `Cached result from ${envelope.operation.completedAt}; this is not a fresh check. ` : ""}${outcomeSummary} Setup status: ${result.status}. No deployment was dispatched. Review applicationGuidance to connect and test the app.`);
     } catch (error) { return portalToolFailure(error); }
   });

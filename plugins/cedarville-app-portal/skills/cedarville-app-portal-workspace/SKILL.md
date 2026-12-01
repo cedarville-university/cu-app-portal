@@ -92,6 +92,8 @@ Read `get_app.database` for provider, recorded provisioning state, check time an
 
 Follow the returned `applicationGuidance` within the user's requested scope. Inspect existing persistence, add server-only access using `DATABASE_URL`, and add versioned non-destructive migrations and permission checks as needed. Update `app-portal/deployment-manifest.json` to match PostgreSQL, including its production setting and `applicationSettings`, while preserving runtime/authentication choices. Update local instructions and any app-local skill that still says no database. Test locally; never copy production data. For imported apps, refresh readiness and any required sign-in review after a code change. Keep subsequent publishing separately authorized and explain default-branch auto-deploy before pushing to a published app. Infrastructure readiness does not prove the app uses the database.
 
+Use the structured `integrationGuidance` with the recorded `get_app.integrationFramework`, then inspect the actual code. [PostgreSQL integration](references/postgresql-integration.md) explains the Next.js/MCP, Express and FastAPI handoffs. Reuse a working data layer; include production migration dependencies/assets, locking, timeout and failure behavior, and test the real startup command from a clean local database. Unknown/static runtime guidance requires action, not automatic architecture migration.
+
 ## Publish and Recover
 
 Before any publish, republish, repair, or retry, use `get_app` and follow `allowedNextActions`. Each newly approved logical operation receives its own stable UUID under the shared mutation replay contract.

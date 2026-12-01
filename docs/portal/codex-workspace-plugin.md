@@ -2,6 +2,8 @@
 
 ## Add a database to an existing app
 
+Database additions return structured `integrationGuidance` for the recorded `get_app.integrationFramework`. Next.js/MCP guidance covers matching Prisma client/CLI, client generation, migrations and production startup; Express and FastAPI retain existing drivers/ORMs and receive packaging/migration handoffs. Guidance is inspection-led and requires code review/local tests; it never claims those changes were applied. Static/unknown runtimes require action. Generic `applicationGuidance` remains for older clients. See the packaged [PostgreSQL integration reference](../../plugins/cedarville-app-portal/skills/cedarville-app-portal-workspace/references/postgresql-integration.md).
+
 `add_app_database` accepts only `{ appId, idempotencyKey }`, with a UUID key for each explicitly requested operation. Owners, collaborators, and current portal administrators can enable managed PostgreSQL on an accessible existing app; missing and foreign apps share quiet `NOT_FOUND`. Access is checked again before cached results and before provider mutations. Strict input rejects credentials and caller-supplied provider targets.
 
 The repository must be READY, imported preparation must be COMMITTED, and publishing/setup cannot be active. Generated templates must support PostgreSQL; imports need a recorded Next.js, Express, or FastAPI server. Static/unknown runtimes require preparation or an explicitly approved migration first. No replacement app, re-import, or UI change is needed.
