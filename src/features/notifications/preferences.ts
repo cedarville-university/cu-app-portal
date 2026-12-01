@@ -5,6 +5,7 @@ export type NotificationPreferenceSnapshot = {
   collaborationEmailsEnabled: boolean;
   appLifecycleEmailsEnabled: boolean;
   publishingEmailsEnabled: boolean;
+  securityEmailsEnabled: boolean;
 };
 
 type CategoryPreferenceKey = Exclude<
@@ -19,6 +20,7 @@ const CATEGORY_PREFERENCE_KEYS: Record<
   COLLABORATION: "collaborationEmailsEnabled",
   APP_LIFECYCLE: "appLifecycleEmailsEnabled",
   PUBLISHING: "publishingEmailsEnabled",
+  SECURITY: "securityEmailsEnabled",
 };
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferenceSnapshot =
@@ -27,6 +29,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferenceSnapshot =
     collaborationEmailsEnabled: true,
     appLifecycleEmailsEnabled: true,
     publishingEmailsEnabled: true,
+    securityEmailsEnabled: true,
   };
 
 export function canReceiveNotificationCategory(
@@ -53,5 +56,6 @@ export function parseNotificationPreferenceForm(
     appLifecycleEmailsEnabled:
       formData.get("appLifecycleEmailsEnabled") === "on",
     publishingEmailsEnabled: formData.get("publishingEmailsEnabled") === "on",
+    securityEmailsEnabled: formData.get("securityEmailsEnabled") === "on",
   };
 }

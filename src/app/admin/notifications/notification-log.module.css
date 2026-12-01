@@ -1,0 +1,78 @@
+.recorded {
+  white-space: nowrap;
+}
+
+.recipient {
+  min-width: 12rem;
+  overflow-wrap: anywhere;
+}
+
+.details {
+  min-width: 7rem;
+  overflow-wrap: anywhere;
+}
+
+.details summary {
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.35rem 0.75rem;
+    padding-block: 0.875rem;
+  }
+
+  .table tbody tr:not(:last-child) {
+    border-bottom: 1px solid var(--border-light);
+  }
+
+  .table tbody td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .notification {
+    grid-area: 1 / 1;
+    font-weight: 600;
+  }
+
+  .status {
+    grid-area: 1 / 2;
+  }
+
+  .recipient {
+    grid-area: 2 / 1 / auto / -1;
+  }
+
+  .recorded {
+    grid-area: 3 / 1 / auto / -1;
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+  }
+
+  .detailsCell {
+    grid-column: 1 / -1;
+  }
+
+  .detailsCell:empty {
+    display: none;
+  }
+}

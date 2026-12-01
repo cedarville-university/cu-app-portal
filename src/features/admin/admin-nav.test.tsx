@@ -30,6 +30,10 @@ describe("AdminNav", () => {
       "href",
       "/admin/events",
     );
+    expect(screen.getByRole("link", { name: "Notification Log" })).toHaveAttribute(
+      "href",
+      "/admin/notifications",
+    );
   });
 
   it("marks the current section active", () => {

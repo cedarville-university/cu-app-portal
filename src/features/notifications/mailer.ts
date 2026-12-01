@@ -1,5 +1,6 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import type Mail from "nodemailer/lib/mailer";
+import type SMTPTransport from "nodemailer/lib/smtp-transport";
 import type { SmtpConfig } from "./config";
 
 export type MailMessage = {
@@ -19,9 +20,11 @@ export type Mailer = {
 };
 
 type SendMailTransport = Pick<Transporter, "sendMail">;
+type SmtpTimeouts = Pick<SMTPTransport.Options, "connectionTimeout" | "greetingTimeout" | "socketTimeout" | "dnsTimeout">;
 
-function createTransport(config: SmtpConfig) {
+function createTransport(config: SmtpConfig, timeouts?: SmtpTimeouts) {
   return nodemailer.createTransport({
+    ...timeouts,
     host: config.host,
     port: config.port,
     secure: config.tlsMode === "ssl",
@@ -35,9 +38,11 @@ function createTransport(config: SmtpConfig) {
 
 export function createSmtpMailer({
   config,
-  transport = createTransport(config),
+  timeouts,
+  transport = createTransport(config, timeouts),
 }: {
   config: SmtpConfig;
+  timeouts?: SmtpTimeouts;
   transport?: SendMailTransport;
 }): Mailer {
   return {

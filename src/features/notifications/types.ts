@@ -5,7 +5,7 @@ import type {
 } from "@prisma/client";
 
 export type AppNotificationCategory = NotificationCategory;
-export type AppNotificationEventKey = NotificationEventKey;
+export type AppNotificationEventKey = Exclude<NotificationEventKey, "SECURITY_REVIEW_DIGEST">;
 export type AppNotificationDeliveryStatus = NotificationDeliveryStatus;
 
 export const NOTIFICATION_EVENT_CATEGORY: Record<

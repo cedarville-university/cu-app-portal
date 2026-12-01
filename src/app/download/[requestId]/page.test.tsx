@@ -345,6 +345,16 @@ describe("DownloadPage navigation", () => {
     ).rejects.toThrow("redirect:/onboarding/request-123");
   });
 
+  it("opens a security email link for the owner before first publish", async () => {
+    await renderPage({ publishStatus: "NOT_STARTED", securityReview: review }, "security");
+    expect(screen.getByRole("heading", { name: "Security review", level: 2 })).toBeVisible();
+  });
+
+  it("keeps the onboarding redirect for a pre-publish collaborator following a security link", async () => {
+    await expect(renderPage({ publishStatus: "NOT_STARTED", userId: "another-owner" }, "security"))
+      .rejects.toThrow("redirect:/onboarding/request-123");
+  });
+
   it("lets an owner manage settings and delete an app after a failed first publish", async () => {
     await renderPage({ publishStatus: "FAILED", azureWebAppName: null }, "environment");
     expect(screen.getByRole("region", { name: "Environment variables" })).toBeInTheDocument();

@@ -103,6 +103,14 @@ Apply migration `20261125010000_nightly_repository_scan` after the app security 
 
 Run `node --env-file=.env --import tsx scripts/hosted-apps/nightly-smoke.ts` against migrated local PostgreSQL to exercise the nightly cutoff, concurrent claims, duplicate registrations, unchanged commits, failed scans and retries in a disposable schema. Add `--live` to check the managed testing-bouncer repository read-only with the installed scanner and confirm that the next night's check skips it. Use `--fixture-script scripts/hosted-apps/nightly-fixture.py` to run real scans across 20 local Git commits in a slot without GitHub credentials.
 
+### Security review emails
+
+The scheduled publishing recovery job groups findings from saved scans and cached GitHub reviews into a single email per app owner. The email summarizes each affected app and links to its Security review for findings and corrective actions. An owner can receive at most one email in a rolling seven-day period and can receive another when saved findings still need review. Clean reviews and coverage gaps do not trigger email.
+
+Owners can turn off **Security review emails** in Settings. Critical findings are included even if that option or the email master switch is off. The seven-day limit also applies to critical findings.
+
+Admins can track delivery attempts in **Admin → Notification Log**. Select **Security review** in the category filter and open **View details** to see failure details or the mail server message ID when available. These attempts are stored in `NotificationDelivery` as `SECURITY_REVIEW_DIGEST`. A definite SMTP rejection can retry after one hour. If acceptance is unknown, the delivery holds its weekly slot to prevent a duplicate.
+
 ### Reviewing a Dependabot update
 
 Live update review is available by default for ready app registrations in CU Launch’s managed GitHub installations. In each repository’s GitHub security settings, enable Dependency graph, Dependabot alerts, Dependabot security updates and Grouped security updates. GitHub groups eligible fixes per package manager and manifest directory. The portal reads the association between an open alert and a Dependabot pull request directly from GitHub. The existing pilot receipt also saves these links and the observed checks. Older receipts still work.

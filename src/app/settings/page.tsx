@@ -115,8 +115,8 @@ export default async function SettingsPage() {
                 id="email-notifications-help"
                 style={{ color: "var(--text-secondary)", margin: 0 }}
               >
-                Turns all CU Launch email notifications on or off. When this is off, the
-                category choices below are ignored.
+                Turns optional CU Launch email notifications on or off. Critical
+                security findings are emailed regardless of your settings.
               </p>
             </fieldset>
 
@@ -159,6 +159,19 @@ export default async function SettingsPage() {
                 />{" "}
                 Publishing emails (publish succeeded or failed, setup needs repair)
               </label>
+
+              <label>
+                <input
+                  aria-describedby="security-emails-help"
+                  type="checkbox"
+                  name="securityEmailsEnabled"
+                  defaultChecked={preferences.securityEmailsEnabled}
+                />{" "}
+                Security review emails
+              </label>
+              <p id="security-emails-help" style={{ color: "var(--text-secondary)", margin: 0 }}>
+                Get one email per week at most when you have app security findings to review.
+              </p>
             </fieldset>
           </section>
 

@@ -1,6 +1,6 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./page";
 import { AppearanceProvider } from "@/components/appearance-provider";
 
@@ -21,6 +21,8 @@ const { getCurrentUserIdOrNull } = await import(
 const { prisma } = await import("@/lib/db");
 
 describe("SettingsPage", () => {
+  afterEach(cleanup);
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
@@ -57,7 +59,7 @@ describe("SettingsPage", () => {
     expect(screen.getByLabelText("CU Launch email notifications")).toBeChecked();
     expect(
       screen.getByText(
-        "Turns all CU Launch email notifications on or off. When this is off, the category choices below are ignored.",
+        "Turns optional CU Launch email notifications on or off. Critical security findings are emailed regardless of your settings.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -71,6 +73,7 @@ describe("SettingsPage", () => {
         "Collaboration emails (shared apps, collaborator changes, accepted invites)",
       ),
     ).toBeChecked();
+    expect(screen.getByLabelText("Security review emails")).toBeChecked();
     expect(
       screen.getByLabelText(
         "App lifecycle emails (app created, repository ready, app deleted)",
@@ -84,5 +87,15 @@ describe("SettingsPage", () => {
     expect(
       screen.getByRole("button", { name: "Save Settings" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the saved security review opt-out", async () => {
+    vi.mocked(prisma.notificationPreference.findUnique).mockResolvedValue({
+      securityEmailsEnabled: false,
+    } as Awaited<ReturnType<typeof prisma.notificationPreference.findUnique>>);
+
+    render(<AppearanceProvider>{await SettingsPage()}</AppearanceProvider>);
+
+    expect(screen.getByLabelText("Security review emails")).not.toBeChecked();
   });
 });

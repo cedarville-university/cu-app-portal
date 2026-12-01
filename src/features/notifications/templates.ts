@@ -51,6 +51,8 @@ type EventContent = {
   secondaryCta?: Cta;
 };
 
+type EmailRecipient = Pick<AppEventEmailContext, "recipientDisplayName" | "portalUrl">;
+
 function escapeHtml(value: string) {
   return value
     .replaceAll("&", "&amp;")
@@ -283,7 +285,7 @@ function renderBrandedHtml({
   portalUrl,
   settingsHref,
 }: {
-  context: AppEventEmailContext;
+  context: EmailRecipient;
   content: EventContent;
   portalUrl: string;
   settingsHref: string;
@@ -363,7 +365,7 @@ function renderBrandedHtml({
 }
 
 function renderText(
-  context: AppEventEmailContext,
+  context: EmailRecipient,
   content: EventContent,
   settingsHref: string,
 ) {
@@ -404,9 +406,15 @@ function renderText(
 export function renderAppEventEmail(
   context: AppEventEmailContext,
 ): RenderedEmail {
+  return renderNotificationEmail(context, buildEventContent(context));
+}
+
+export function renderNotificationEmail(
+  context: EmailRecipient,
+  content: EventContent,
+): RenderedEmail {
   const portalUrl = context.portalUrl.replace(/\/$/, "");
   const settingsHref = `${portalUrl}/settings`;
-  const content = buildEventContent(context);
 
   return {
     subject: content.subject,

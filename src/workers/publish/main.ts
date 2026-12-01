@@ -6,6 +6,7 @@ import { runDurablePublishAttempt } from "@/features/publishing/run-durable-atte
 import { recoverStalePublishes } from "@/features/publishing/recovery";
 import { checkDueAppHealth } from "@/features/publishing/app-health";
 import { checkNightlySecurity } from "@/features/security-review/worker";
+import { notifyOwnersOfSecurityReviews } from "@/features/notifications/production";
 import { processPublishMessage } from "./message";
 
 export async function runPublishWorker() {
@@ -14,8 +15,17 @@ export async function runPublishWorker() {
     console.info("[publish-recovery]", result);
     const health = await checkDueAppHealth();
     console.info("[app-health]", health);
-    const security = await checkNightlySecurity();
-    if (security.scanned || security.unchanged || security.failed) console.info("[nightly-security]", security);
+    try {
+      const security = await checkNightlySecurity();
+      if (security.scanned || security.unchanged || security.failed) console.info("[nightly-security]", security);
+    } finally {
+      try {
+        const digest = await notifyOwnersOfSecurityReviews();
+        if (digest.sent || digest.failed) console.info("[security-review-email]", digest);
+      } catch {
+        console.error("[security-review-email] Could not process security review digests.");
+      }
+    }
     if (result.errors || health.errors) throw new Error("Some publish attempts or app health checks could not be inspected.");
     return;
   }

@@ -1,4 +1,4 @@
-import type { NotificationEventKey } from "@prisma/client";
+import { prisma } from "@/lib/db";
 import { loadSmtpConfig } from "./config";
 import { createSmtpMailer } from "./mailer";
 import {
@@ -6,6 +6,23 @@ import {
   sendDeletedAppNotificationSnapshot,
   type DeletedAppNotificationRecipientSnapshot,
 } from "./service";
+import { sendSecurityReviewDigests } from "./security-review-digest";
+import type { AppNotificationEventKey } from "./types";
+
+export async function notifyOwnersOfSecurityReviews() {
+  if (process.env.NODE_ENV !== "production" && !process.env.SMTP_HOST) {
+    return { sent: 0, failed: 0 };
+  }
+  const config = loadSmtpConfig();
+  const mailer = createSmtpMailer({
+    config,
+    timeouts: {
+      connectionTimeout: 10_000, greetingTimeout: 10_000,
+      socketTimeout: 10_000, dnsTimeout: 10_000,
+    },
+  });
+  return sendSecurityReviewDigests(prisma, mailer, config.appUrl);
+}
 
 export async function notifyAppEvent({
   appRequestId,
@@ -14,7 +31,7 @@ export async function notifyAppEvent({
   directRecipientUserIds,
 }: {
   appRequestId: string;
-  eventKey: NotificationEventKey;
+  eventKey: AppNotificationEventKey;
   actorUserId?: string;
   directRecipientUserIds?: string[];
 }) {

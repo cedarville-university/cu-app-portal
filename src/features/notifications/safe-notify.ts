@@ -1,4 +1,4 @@
-import type { NotificationEventKey } from "@prisma/client";
+import type { AppNotificationEventKey } from "./types";
 import { recordAuditEvent } from "@/lib/audit";
 import {
   notifyAppEvent,
@@ -8,7 +8,7 @@ import type { DeletedAppNotificationRecipientSnapshot } from "./service";
 
 export async function safeNotifyAppEvent(input: {
   appRequestId: string;
-  eventKey: NotificationEventKey;
+  eventKey: AppNotificationEventKey;
   actorUserId?: string;
   directRecipientUserIds?: string[];
 }) {

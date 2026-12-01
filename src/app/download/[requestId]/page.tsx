@@ -977,12 +977,13 @@ export default async function DownloadPage({
   if (!details) notFound();
 
   const { app, where, userId, isAdmin } = details;
-  if (app.publishStatus !== "SUCCEEDED" && app.publishStatus !== "FAILED" && !isAdmin) {
+  const publishFailed = app.publishStatus === "FAILED";
+  const section = getAppDetailsSection(query?.section, publishFailed);
+  const ownerSecurityReview = section === "security" && app.userId === userId;
+  if (app.publishStatus !== "SUCCEEDED" && !publishFailed && !isAdmin && !ownerSecurityReview) {
     redirect(`/onboarding/${app.id}`);
   }
 
-  const publishFailed = app.publishStatus === "FAILED";
-  const section = getAppDetailsSection(query?.section, publishFailed);
   const canDeleteAppRequest = isAdmin || app.userId === userId;
   const displayPublishUrl = getDisplayPublishUrl(app.primaryPublishUrl, app.publishUrl);
   const pub = publishBadge(app.publishStatus);

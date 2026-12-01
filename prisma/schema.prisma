@@ -248,6 +248,7 @@ model NotificationPreference {
   collaborationEmailsEnabled     Boolean  @default(true)
   appLifecycleEmailsEnabled      Boolean  @default(true)
   publishingEmailsEnabled        Boolean  @default(true)
+  securityEmailsEnabled          Boolean  @default(true)
   createdAt                      DateTime @default(now())
   updatedAt                      DateTime @updatedAt
   user                           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -559,6 +560,7 @@ enum NotificationCategory {
   COLLABORATION
   APP_LIFECYCLE
   PUBLISHING
+  SECURITY
 }
 
 enum NotificationEventKey {
@@ -577,6 +579,7 @@ enum NotificationEventKey {
   PUBLISH_SUCCEEDED
   PUBLISH_FAILED
   OWNER_REASSIGNED
+  SECURITY_REVIEW_DIGEST
 }
 
 enum NotificationDeliveryStatus {

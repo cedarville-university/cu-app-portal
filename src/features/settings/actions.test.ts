@@ -46,6 +46,7 @@ describe("updateNotificationPreferencesAction", () => {
         collaborationEmailsEnabled: true,
         appLifecycleEmailsEnabled: true,
         publishingEmailsEnabled: false,
+        securityEmailsEnabled: false,
       },
       create: {
         userId: "user-123",
@@ -53,6 +54,7 @@ describe("updateNotificationPreferencesAction", () => {
         collaborationEmailsEnabled: true,
         appLifecycleEmailsEnabled: true,
         publishingEmailsEnabled: false,
+        securityEmailsEnabled: false,
       },
     });
     expect(recordAuditEvent).toHaveBeenCalledWith(

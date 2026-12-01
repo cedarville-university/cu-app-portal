@@ -9,6 +9,7 @@ const TABS = [
   { href: "/admin/users", label: "Users", exact: false },
   { href: "/admin/apps", label: "Apps", exact: false },
   { href: "/admin/events", label: "Events", exact: false },
+  { href: "/admin/notifications", label: "Notification Log", exact: false },
 ] as const;
 
 export function AdminNav() {

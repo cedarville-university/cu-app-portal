@@ -22,6 +22,7 @@ const notificationPreferenceSelect = {
   collaborationEmailsEnabled: true,
   appLifecycleEmailsEnabled: true,
   publishingEmailsEnabled: true,
+  securityEmailsEnabled: true,
 } as const;
 
 const userRecipientSelect = {

@@ -12,6 +12,7 @@ describe("notification preferences", () => {
       collaborationEmailsEnabled: true,
       appLifecycleEmailsEnabled: true,
       publishingEmailsEnabled: true,
+      securityEmailsEnabled: true,
     });
   });
 
@@ -60,12 +61,14 @@ describe("notification preferences", () => {
     formData.set("emailNotificationsEnabled", "on");
     formData.set("collaborationEmailsEnabled", "on");
     formData.set("publishingEmailsEnabled", "on");
+    formData.set("securityEmailsEnabled", "on");
 
     expect(parseNotificationPreferenceForm(formData)).toEqual({
       emailNotificationsEnabled: true,
       collaborationEmailsEnabled: true,
       appLifecycleEmailsEnabled: false,
       publishingEmailsEnabled: true,
+      securityEmailsEnabled: true,
     });
   });
 });
