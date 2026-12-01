@@ -61,8 +61,9 @@ describe("SMTP notification mailer", () => {
     ).toThrow();
   });
 
-  it("wraps a transport and returns provider message id", async () => {
+  it("sends direct links with tracking disabled and returns the provider message ID", async () => {
     const messages: unknown[] = [];
+    const link = "https://portal.example.edu/settings";
     const mailer = createSmtpMailer({
       config: {
         appUrl: "https://portal.example.edu",
@@ -83,10 +84,16 @@ describe("SMTP notification mailer", () => {
       mailer.send({
         to: "staff@cedarville.edu",
         subject: "Portal update",
-        text: "Text body",
-        html: "<p>Text body</p>",
+        text: link,
+        html: `<a href="${link}">Settings</a>`,
       }),
     ).resolves.toEqual({ provider: "smtp", providerMessageId: "smtp-123" });
-    expect(messages).toHaveLength(1);
+    expect(messages).toEqual([
+      expect.objectContaining({
+        text: link,
+        html: `<a href="${link}">Settings</a>`,
+        headers: { "X-MC-Track": "none" },
+      }),
+    ]);
   });
 });

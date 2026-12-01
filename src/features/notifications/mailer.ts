@@ -54,6 +54,8 @@ export function createSmtpMailer({
         subject: message.subject,
         text: message.text,
         html: message.html,
+        // Mandrill applies this override to both HTML and plain text per message.
+        headers: { "X-MC-Track": "none" },
       } satisfies Mail.Options);
 
       return {

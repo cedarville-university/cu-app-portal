@@ -21,7 +21,10 @@ describe("repository import worker deployment workflow", () => {
     expect(workflow.name).toBe("Deploy Repository Import Worker");
     expect(workflow.on).toMatchObject({
       workflow_dispatch: null,
-      push: { branches: ["main"] },
+      push: {
+        branches: ["main"],
+        paths: expect.arrayContaining(["src/features/notifications/**"]),
+      },
     });
   });
 

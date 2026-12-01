@@ -263,6 +263,8 @@ Deleted vaults soft-delete for 90 days; the portal never purges them.
 
 Set `PORTAL_APP_URL` to the public portal origin used in email links. Configure SMTP with `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS_MODE`, `SMTP_FROM`, and optional username, password, and reply-to values.
 
+The shared mailer disables Mandrill click and open tracking for CU Launch emails using the per-message `X-MC-Track` header. Delivery statuses continue to be recorded in the Notification Log.
+
 Apply migration `20261130190000_security_review_notifications` before deploying the portal and publishing worker. The scheduled publishing recovery job sends security review emails using its SMTP settings and `PORTAL_APP_URL`.
 
 The worker deployment workflows copy every `SMTP_*` setting from the main `cu-app-portal` App Service in `rg-cu-app-portal` into the repository-import, publishing, and publishing-recovery jobs. This includes `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS_MODE`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_REPLY_TO`, and future settings with that prefix. After changing App Service settings, run both **Deploy Repository Import Worker** and **Deploy Publishing Worker** workflows (or let their next automatic deployments run). Existing executions retain their previous environment. `PORTAL_APP_URL` is configured independently.

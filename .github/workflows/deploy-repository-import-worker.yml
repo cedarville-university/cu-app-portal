@@ -12,6 +12,7 @@ on:
       - "infra/repository-import-worker/**"
       - "prisma/**"
       - "scripts/repository-imports/**"
+      - "src/features/notifications/**"
       - "src/features/repository-imports/**"
       - "src/features/repositories/**"
       - "src/workers/repository-import/**"
