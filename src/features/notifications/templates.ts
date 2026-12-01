@@ -46,6 +46,7 @@ type EventContent = {
   subject: string;
   headline: string;
   detail?: string;
+  sections?: { heading: string; paragraphs: string[] }[];
   rows: DetailRow[];
   cta: Cta | null;
   secondaryCta?: Cta;
@@ -293,6 +294,11 @@ function renderBrandedHtml({
   const detailHtml = content.detail
     ? `<p style="margin: 0 0 16px; font-size: 14px; line-height: 1.5;">${escapeHtml(content.detail)}</p>`
     : "";
+  const sectionsHtml = (content.sections ?? []).map(({ heading, paragraphs }) => `
+    <h2 style="margin: 20px 0 8px; font-size: 16px; color: ${CU_BLUE};">${escapeHtml(heading)}</h2>
+    ${paragraphs.map((paragraph) =>
+      `<p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5;">${escapeHtml(paragraph)}</p>`).join("")}
+  `).join("");
   const ctaHtml = content.cta ? renderCtaHtml(content.cta) : "";
   const secondaryCtaHtml = content.secondaryCta
     ? renderSecondaryCtaHtml(content.secondaryCta)
@@ -329,6 +335,7 @@ function renderBrandedHtml({
               <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.5;">Hi ${escapeHtml(context.recipientDisplayName)},</p>
               <p style="margin: 0 0 16px; font-size: 16px; line-height: 1.5; color: #000000;"><strong>${escapeHtml(content.headline)}</strong></p>
               ${detailHtml}
+              ${sectionsHtml}
               ${renderDetailRowsHtml(content.rows)}
               ${ctaHtml}
               ${secondaryCtaHtml}
@@ -377,6 +384,13 @@ function renderText(
 
   if (content.detail) {
     lines.push("", content.detail);
+  }
+
+  for (const { heading, paragraphs } of content.sections ?? []) {
+    lines.push("", heading);
+    for (const paragraph of paragraphs) {
+      lines.push("", paragraph);
+    }
   }
 
   for (const row of content.rows) {

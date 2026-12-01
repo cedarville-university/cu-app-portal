@@ -107,6 +107,8 @@ Run `node --env-file=.env --import tsx scripts/hosted-apps/nightly-smoke.ts` aga
 
 The scheduled publishing recovery job groups findings from saved scans and cached GitHub reviews into a single email per app owner. The email summarizes each affected app and links to its Security review for findings and corrective actions. An owner can receive at most one email in a rolling seven-day period and can receive another when saved findings still need review. Clean reviews and coverage gaps do not trigger email.
 
+The email’s **What to do** section explains how to open Security review or paste the email into the app’s Codex project. The visible review and repository URLs let Codex identify the app and locate its current instructions.
+
 Owners can turn off **Security review emails** in Settings. Critical findings are included even if that option or the email master switch is off. The seven-day limit also applies to critical findings.
 
 Admins can track delivery attempts in **Admin → Notification Log**. Select **Security review** in the category filter and open **View details** to see failure details or the mail server message ID when available. These attempts are stored in `NotificationDelivery` as `SECURITY_REVIEW_DIGEST`. A definite SMTP rejection can retry after one hour. If acceptance is unknown, the delivery holds its weekly slot to prevent a duplicate.

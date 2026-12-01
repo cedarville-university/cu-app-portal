@@ -66,7 +66,12 @@ function fixture({
 
 describe("security review digests", () => {
   it("sends one branded email with all affected apps and corrective actions", async () => {
-    const { run, send, delivery } = fixture({ apps: [app, { ...app, id: "app-2", appName: "Second app" }] });
+    const secondRepository = "http://github.com/example/second-app";
+    const secondApp = {
+      ...app, id: "app-2", appName: "Second app", repositoryUrl: secondRepository,
+      dependencyReviews: [{ repository: secondRepository, dependency }],
+    };
+    const { run, send, delivery } = fixture({ apps: [app, secondApp] });
     await run();
 
     expect(send).toHaveBeenCalledOnce();
@@ -77,12 +82,28 @@ describe("security review digests", () => {
     expect(message.text).toContain("A routine security check found potential vulnerabilities");
     expect(message.text).toContain("help keep your apps and CU Launch secure");
     expect(message.text).toContain("Most fixes are small and straightforward");
+    expect(message.text).toContain("What to do");
+    expect(message.text).toContain("paste this entire email");
+    expect(message.text).toContain("Instructions for Codex");
+    expect(message.text).toContain("Check that the open project matches the GitHub repository");
+    expect(message.text).toContain("Ask for my approval before committing, pushing, merging, or publishing.");
+    expect(message.html).toMatch(/<h2[^>]*>What to do<\/h2>/);
+    expect(message.html).toMatch(/<h2[^>]*>Instructions for Codex<\/h2>/);
     expect(message.text).toContain("demo-lib (update to 2.1.0)");
     expect(message.text).toContain("App code · 1 concern");
     expect(message.text).not.toMatch(/dependabot|lockfile|affected revision/i);
     expect(message.html).not.toMatch(/dependabot/i);
-    expect(message.text).toContain("https://portal.example.edu/download/app-1?section=security");
-    expect(message.text).toContain("https://portal.example.edu/download/app-2?section=security");
+    for (const [id, repositoryUrl] of [
+      ["app-1", repository],
+      ["app-2", "https://github.com/example/second-app"],
+    ]) {
+      const reviewUrl = `https://portal.example.edu/download/${id}?section=security`;
+      expect(message.text).toContain(`Security review: ${reviewUrl}`);
+      expect(message.text).toContain(`GitHub repository: ${repositoryUrl}`);
+      expect(message.html).toContain(`>${reviewUrl}</a>`);
+      expect(message.html).toContain(`>${repositoryUrl}</a>`);
+    }
+    expect(message.text).not.toContain(secondRepository);
     expect(message.html).toContain("Demo &amp; Co");
     expect(message.text).not.toContain("private.ts");
     expect(delivery.create).toHaveBeenCalledWith(expect.objectContaining({
