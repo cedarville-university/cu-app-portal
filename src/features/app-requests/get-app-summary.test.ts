@@ -25,6 +25,7 @@ vi.mock("@/lib/db", () => ({
     appRequest: { findFirst: mocks.appRequestFindFirst },
     publishAttempt: { findFirst: mocks.publishAttemptFindFirst },
     user: { findUnique: mocks.userFindUnique },
+    appDatabaseVerification: { findFirst: vi.fn().mockResolvedValue(null) },
   },
 }));
 

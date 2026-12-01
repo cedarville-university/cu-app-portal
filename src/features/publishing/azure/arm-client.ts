@@ -223,8 +223,8 @@ export function createAzureArmClient({
       const response = await fetchImpl(resourceUrl(`/resourceGroups/${encodeURIComponent(input.resourceGroup)}/providers/Microsoft.Web/sites/${encodeURIComponent(input.name)}`, "2025-03-01"),
         { method: "GET", headers: await headers(), redirect: "manual", signal: AbortSignal.timeout(10_000) });
       if (response.status === 404) { await response.body?.cancel(); return { exists: false as const, state: "UNKNOWN", tags: {} as Record<string, string> }; }
-      const result = await readJson<{ properties?: { state?: string }; tags?: Record<string, string> }>(response);
-      return { exists: true as const, state: result.properties?.state ?? "UNKNOWN", tags: result.tags ?? {} };
+      const result = await readJson<{ properties?: { state?: string; defaultHostName?: string }; tags?: Record<string, string> }>(response);
+      return { exists: true as const, state: result.properties?.state ?? "UNKNOWN", tags: result.tags ?? {}, defaultHostName: result.properties?.defaultHostName ?? null };
     },
     async restartWebApp(input: { resourceGroup: string; name: string; authorizeMutation: () => Promise<void> }) {
       const authorization = await headers();

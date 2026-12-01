@@ -143,6 +143,26 @@ model AppMaintenanceOperation {
   @@index([phase, leaseExpiresAt])
 }
 
+// One-use capability digests and safe historical evidence. No credentials or raw responses.
+model AppDatabaseVerification {
+  id String @id
+  appRequestId String
+  actorUserId String
+  idempotencyKey String
+  mode String
+  targetFingerprint String
+  deploymentIdentity String?
+  capabilityDigest String
+  expiresAt DateTime
+  consumedAt DateTime?
+  phase String @default("STARTED")
+  safeResult Json?
+  createdAt DateTime @default(now())
+  finishedAt DateTime?
+  @@unique([actorUserId, idempotencyKey])
+  @@index([appRequestId, createdAt])
+}
+
 model AppDependencyReview {
   appRequestId String
   repository   String

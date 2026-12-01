@@ -13,6 +13,7 @@ import { registerAddAppDatabaseTool } from "./tools/add-app-database";
 import { registerRefreshAppStatusTool } from "./tools/refresh-app-status";
 import { registerGetAppDiagnosticsTool } from "./tools/get-app-diagnostics";
 import { registerRestartAppTool } from "./tools/restart-app";
+import { registerVerifyAppDatabaseTool } from "./tools/verify-app-database";
 import { registerRetryPublishTool } from "./tools/retry-publish";
 import { registerGetAppEnvironmentTool } from "./tools/get-app-environment";
 import { registerSetAppEnvironmentTool } from "./tools/set-app-environment";
@@ -22,8 +23,8 @@ import { registerAdminFindUsersTool } from "./tools/admin-find-users";
 import { registerAdminGetAppLogsTool } from "./tools/admin-get-app-logs";
 import type { PortalMcpServer, PortalMcpToolContext } from "./server";
 
-export const PORTAL_MCP_SERVER_VERSION = "1.5.0";
-export const PORTAL_CATALOG_REVISION = "2026-12-01.database-p0";
+export const PORTAL_MCP_SERVER_VERSION = "1.6.0";
+export const PORTAL_CATALOG_REVISION = "2026-12-01.database-p1";
 export const PORTAL_MCP_PROTOCOL_VERSION = "2026-07-28";
 
 // The inventory and registration order travel together. Protocol-level tests
@@ -44,6 +45,7 @@ const registrations = [
   { names: ["refresh_app_status"], register: registerRefreshAppStatusTool },
   { names: ["get_app_diagnostics"], register: registerGetAppDiagnosticsTool },
   { names: ["restart_app"], register: registerRestartAppTool },
+  { names: ["verify_app_database"], register: registerVerifyAppDatabaseTool },
   { names: ["retry_publish"], register: registerRetryPublishTool },
   { names: ["get_app_environment"], register: registerGetAppEnvironmentTool },
   { names: ["set_app_environment"], register: registerSetAppEnvironmentTool },

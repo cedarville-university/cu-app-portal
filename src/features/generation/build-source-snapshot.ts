@@ -18,6 +18,7 @@ import { buildMcpServerGeneratedFiles } from "./mcp-server-source";
 import { renderTemplateString } from "./render-template";
 import { buildTokenMap } from "./token-replacements";
 import { getTemplateBySlug } from "@/features/templates/catalog";
+import { buildDatabaseProbeFiles } from "./database-probe-files";
 
 type TemplateManifest = {
   slug: string;
@@ -465,6 +466,7 @@ export async function buildSourceSnapshot(
     files[filePath] = content;
   }
 
+  Object.assign(files, await buildDatabaseProbeFiles(input));
   return files;
 }
 

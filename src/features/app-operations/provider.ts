@@ -21,12 +21,15 @@ export function requireAppOperationTarget(app: { azureResourceGroup: string | nu
   return { resourceGroup: app.azureResourceGroup, name: app.azureWebAppName };
 }
 
-export async function appOperationMetadata(app: { id: string; azureResourceGroup: string | null; azureWebAppName: string | null }) {
+export async function appOperationMetadata(app: { id: string; azureResourceGroup: string | null; azureWebAppName: string | null; azureDefaultHostName?: string | null }, arm = appOperationsArmClient()) {
   const target = requireAppOperationTarget(app);
-  const metadata = await appOperationsArmClient().getWebAppMetadata(target);
+  const metadata = await arm.getWebAppMetadata(target);
   if (metadata.exists) {
     try { assertPortalOwnership(metadata.tags, app.id, target.name); }
     catch { throw new PortalApiError("ACTION_REQUIRED", "The recorded Azure target could not be verified as owned by this app."); }
+    const expected = app.azureDefaultHostName ?? `${target.name}.azurewebsites.net`;
+    if (!metadata.defaultHostName || metadata.defaultHostName.toLowerCase() !== expected.toLowerCase())
+      throw new PortalApiError("ACTION_REQUIRED", "The recorded managed hostname differs from the owned Web App. Refresh its publishing setup before a runtime operation.");
   }
   return metadata;
 }

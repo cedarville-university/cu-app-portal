@@ -82,6 +82,7 @@ function fakeServer() {
 
 function dependencies(): PortalMcpDependencies {
   return {
+    verifyAppDatabase: vi.fn() as PortalMcpDependencies["verifyAppDatabase"],
     getAppDiagnostics: vi.fn() as PortalMcpDependencies["getAppDiagnostics"],
     restartApp: vi.fn() as PortalMcpDependencies["restartApp"],
     getImportLoginGuidance: vi.fn().mockResolvedValue({ required: true, framework: "nextjs", requirements: ["Use a public /login page"], updatePrompt: "Inspect and update the app", reviewInstructions: "Review code and tests before first publish" }),

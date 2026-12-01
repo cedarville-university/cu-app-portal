@@ -267,6 +267,16 @@ Use disposable apps with explicit pilot creation/publish authorization. For each
 
 ## Baseline verification and limits of this evaluation
 
+### P1 implementation record
+
+P1 source (Tasks 4–6) is implemented on `codex/plugin-database-p1`, preserving P0. It includes structured runtime handoffs, owner/admin startup diagnostics, fenced durable restart operations, shared maintenance exclusion for UI/MCP mutation paths, and versioned opt-in runtime database verification. Package `1.0.9+codex.20261201`, MCP `1.6.0`, catalog `2026-12-01.database-p1`. Apply migrations `20261201180000_app_maintenance` and `20261201190000_database_verification` before backend/worker rollout. P2 previewed MCP deletion is still pending; UI deletion only gained maintenance coordination.
+
+Protocol ruling: replace the recommended HMAC/Key Vault key with a 60-second random one-use capability, stored only as a digest, consumed over pinned HTTPS before SQL. The existing publishing identity has broader secret permissions; this design needs no new Azure rights or secret reads. The extra portal-availability dependency fails closed. Details and trust boundaries are in `docs/portal/runtime-database-verification.md`.
+
+FastAPI ruling: generated connectivity is enabled but synthetic persistence stays disabled until the supplied dedicated SQL migration is deliberately applied and the manifest flag enabled. Next.js/MCP use existing Prisma startup migrations. This preserves independent public health and costs FastAPI one explicit migration/manifest step. The FastAPI Psycopg pin changed from 3.2.3 to 3.2.13 because the old pin failed installation on the advertised Python 3.14 runtime; the compatible patch was tested against local PostgreSQL.
+
+Work reused the registered isolated worktree on a new P1 branch. Main-checkout changes were preserved. The source increment does not restart/deploy production apps, modify roles, run pilots or sync the workspace plugin. Those remain separate rollout gates requiring concrete app/resource authorization and live evidence. Generated example compilation uses isolated copies of workspace dependencies; it does not establish fresh registry installation of every starter package.
+
 ### P0 implementation record
 
 The P0 source increment (Tasks 1–3 and Task 8's release tooling/package preparation) is implemented on `codex/plugin-database-p0`. The portal package is `1.0.8+codex.20261201`, MCP server version `1.5.0`, and catalog revision `2026-12-01.database-p0`. No schema migration is required. Local verification includes the full Vitest suite (2,148 passing, two skipped), production portal build, publishing-worker build, actual local protocol catalog snapshot, and secret-safe verifier failure cases. A fresh independent review identified issues in timestamp caching, setup/public-URL preservation, configuration evidence, credential destination, health fallback and cooldown replay. Each was reproduced before fixing; all regression tests and the full suite pass afterward.

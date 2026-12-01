@@ -17,6 +17,7 @@ describe("buildDeploymentManifest", () => {
     expect(
       buildDeploymentManifest(input),
     ).toEqual({
+      diagnostics: { database: { protocol: "v1", path: "/api/cu-launch/diagnostics/database", syntheticPersistence: true } },
       schemaVersion: "1.0.0",
       templateSlug: "web-app",
       runtime: {
@@ -76,6 +77,7 @@ describe("buildDeploymentManifest", () => {
       applicationSettings: [
         "NODE_ENV",
         "DATABASE_URL",
+        "CU_LAUNCH_APP_ID",
         "AUTH_URL",
         "NEXTAUTH_URL",
         "AUTH_SECRET",
@@ -102,6 +104,7 @@ describe("buildDeploymentManifest", () => {
     expect(
       buildDeploymentManifest(input),
     ).toEqual({
+      diagnostics: { database: { protocol: "v1", path: "/api/cu-launch/diagnostics/database", syntheticPersistence: true } },
       schemaVersion: "1.0.0",
       templateSlug: "web-app",
       runtime: {
@@ -161,6 +164,7 @@ describe("buildDeploymentManifest", () => {
       applicationSettings: [
         "NODE_ENV",
         "DATABASE_URL",
+        "CU_LAUNCH_APP_ID",
         "AUTH_URL",
         "NEXTAUTH_URL",
         "AUTH_SECRET",

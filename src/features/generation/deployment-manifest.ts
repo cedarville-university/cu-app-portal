@@ -11,6 +11,7 @@ export type DeploymentManifestInput = Omit<
 };
 
 export type DeploymentManifest = {
+  diagnostics?: { database: { protocol: "v1"; path: "/api/cu-launch/diagnostics/database"; syntheticPersistence: boolean } };
   schemaVersion: "1.0.0" | "1.1.0";
   applicationKind?: "mcp-server";
   mcp?: { endpointPath: "/api/mcp"; transport: "streamable-http" };
@@ -120,6 +121,7 @@ export function buildDeploymentManifest(
   const appSlug = toSlug(input.appName);
   const databaseNameSegment = toDatabaseNameSegment(appSlug);
   const hasDatabase = input.databaseProvider === "postgresql";
+  const hasProbe = hasDatabase && !options.runtime && ["nextjs", "fastapi"].includes(runtime.framework);
   const isMcp = template?.authenticationMode === "entra-mcp";
   const hasEntraLogin = input.entraLogin && !isMcp;
   const applicationSettings = ["NODE_ENV"];
@@ -127,6 +129,7 @@ export function buildDeploymentManifest(
   if (hasDatabase) {
     applicationSettings.push("DATABASE_URL");
   }
+  if (hasProbe) applicationSettings.push("CU_LAUNCH_APP_ID");
 
   if (hasEntraLogin) {
     applicationSettings.push(
@@ -140,6 +143,7 @@ export function buildDeploymentManifest(
   }
 
   return {
+    ...(hasProbe ? { diagnostics: { database: { protocol: "v1" as const, path: "/api/cu-launch/diagnostics/database" as const, syntheticPersistence: runtime.framework !== "fastapi" } } } : {}),
     schemaVersion: isMcp ? "1.1.0" : "1.0.0",
     ...(isMcp ? { applicationKind: "mcp-server" as const, mcp: { endpointPath: "/api/mcp" as const, transport: "streamable-http" as const }, auth: { provider: "microsoft-entra-id" as const, mode: "entra-mcp" as const } } : {}),
     templateSlug: input.templateSlug,

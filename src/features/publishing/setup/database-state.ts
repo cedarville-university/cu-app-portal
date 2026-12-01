@@ -91,6 +91,7 @@ export function getAddAppDatabaseEligibility(app: DatabaseStateRecord): Database
 }
 
 export type AppDatabaseState = {
+  lastVerification?: import("@/features/app-operations/last-database-verification").LastDatabaseVerification | null;
   provider: "none" | "postgresql" | "unknown";
   provisioningStatus: "NOT_SELECTED" | "NOT_PROVISIONED" | "PROVISIONING" | "READY" | "NEEDS_REPAIR" | "UNKNOWN";
   evidenceSource: "recorded_setup" | "unknown";

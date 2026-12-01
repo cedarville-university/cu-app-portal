@@ -1406,7 +1406,7 @@ export async function repairPublishingSetup(
         publishUrl: effectivePublishUrl,
         entraLogin,
         runtime: appServiceRuntime,
-      }), ...mcpSettings },
+      }), ...mcpSettings, CU_LAUNCH_APP_ID: appRequest.id },
     });
 
     if (entraLogin) {

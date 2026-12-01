@@ -1354,6 +1354,7 @@ describe("publishing setup service", () => {
       name: "app-campus-api-req123",
       settings: {
         EXISTING_CUSTOM_SETTING: "keep-me",
+        CU_LAUNCH_APP_ID: "req_123",
         NODE_ENV: "production",
         SCM_DO_BUILD_DURING_DEPLOYMENT: "true",
         ENABLE_ORYX_BUILD: "true",
@@ -1422,6 +1423,7 @@ describe("publishing setup service", () => {
       name: "app-campus-static-site-req123",
       settings: {
         EXISTING_CUSTOM_SETTING: "keep-me",
+        CU_LAUNCH_APP_ID: "req_123",
         NODE_ENV: "production",
         SCM_DO_BUILD_DURING_DEPLOYMENT: "false",
         ENABLE_ORYX_BUILD: "false",
@@ -1501,6 +1503,7 @@ describe("publishing setup service", () => {
       name: "app-campus-dashboard-req123",
       settings: {
         EXISTING_CUSTOM_SETTING: "keep-me",
+        CU_LAUNCH_APP_ID: "req_123",
         NODE_ENV: "production",
         SCM_DO_BUILD_DURING_DEPLOYMENT: "false",
         ENABLE_ORYX_BUILD: "false",

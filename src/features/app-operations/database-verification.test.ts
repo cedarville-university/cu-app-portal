@@ -1,0 +1,41 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
+import { verifyAppDatabase } from "./database-verification";
+import { probeTargetFingerprint } from "./probe-auth";
+const app = { id: "app", userId: "owner", azureResourceGroup: "rg", azureWebAppName: "app-one", azureDefaultHostName: "app-one.azurewebsites.net", primaryPublishUrl: "https://app-one.azurewebsites.net", publishAttempts: [{ id: "attempt", githubWorkflowRunId: "123" }], lastPublishedAt: new Date(0), publishStatus: "SUCCEEDED", publishingSetupStatus: "READY", submittedConfig: { databaseProvider: "postgresql" }, template: { slug: "web-app" }, sourceOfTruth: "PORTAL_MANAGED_REPO" };
+function fixture() {
+  const db = { appDatabaseVerification: { findUnique: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0), create: vi.fn(async ({ data }) => data), updateMany: vi.fn().mockResolvedValue({ count: 1 }) }, $executeRaw: vi.fn(), $transaction: vi.fn() };
+  db.$transaction.mockImplementation(async fn => fn(db));
+  return { db, authorize: vi.fn().mockResolvedValue(app), capability: vi.fn().mockResolvedValue({ syntheticPersistence: true, deploymentIdentity: "run:123" }),
+    metadata: vi.fn().mockResolvedValue({ exists: true }), fetch: vi.fn(async (_url, init) => {
+      const body = JSON.parse(init.body); return Response.json({ ...body, connectivity: "PASSED", write: "NOT_REQUESTED", independentRead: "NOT_REQUESTED", cleanup: "NOT_REQUESTED", applicationWorkflows: "UNVERIFIED", runtimeDeploymentId: null });
+    }) };
+}
+describe("runtime database verification", () => {
+  it("uses a fixed HTTPS target without redirects and returns no capability", async () => {
+    const deps = fixture(); const result = await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never);
+    expect(result).toMatchObject({ connectivity: "PASSED", applicationWorkflows: "UNVERIFIED", observedAt: expect.any(String) });
+    expect(deps.fetch).toHaveBeenCalledWith("https://app-one.azurewebsites.net/api/cu-launch/diagnostics/database", expect.objectContaining({ redirect: "manual", method: "POST" }));
+    expect(JSON.stringify(result)).not.toContain("capability");
+  });
+  it("returns UNSUPPORTED for old code without deploying it", async () => {
+    const deps = fixture(); deps.capability.mockResolvedValue(null as never);
+    expect(await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never)).toMatchObject({ outcome: "UNSUPPORTED" });
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
+  it.each(["redirect", "timeout", "invalid-response", "target-drift"])("safely reports %s", async reason => {
+    const deps = fixture();
+    if (reason === "redirect") deps.fetch.mockResolvedValue(new Response("secret", { status: 302, headers: { location: "https://evil.test" } }));
+    if (reason === "timeout") deps.fetch.mockRejectedValue(new Error("DATABASE_URL=secret"));
+    if (reason === "invalid-response") deps.fetch.mockResolvedValue(Response.json({ secret: "private" }));
+    if (reason === "target-drift") deps.authorize.mockResolvedValueOnce(app).mockResolvedValue({ ...app, azureWebAppName: "different" });
+    const result = await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never);
+    expect(result).toMatchObject({ outcome: "UNKNOWN", applicationWorkflows: "UNVERIFIED" });
+    expect(JSON.stringify(result)).not.toMatch(/secret|private|evil/);
+  });
+  it("replays a durable operation instead of dispatching another probe", async () => {
+    const deps = fixture(); deps.db.appDatabaseVerification.findUnique.mockResolvedValue({ appRequestId: "app", mode: "CONNECTIVITY", id: "op", targetFingerprint: probeTargetFingerprint(app as never), safeResult: { outcome: "OBSERVED", connectivity: "PASSED" } } as never);
+    expect(await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never)).toMatchObject({ replayed: true, connectivity: "PASSED" });
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
+});
