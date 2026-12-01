@@ -22,7 +22,7 @@ function failure(error) {
   const code = error?.meta?.code ?? error?.code;
   return code === "42P01" ? "MIGRATION_REQUIRED" : code === "42501" ? "WRITE_DENIED" : "UNKNOWN";
 }
-export function createDatabaseProbeHandler({ connect, env = process.env, fetch: fetchImpl = fetch }) {
+export function createDatabaseProbeHandler({ connect, capability: artifactCapability, env = process.env, fetch: fetchImpl = fetch }) {
   return async function POST(request) {
     const denied = () => Response.json({ error: "Denied" }, { status: 403, headers: { "Cache-Control": "no-store" } });
     let body;
@@ -32,6 +32,9 @@ export function createDatabaseProbeHandler({ connect, env = process.env, fetch: 
       if (!capability || !/^[A-Za-z0-9_-]{43}$/.test(capability) || !env.CU_LAUNCH_APP_ID) return denied();
       body = await jsonBounded(request);
       if (!valid(body, env.CU_LAUNCH_APP_ID)) return denied();
+      if (!artifactCapability || artifactCapability.protocol !== "v1" || artifactCapability.path !== PATH || typeof artifactCapability.syntheticPersistence !== "boolean"
+        || body.mode === "SYNTHETIC_PERSISTENCE" && !artifactCapability.syntheticPersistence)
+        return Response.json({ error: "UNSUPPORTED" }, { status: 409, headers: { "Cache-Control": "no-store" } });
       const response = await fetchImpl(CONSUME, { method: "POST", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(5000),
         headers: { "Content-Type": "application/json", "x-cu-launch-capability": capability }, body: JSON.stringify(body) });
       if (response.status !== 200 || response.headers.get("content-type")?.split(";")[0] !== "application/json") { await response.body?.cancel(); return denied(); }

@@ -35,6 +35,12 @@ describe("createAzureArmClient", () => {
     await expect(client.restartWebApp({ resourceGroup: "rg-apps", name: "app-one", authorizeMutation: async () => { throw new Error("denied"); } })).rejects.toThrow("denied");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+  it("does not dispatch deletion when the claim expires during token acquisition", async () => {
+    const fetchImpl = vi.fn(); const order: string[] = [];
+    const client = createAzureArmClient({ subscriptionId: "sub", fetchImpl, tokenProvider: async () => { order.push("token"); return "private"; } });
+    await expect(client.deleteWebApp({ resourceGroup: "rg", name: "app", authorizeMutation: async () => { order.push("fence"); throw new Error("expired"); } } as never)).rejects.toThrow("expired");
+    expect(order).toEqual(["token", "fence"]); expect(fetchImpl).not.toHaveBeenCalled();
+  });
   it("creates or updates a web app with app settings and startup command", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()

@@ -11,6 +11,7 @@ function fixture(overrides = {}) {
   const record = { ...app, ...overrides };
   const db = { appRequest: { findUnique: vi.fn().mockResolvedValue(record), findFirst: vi.fn().mockResolvedValue(record), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     appMaintenanceOperation: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn(async ({ data }) => ({ ...data, id: "operation", createdAt: new Date(), updatedAt: new Date() })), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    publishAttempt: { findFirst: vi.fn().mockResolvedValue(null) },
     $queryRaw: vi.fn().mockResolvedValue([{ acquired: true }]), $executeRaw: vi.fn(), $transaction: vi.fn(), };
   Object.assign(db.appMaintenanceOperation, { count: vi.fn().mockResolvedValue(0) });
   db.$transaction.mockImplementation(async callback => callback(db));
@@ -18,6 +19,11 @@ function fixture(overrides = {}) {
 }
 
 describe("durable maintenance exclusion", () => {
+  it("blocks an actual live publishing worker even when the app summary says FAILED", async () => {
+    const db = fixture({ publishStatus: "FAILED" }); db.publishAttempt.findFirst.mockResolvedValue({ id: "live-worker" } as never);
+    await expect(claimAppMaintenance(input, db as never)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(db.appRequest.updateMany).not.toHaveBeenCalled();
+  });
   it("limits restarts across actors and across an actor's apps", async () => {
     const db = fixture();
     (db.appMaintenanceOperation as unknown as { count: ReturnType<typeof vi.fn> }).count.mockResolvedValue(3);
@@ -51,6 +57,10 @@ describe("durable maintenance exclusion", () => {
     await expect(claimAppMaintenance(input, db as never)).rejects.toMatchObject({ code: "CONFLICT" });
     const raced = fixture(); raced.appRequest.updateMany.mockResolvedValue({ count: 0 });
     await expect(claimAppMaintenance(input, raced as never)).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+  it("fences repository identity changes as well as Azure target changes", async () => {
+    const db = fixture({ repositoryName: "replacement" });
+    await expect(claimAppMaintenance(input, db as never)).rejects.toMatchObject({ code: "CONFLICT" });
   });
   it("replays an existing operation without another claim or provider dispatch", async () => {
     const db = fixture(); db.appMaintenanceOperation.findUnique.mockResolvedValue({ id: "old", appRequestId: "app", kind: "RESTART", phase: "UNKNOWN", safeResult: { restartStatus: "UNKNOWN" } } as never);

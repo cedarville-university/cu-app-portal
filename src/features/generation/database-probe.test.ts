@@ -11,9 +11,14 @@ function fixture(mode: "CONNECTIVITY" | "SYNTHETIC_PERSISTENCE" = "CONNECTIVITY"
   }; });
   const fetch = vi.fn(async () => Response.json(probe.body));
   const request = () => new Request("https://app.azurewebsites.net/api/cu-launch/diagnostics/database", { method: "POST", headers: { "Content-Type": "application/json", "x-cu-launch-capability": probe.capability }, body: JSON.stringify(probe.body) });
-  return { probe, events, values, connect, fetch, request, env: { NODE_ENV: "test" as const, CU_LAUNCH_APP_ID: "app", DATABASE_URL: "postgresql://private" } };
+  return { probe, events, values, connect, fetch, request, capability: { protocol: "v1", path: "/api/cu-launch/diagnostics/database", syntheticPersistence: true }, env: { NODE_ENV: "test" as const, CU_LAUNCH_APP_ID: "app", DATABASE_URL: "postgresql://private" } };
 }
 describe("generated runtime database probe", () => {
+  it("enforces the bundled artifact's synthetic opt-out before SQL despite an older portal opt-in", async () => {
+    const f = fixture("SYNTHETIC_PERSISTENCE"); f.capability.syntheticPersistence = false;
+    expect((await createDatabaseProbeHandler(f)(f.request())).status).toBe(409);
+    expect(f.connect).not.toHaveBeenCalled();
+  });
   it("generates a typed Next.js route and declarations for shared adapters", async () => {
     const files = await buildSourceSnapshot({ templateSlug: "web-app", appName: "Typed probe", description: "Build regression", hostingTarget: "Azure App Service", databaseProvider: "postgresql", entraLogin: false, publicAcknowledgement: true });
     expect(files["src/app/api/cu-launch/diagnostics/database/route.ts"]).toContain("createDatabaseProbeHandler");

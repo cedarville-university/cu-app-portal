@@ -4,6 +4,7 @@ export type DiagnosticConnection = {
 };
 export function createDatabaseProbeHandler(options: {
   connect: (databaseUrl: string) => Promise<DiagnosticConnection>;
+  capability: unknown;
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
 }): (request: Request) => Promise<Response>;

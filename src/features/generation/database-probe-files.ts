@@ -15,7 +15,7 @@ export async function buildDatabaseProbeFiles(input: CreateAppRequestInput): Pro
     "src/lib/cu-launch-diagnostics.d.mts": await read("database-probe.d.mts"),
     "src/lib/cu-launch-diagnostics-prisma.mjs": await read("prisma-adapter.mjs"),
     "src/lib/cu-launch-diagnostics-prisma.d.mts": await read("prisma-adapter.d.mts"),
-    "src/app/api/cu-launch/diagnostics/database/route.ts": `import { createDatabaseProbeHandler } from "@/lib/cu-launch-diagnostics.mjs";\nimport { connect } from "@/lib/cu-launch-diagnostics-prisma.mjs";\nexport const runtime = "nodejs";\nexport const dynamic = "force-dynamic";\nexport const POST = createDatabaseProbeHandler({ connect });\n`,
+    "src/app/api/cu-launch/diagnostics/database/route.ts": `import manifest from "../../../../../../app-portal/deployment-manifest.json";\nimport { createDatabaseProbeHandler } from "@/lib/cu-launch-diagnostics.mjs";\nimport { connect } from "@/lib/cu-launch-diagnostics-prisma.mjs";\nexport const runtime = "nodejs";\nexport const dynamic = "force-dynamic";\nexport const POST = createDatabaseProbeHandler({ connect, capability: manifest.diagnostics?.database });\n`,
     "prisma/migrations/00000000000001_diagnostics/migration.sql": await read("migration.sql"),
   };
 }

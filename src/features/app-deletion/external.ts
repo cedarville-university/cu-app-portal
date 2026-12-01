@@ -14,6 +14,7 @@ type DeleteManagedGitHubRepositoryInput = {
   owner: string;
   name: string;
   config?: GitHubAppConfig;
+  authorizeMutation?: () => Promise<void>;
 };
 
 export type DeleteAzureDeploymentInput = {
@@ -36,19 +37,23 @@ type AzureDeletionDeps = {
     deleteWebApp(input: {
       resourceGroup: string;
       name: string;
+      authorizeMutation?: () => Promise<void>;
     }): Promise<void>;
     deletePostgresDatabase(input: {
       resourceGroup: string;
       serverName: string;
       databaseName: string;
+      authorizeMutation?: () => Promise<void>;
     }): Promise<void>;
     deleteKeyVault(input: {
       resourceGroup: string;
       name: string;
+      authorizeMutation?: () => Promise<void>;
     }): Promise<void>;
     deleteUserAssignedIdentity(input: {
       resourceGroup: string;
       name: string;
+      authorizeMutation?: () => Promise<void>;
     }): Promise<void>;
   };
 };
@@ -95,6 +100,7 @@ export async function deleteManagedGitHubRepository({
   owner,
   name,
   config = loadGitHubAppConfig(),
+  authorizeMutation,
 }: DeleteManagedGitHubRepositoryInput) {
   if (!config.allowedOrgs.includes(owner)) {
     throw new Error(`GitHub org "${owner}" is not allowed for portal deletion.`);
@@ -106,7 +112,7 @@ export async function deleteManagedGitHubRepository({
     installationId: resolveInstallationId(config, owner),
   });
 
-  await client.deleteRepository({ owner, name });
+  await client.deleteRepository({ owner, name, authorizeMutation });
 }
 
 export async function deleteAzureDeployment(
@@ -117,35 +123,39 @@ export async function deleteAzureDeployment(
   const postgresServer = input.postgresServer ?? deps.config.postgresServer;
 
   if (input.webAppName) {
-    await input.authorizeMutation?.();
+
     await deps.arm.deleteWebApp({
       resourceGroup,
       name: input.webAppName,
+      ...(input.authorizeMutation ? { authorizeMutation: input.authorizeMutation } : {}),
     });
   }
 
   if (input.databaseName) {
-    await input.authorizeMutation?.();
+
     await deps.arm.deletePostgresDatabase({
       resourceGroup,
       serverName: postgresServer,
       databaseName: input.databaseName,
+      ...(input.authorizeMutation ? { authorizeMutation: input.authorizeMutation } : {}),
     });
   }
 
   if (input.keyVaultName) {
-    await input.authorizeMutation?.();
+
     await deps.arm.deleteKeyVault({
       resourceGroup,
       name: input.keyVaultName,
+      ...(input.authorizeMutation ? { authorizeMutation: input.authorizeMutation } : {}),
     });
   }
 
   if (input.managedIdentityName) {
-    await input.authorizeMutation?.();
+
     await deps.arm.deleteUserAssignedIdentity({
       resourceGroup,
       name: input.managedIdentityName,
+      ...(input.authorizeMutation ? { authorizeMutation: input.authorizeMutation } : {}),
     });
   }
 }

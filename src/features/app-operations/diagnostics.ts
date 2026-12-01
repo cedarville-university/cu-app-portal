@@ -15,22 +15,23 @@ export async function getAppDiagnostics(actorUserId: string, appId: string, deps
   let state = "UNKNOWN";
   let exists = false;
   try { const metadata = await deps.metadata(app); state = metadata.state.toUpperCase(); exists = metadata.exists; }
-  catch (error) { if (error instanceof PortalApiError && error.code === "ACTION_REQUIRED") throw error; }
+  catch { /* A failed ownership read authorizes no Azure log access. Other sources remain available. */ }
   const budget = new LogReadBudget();
   const entries: LogEntry[] = [];
   const attempt = app.publishAttempts[0];
   try {
-    if (app.azureResourceGroup && app.azureWebAppName) {
+    if (exists && app.azureResourceGroup && app.azureWebAppName) {
       try { entries.push(...(await deps.logs.readAzure({ resourceGroup: app.azureResourceGroup, webApp: app.azureWebAppName }, { maxLines: 100, logKind: "both" }, budget)).entries); }
       catch (error) { entries.push(sourceFailure("azure_runtime", error)); }
-    } else entries.push({ source: "azure_runtime", status: "not_ready" });
+    } else entries.push({ source: "azure_runtime", status: "unavailable", message: "Owned Azure target could not be verified; no Azure logs were read." });
     if (app.repositoryOwner && app.repositoryName && attempt?.githubWorkflowRunId && /^\d+$/.test(attempt.githubWorkflowRunId)) {
       try { entries.push(...(await deps.logs.readGitHub({ owner: app.repositoryOwner, repo: app.repositoryName, runId: attempt.githubWorkflowRunId }, { maxLines: 100, logKind: "both" }, budget)).entries); }
       catch (error) { entries.push(sourceFailure("github", error)); }
     }
   } finally { budget.close(); }
   const current = await deps.authorize(actorUserId, appId);
-  if (maintenanceTargetFingerprint(current) !== maintenanceTargetFingerprint(app) || current.publishAttempts[0]?.id !== attempt?.id)
+  if (maintenanceTargetFingerprint(current) !== maintenanceTargetFingerprint(app) || current.publishAttempts[0]?.id !== attempt?.id
+    || current.repositoryOwner !== app.repositoryOwner || current.repositoryName !== app.repositoryName || current.publishAttempts[0]?.githubWorkflowRunId !== attempt?.githubWorkflowRunId)
     throw new PortalApiError("CONFLICT", "The app diagnostic target changed. Request a new snapshot.");
   const logs = entries.slice(0, 4).map(entry => ({ source: entry.source, status: entry.status,
     ...(entry.text ? { text: redactDiagnosticText(entry.text).slice(0, 8192) } : {}),

@@ -13,8 +13,9 @@ type Options = { tokenProvider(): Promise<string>; clientIds: string[]; fetchImp
 export function createMcpIdentityClient(options: Options): McpIdentityGraph & { deleteOwnedApplication(appId: string, applicationObjectId: string): Promise<void> } {
   const fetchImpl = options.fetchImpl ?? fetch;
   async function request<T>(path: string, method = "GET", body?: unknown, authorizeMutation?: () => Promise<void>): Promise<T | null> {
+    const token = await options.tokenProvider();
     if (method !== "GET") { await authorizeMutation?.(); await options.authorizeMutation?.(); }
-    const response = await fetchImpl(`https://graph.microsoft.com/v1.0/${path}`, { method, headers: { Authorization: `Bearer ${await options.tokenProvider()}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10_000) });
+    const response = await fetchImpl(`https://graph.microsoft.com/v1.0/${path}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10_000) });
     if (response.status === 404 && (method === "GET" || method === "DELETE")) return null;
     if (!response.ok) throw new Error(`MCP identity provider action required (HTTP ${response.status}).`);
     return response.status === 204 ? null : response.json() as Promise<T>;

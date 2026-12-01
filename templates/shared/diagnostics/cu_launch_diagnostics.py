@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import time
+from pathlib import Path
 
 PATH = "/api/cu-launch/diagnostics/database"
 CONSUME = "https://launch.cedarville.edu/api/cu-launch/diagnostics/consume"
@@ -33,11 +34,17 @@ def _connect(url):
     import psycopg
     return psycopg.connect(url, connect_timeout=3, options="-c statement_timeout=3000")
 
-def verify_database(body, capability, env=None, consume=_consume, connect=_connect):
+def verify_database(body, capability, env=None, consume=_consume, connect=_connect, artifact_capability=None):
     env = os.environ if env is None else env
     try:
         if not env.get("CU_LAUNCH_APP_ID") or not _valid(body, env["CU_LAUNCH_APP_ID"]) or not isinstance(capability, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", capability):
             return 403, {"error": "Denied"}
+        if artifact_capability is None:
+            try: artifact_capability = json.loads(Path(__file__).with_name("app-portal").joinpath("deployment-manifest.json").read_text())["diagnostics"]["database"]
+            except Exception: artifact_capability = {}
+        if (artifact_capability.get("protocol") != "v1" or artifact_capability.get("path") != PATH or not isinstance(artifact_capability.get("syntheticPersistence"), bool)
+                or body["mode"] == "SYNTHETIC_PERSISTENCE" and not artifact_capability["syntheticPersistence"]):
+            return 409, {"error": "UNSUPPORTED"}
         accepted = consume(body, capability)
         if not _valid(accepted, env["CU_LAUNCH_APP_ID"]) or accepted != body:
             return 403, {"error": "Denied"}

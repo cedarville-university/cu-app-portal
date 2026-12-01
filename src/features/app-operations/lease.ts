@@ -10,9 +10,12 @@ export const APP_MAINTENANCE_LEASE_MS = 180_000;
 type MaintenanceDb = Pick<PrismaClient, "$transaction" | "appRequest" | "appMaintenanceOperation">;
 export type MaintenanceClaim = { id: string; token: string; expiresAt: Date; replayed: boolean; record: AppMaintenanceOperation };
 
-export function maintenanceTargetFingerprint(app: { id: string; userId: string; azureResourceGroup: string | null; azureWebAppName: string | null; azureDefaultHostName: string | null; primaryPublishUrl: string | null }) {
+export function maintenanceTargetFingerprint(app: { id: string; userId: string; azureResourceGroup: string | null; azureWebAppName: string | null; azureDefaultHostName: string | null; primaryPublishUrl: string | null;
+  repositoryOwner?: string | null; repositoryName?: string | null; repositoryDefaultBranch?: string | null; azureDatabaseName?: string | null;
+  azurePostgresServer?: string | null; azureKeyVaultName?: string | null; azureManagedIdentityName?: string | null }) {
   return createHash("sha256").update(JSON.stringify([app.id, app.userId, app.azureResourceGroup,
-    app.azureWebAppName, app.azureDefaultHostName, app.primaryPublishUrl])).digest("hex");
+    app.azureWebAppName, app.azureDefaultHostName, app.primaryPublishUrl, app.repositoryOwner, app.repositoryName, app.repositoryDefaultBranch,
+    app.azureDatabaseName, app.azurePostgresServer, app.azureKeyVaultName, app.azureManagedIdentityName])).digest("hex");
 }
 
 export async function claimAppMaintenance(input: { appId: string; actorUserId: string; ownerUserId: string;
@@ -26,9 +29,13 @@ export async function claimAppMaintenance(input: { appId: string; actorUserId: s
     }
     const lock = await tx.$queryRaw<Array<{ acquired: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtextextended(${`app-environment:${input.appId}`}, 0)) AS acquired`;
     if (!lock[0]?.acquired) throw new PortalApiError("CONFLICT", "An environment change is in progress. Check the app before trying again.");
+    await tx.$queryRaw`SELECT id FROM "AppRequest" WHERE id = ${input.appId} FOR UPDATE`;
     const app = await tx.appRequest.findUnique({ where: { id: input.appId }, include: { mcpConfiguration: true } });
     if (!app) throw new PortalApiError("NOT_FOUND", "App not found.");
     const now = new Date();
+    const liveWorker = await tx.publishAttempt.findFirst({ where: { appRequestId: input.appId, status: { in: ["QUEUED", "RUNNING"] },
+      OR: [{ status: "QUEUED" }, { workerLeaseExpiresAt: { gt: now } }] }, select: { id: true } });
+    if (liveWorker) throw new PortalApiError("CONFLICT", "A publishing worker is active. Inspect publishing status before maintenance.");
     if (input.kind === "RESTART") {
       const since = new Date(now.getTime() - 3_600_000);
       // The app row serializes per-app claims; this lock also covers the actor's other apps.
@@ -54,10 +61,12 @@ export async function claimAppMaintenance(input: { appId: string; actorUserId: s
       ownerUserId: app.userId, kind: input.kind, idempotencyKey: input.idempotencyKey,
       targetFingerprint: input.targetFingerprint, phase: "CLAIMED", leaseToken: token, leaseExpiresAt: expiresAt } });
     return { id: record.id, token, expiresAt, replayed: false, record };
-  }, { maxWait: 5_000, timeout: 10_000, isolationLevel: "Serializable" });
+  // The shared row/advisory locks provide serialization. READ COMMITTED makes
+  // worker/actor reads after a lock wait see the operation that just completed.
+  }, { maxWait: 5_000, timeout: 10_000, isolationLevel: "ReadCommitted" });
 }
 
-export async function assertMaintenanceClaim(claim: MaintenanceClaim, appId: string, db: MaintenanceDb = prisma) {
+export async function assertMaintenanceClaim(claim: MaintenanceClaim, appId: string, db: Pick<PrismaClient, "appRequest" | "appMaintenanceOperation"> = prisma) {
   const now = new Date();
   const [operation, app] = await Promise.all([
     db.appMaintenanceOperation.findFirst({ where: { id: claim.id, leaseToken: claim.token, leaseExpiresAt: { gt: now }, phase: { in: ["CLAIMED", "DISPATCHING", "ACCEPTED"] } } }),

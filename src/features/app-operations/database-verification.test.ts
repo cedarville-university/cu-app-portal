@@ -4,14 +4,27 @@ import { verifyAppDatabase } from "./database-verification";
 import { probeTargetFingerprint } from "./probe-auth";
 const app = { id: "app", userId: "owner", azureResourceGroup: "rg", azureWebAppName: "app-one", azureDefaultHostName: "app-one.azurewebsites.net", primaryPublishUrl: "https://app-one.azurewebsites.net", publishAttempts: [{ id: "attempt", githubWorkflowRunId: "123" }], lastPublishedAt: new Date(0), publishStatus: "SUCCEEDED", publishingSetupStatus: "READY", submittedConfig: { databaseProvider: "postgresql" }, template: { slug: "web-app" }, sourceOfTruth: "PORTAL_MANAGED_REPO" };
 function fixture() {
-  const db = { appDatabaseVerification: { findUnique: vi.fn().mockResolvedValue(null), count: vi.fn().mockResolvedValue(0), create: vi.fn(async ({ data }) => data), updateMany: vi.fn().mockResolvedValue({ count: 1 }) }, $executeRaw: vi.fn(), $transaction: vi.fn() };
+  const db = { appDatabaseVerification: { findUnique: vi.fn().mockResolvedValue(null), findFirst: vi.fn().mockResolvedValue({ consumedAt: new Date() }), count: vi.fn().mockResolvedValue(0), create: vi.fn(async ({ data }) => data), updateMany: vi.fn().mockResolvedValue({ count: 1 }) }, $executeRaw: vi.fn(), $transaction: vi.fn() };
   db.$transaction.mockImplementation(async fn => fn(db));
-  return { db, authorize: vi.fn().mockResolvedValue(app), capability: vi.fn().mockResolvedValue({ syntheticPersistence: true, deploymentIdentity: "run:123" }),
+  return { db, budget: vi.fn(), authorize: vi.fn().mockResolvedValue(app), capability: vi.fn().mockResolvedValue({ syntheticPersistence: true, deploymentIdentity: "run:123" }),
     metadata: vi.fn().mockResolvedValue({ exists: true }), fetch: vi.fn(async (_url, init) => {
       const body = JSON.parse(init.body); return Response.json({ ...body, connectivity: "PASSED", write: "NOT_REQUESTED", independentRead: "NOT_REQUESTED", cleanup: "NOT_REQUESTED", applicationWorkflows: "UNVERIFIED", runtimeDeploymentId: null });
     }) };
 }
 describe("runtime database verification", () => {
+  it("rejects positive evidence without completed capability consumption", async () => {
+    const deps = fixture(); deps.db.appDatabaseVerification.findFirst.mockResolvedValue(null as never);
+    expect(await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never)).toMatchObject({ outcome: "UNKNOWN" });
+  });
+  it("rejects an independent read without a committed write", async () => {
+    const deps = fixture(); deps.fetch.mockImplementation(async (_url, init) => Response.json({ ...JSON.parse(init.body), connectivity: "PASSED", write: "NOT_REQUESTED", independentRead: "PASSED", cleanup: "PASSED", applicationWorkflows: "UNVERIFIED", runtimeDeploymentId: null }));
+    expect(await verifyAppDatabase("owner", "app", "SYNTHETIC_PERSISTENCE", "key", deps as never)).toMatchObject({ outcome: "UNKNOWN" });
+  });
+  it("reserves provider-read budget before unsupported manifest discovery", async () => {
+    const deps = fixture(); deps.budget.mockRejectedValue(Object.assign(new Error("Cooldown"), { code: "RATE_LIMITED" }));
+    await expect(verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    expect(deps.capability).not.toHaveBeenCalled(); expect(deps.metadata).not.toHaveBeenCalled();
+  });
   it("uses a fixed HTTPS target without redirects and returns no capability", async () => {
     const deps = fixture(); const result = await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never);
     expect(result).toMatchObject({ connectivity: "PASSED", applicationWorkflows: "UNVERIFIED", observedAt: expect.any(String) });

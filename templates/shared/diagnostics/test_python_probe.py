@@ -12,30 +12,41 @@ spec = importlib.util.spec_from_file_location("probe", Path(__file__).with_name(
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 
+def verify(*args, **kwargs):
+    kwargs.setdefault("artifact_capability", {"protocol": "v1", "path": probe.PATH, "syntheticPersistence": True})
+    return probe.verify_database(*args, **kwargs)
+
 class RuntimeProbeTests(unittest.TestCase):
     def body(self, mode="CONNECTIVITY"):
         return dict(protocol="v1", appId="app", operationId=str(uuid4()), mode=mode, nonce="a" * 64, issuedAt=int(time.time() * 1000))
 
     def test_unauthorized_never_connects(self):
         connect = Mock()
-        status, _ = probe.verify_database(self.body(), "bad", env={"CU_LAUNCH_APP_ID": "app"}, connect=connect)
+        status, _ = verify(self.body(), "bad", env={"CU_LAUNCH_APP_ID": "app"}, connect=connect)
         self.assertEqual(status, 403)
         connect.assert_not_called()
 
     def test_consumption_failure_never_connects(self):
         connect = Mock()
-        status, _ = probe.verify_database(self.body(), "x" * 43, env={"CU_LAUNCH_APP_ID": "app"}, connect=connect, consume=Mock(side_effect=Exception("private")))
+        status, _ = verify(self.body(), "x" * 43, env={"CU_LAUNCH_APP_ID": "app"}, connect=connect, consume=Mock(side_effect=Exception("private")))
         self.assertEqual(status, 403)
         connect.assert_not_called()
 
     def test_connectivity_has_no_writes_and_releases_connection(self):
         connection = Mock()
-        status, result = probe.verify_database(self.body(), "x" * 43, env={"CU_LAUNCH_APP_ID": "app", "DATABASE_URL": "private"}, connect=Mock(return_value=connection), consume=lambda body, _: body)
+        status, result = verify(self.body(), "x" * 43, env={"CU_LAUNCH_APP_ID": "app", "DATABASE_URL": "private"}, connect=Mock(return_value=connection), consume=lambda body, _: body)
         self.assertEqual(result["connectivity"], "PASSED")
         self.assertEqual(result["write"], "NOT_REQUESTED")
         connection.execute.assert_called_once_with("SELECT 1", ())
         connection.commit.assert_called_once()
         connection.close.assert_called_once()
+
+    def test_current_artifact_disables_synthetic_before_sql(self):
+        connect = Mock()
+        status, _ = verify(self.body("SYNTHETIC_PERSISTENCE"), "x" * 43, env={"CU_LAUNCH_APP_ID": "app"}, connect=connect,
+                           artifact_capability={"protocol": "v1", "path": probe.PATH, "syntheticPersistence": False})
+        self.assertEqual(status, 409)
+        connect.assert_not_called()
 
     def test_fastapi_rejects_anonymous_before_sql(self):
         from fastapi import FastAPI
@@ -57,7 +68,7 @@ class RuntimeProbeTests(unittest.TestCase):
             connection = probe._connect(value)
             opened.append(connection)
             return connection
-        status, result = probe.verify_database(self.body("SYNTHETIC_PERSISTENCE"), "x" * 43, env={"CU_LAUNCH_APP_ID": "app", "DATABASE_URL": url}, connect=connect, consume=lambda body, _: body)
+        status, result = verify(self.body("SYNTHETIC_PERSISTENCE"), "x" * 43, env={"CU_LAUNCH_APP_ID": "app", "DATABASE_URL": url}, connect=connect, consume=lambda body, _: body)
         self.assertEqual(status, 200)
         for stage in ("connectivity", "write", "independentRead", "cleanup"):
             self.assertEqual(result[stage], "PASSED")

@@ -50,6 +50,7 @@ type RemoveRepositoryCollaboratorInput = {
 type DeleteRepositoryInput = {
   owner: string;
   name: string;
+  authorizeMutation?: () => Promise<void>;
 };
 
 type SetActionsSecretInput = {
@@ -1042,8 +1043,9 @@ export function createGitHubAppClient({
 
       await requireGitHubStatus(response, [204, 404]);
     },
-    async deleteRepository({ owner, name }: DeleteRepositoryInput) {
+    async deleteRepository({ owner, name, authorizeMutation }: DeleteRepositoryInput) {
       const headers = await withInstallationHeaders();
+      await authorizeMutation?.();
       const response = await fetchImpl(
         `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}`,
         {

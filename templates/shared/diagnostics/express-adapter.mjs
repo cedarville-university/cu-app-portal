@@ -1,9 +1,13 @@
 import { createDatabaseProbeHandler } from "./database-probe.mjs";
+import { readFileSync } from "node:fs";
 
 // Register this exact route before browser-session middleware. It authenticates
 // itself with CU Launch before SQL. Reuse the application's reviewed DB adapter.
-export function registerDatabaseProbe(app, connect, env = process.env, fetchImpl = fetch) {
-  const handle = createDatabaseProbeHandler({ connect, env, fetch: fetchImpl });
+export function registerDatabaseProbe(app, connect, env = process.env, fetchImpl = fetch, manifestPath = "app-portal/deployment-manifest.json") {
+  // Read only the local artifact; never trust the portal's older manifest for write opt-in.
+  let capability = null;
+  try { capability = JSON.parse(readFileSync(manifestPath, "utf8")).diagnostics?.database; } catch { /* Unsupported. */ }
+  const handle = createDatabaseProbeHandler({ connect, capability, env, fetch: fetchImpl });
   app.post("/api/cu-launch/diagnostics/database", async (req, res) => {
     try {
       let raw;

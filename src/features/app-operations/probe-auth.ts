@@ -41,11 +41,21 @@ export async function consumeDatabaseProbe(raw: unknown, capability: string | nu
   if (!operation || operation.appRequestId !== body.appId || operation.expiresAt <= now || operation.phase !== "STARTED"
     || operation.consumedAt || operation.capabilityDigest.length !== expected.length
     || !timingSafeEqual(Buffer.from(operation.capabilityDigest), Buffer.from(expected))) throw deny();
-  let app: OwnerApp;
-  try { app = await deps.authorize(operation.actorUserId, body.appId); } catch { throw deny(); }
-  if (probeTargetFingerprint(app) !== operation.targetFingerprint || hasActiveMaintenance(app)
-    || ["QUEUED", "PROVISIONING", "DEPLOYING"].includes(app.publishStatus) || ["CHECKING", "REPAIRING"].includes(app.publishingSetupStatus)) throw deny();
-  const consumed = await deps.db.appDatabaseVerification.updateMany({ where: { id: operation.id, capabilityDigest: expected, phase: "STARTED", consumedAt: null, expiresAt: { gt: now } }, data: { consumedAt: now } });
-  if (consumed.count !== 1) throw deny();
-  return body;
+  return deps.db.$transaction(async tx => {
+    // These are the owning rows for authorization, maintenance and deployment.
+    // Revocation/target changes serialize before or after this one-use grant.
+    await tx.$queryRaw`SELECT id FROM "AppRequest" WHERE id = ${body.appId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "UserRole" WHERE "userId" = ${operation.actorUserId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "PublishAttempt" WHERE "appRequestId" = ${body.appId} ORDER BY "createdAt" DESC, id DESC LIMIT 1 FOR UPDATE`;
+    let app: OwnerApp;
+    try { app = await deps.authorize(operation.actorUserId, body.appId, tx); } catch { throw deny(); }
+    if (probeTargetFingerprint(app) !== operation.targetFingerprint || hasActiveMaintenance(app)
+      || ["QUEUED", "PROVISIONING", "DEPLOYING"].includes(app.publishStatus) || ["CHECKING", "REPAIRING"].includes(app.publishingSetupStatus)) throw deny();
+    // Use the database clock at the actual update, including any lock wait.
+    const consumed = await tx.$queryRaw<Array<{ id: string }>>`UPDATE "AppDatabaseVerification" SET "consumedAt" = clock_timestamp()
+      WHERE id = ${operation.id} AND "capabilityDigest" = ${expected} AND phase = 'STARTED'
+        AND "consumedAt" IS NULL AND "expiresAt" > clock_timestamp() RETURNING id`;
+    if (consumed.length !== 1) throw deny();
+    return body;
+  }, { maxWait: 5000, timeout: 10_000, isolationLevel: "ReadCommitted" });
 }

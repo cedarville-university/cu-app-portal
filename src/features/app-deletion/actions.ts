@@ -13,6 +13,7 @@ import {
 import type { DeletedAppNotificationRecipientSnapshot } from "@/features/notifications/service";
 import { recordAuditEvent, type AuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
+import { withDeletionFence } from "./fence";
 import { randomUUID } from "node:crypto";
 import { claimAppMaintenance, assertMaintenanceClaim, markMaintenanceDispatch, finishAppMaintenance, maintenanceTargetFingerprint } from "@/features/app-operations/lease";
 import { deleteDefaultMcpIdentity } from "@/features/mcp-servers/default-identity";
@@ -165,6 +166,8 @@ function assertAzureDeletionDetails(appRequest: {
 async function markExternalDeletions(
   requestId: string,
   completed: Pick<DeleteTargets, "github" | "azure">,
+  claim: Awaited<ReturnType<typeof claimAppMaintenance>>,
+  actorUserId: string,
 ) {
   const data: Record<string, unknown> = {};
 
@@ -200,10 +203,10 @@ async function markExternalDeletions(
     return;
   }
 
-  await prisma.appRequest.update({
+  await withDeletionFence(claim, requestId, actorUserId, tx => tx.appRequest.update({
     where: { id: requestId },
     data,
-  });
+  }));
 }
 
 function appDeletionNotificationRecipients(appRequest: {
@@ -218,8 +221,8 @@ function appDeletionNotificationRecipients(appRequest: {
   ];
 }
 
-async function deletePortalRecord(appRequest: { id: string }) {
-  await prisma.$transaction(async (tx) => {
+async function deletePortalRecord(appRequest: { id: string }, claim: Awaited<ReturnType<typeof claimAppMaintenance>>, actorUserId: string) {
+  await withDeletionFence(claim, appRequest.id, actorUserId, async (tx) => {
     await tx.publishAttempt.deleteMany({
       where: { appRequestId: appRequest.id },
     });
@@ -289,7 +292,7 @@ async function deleteApp(requestId: string, formData: FormData) {
     await markMaintenanceDispatch(claim);
     if (githubRepository) {
       await authorizeMutation();
-      await deleteManagedGitHubRepository(githubRepository);
+      await deleteManagedGitHubRepository({ ...githubRepository, authorizeMutation });
       completed.github = true;
     }
 
@@ -305,7 +308,7 @@ async function deleteApp(requestId: string, formData: FormData) {
       const deletedAppNotificationRecipients =
         appDeletionNotificationRecipients(appRequest);
 
-      await deletePortalRecord(appRequest);
+      await deletePortalRecord(appRequest, claim, actorUserId);
       try {
         await safeNotifyDeletedAppEvent({
           appRequestId: requestId,
@@ -321,7 +324,7 @@ async function deleteApp(requestId: string, formData: FormData) {
       }
       redirectToApps = true;
     } else {
-      await markExternalDeletions(requestId, completed);
+      await markExternalDeletions(requestId, completed, claim, actorUserId);
     }
 
     await finishAppMaintenance(claim, requestId, { completed, portal: targets.portal });
@@ -336,13 +339,13 @@ async function deleteApp(requestId: string, formData: FormData) {
       adminInitiated,
     });
   } catch (error) {
-    await finishAppMaintenance(claim, requestId, { completed, outcome: "UNKNOWN" }, true).catch(() => {});
-    await markExternalDeletions(requestId, completed).catch((updateError) => {
+    await markExternalDeletions(requestId, completed, claim, actorUserId).catch((updateError) => {
       console.error("Failed to persist partial app deletion state.", {
         requestId,
         updateError,
       });
     });
+    await finishAppMaintenance(claim, requestId, { completed, outcome: "UNKNOWN" }, true).catch(() => {});
 
     await recordDeletionAudit("APP_DELETION_FAILED", {
       requestId,

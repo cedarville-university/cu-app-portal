@@ -15,6 +15,13 @@ function readJson(path: string) {
 }
 
 describe("CU Launch workspace plugin package", () => {
+  it("ships the complete reviewed database adapter handoff inside the installed skill", () => {
+    for (const file of ["database-probe.mjs", "database-probe.d.mts", "prisma-adapter.mjs", "prisma-adapter.d.mts", "express-adapter.mjs", "cu_launch_diagnostics.py", "migration.sql"]) {
+      const packaged = readFileSync(resolve(skillRoot, "assets/database-diagnostics", file), "utf8");
+      expect(packaged).toBe(readFileSync(resolve(root, "templates/shared/diagnostics", file), "utf8"));
+    }
+    expect(readFileSync(resolve(skillRoot, "references/postgresql-integration.md"), "utf8")).toContain("../assets/database-diagnostics/README.md");
+  });
   it("routes hosted MCP backends to Plugin Creator without Sites or duplicate plugins", () => {
     const skill = readFileSync(resolve(skillRoot, "SKILL.md"), "utf8");
     const reference = readFileSync(resolve(skillRoot, "references/mcp-server-plugin-creator.md"), "utf8");

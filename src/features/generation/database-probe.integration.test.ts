@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect } from "../../../templates/shared/diagnostics/prisma-adapter.mjs";
@@ -10,6 +12,7 @@ import { createRequire } from "node:module";
 import type { Server } from "node:http";
 import { registerDatabaseProbe } from "../../../templates/shared/diagnostics/express-adapter.mjs";
 const url = process.env.CU_LAUNCH_PROBE_TEST_DATABASE_URL;
+const capability = { protocol: "v1", path: "/api/cu-launch/diagnostics/database", syntheticPersistence: true };
 describe.skipIf(!url)("runtime probe with isolated PostgreSQL", () => {
   let db: PrismaClient;
   beforeAll(async () => {
@@ -23,7 +26,7 @@ describe.skipIf(!url)("runtime probe with isolated PostgreSQL", () => {
   afterAll(async () => { await db?.$disconnect(); });
   it("commits, reads on a new connection and removes its synthetic row", async () => {
     const probe = mintDatabaseProbe("app", "SYNTHETIC_PERSISTENCE");
-    const handler = createDatabaseProbeHandler({ connect, env: { NODE_ENV: "test", CU_LAUNCH_APP_ID: "app", DATABASE_URL: url }, fetch: async () => Response.json(probe.body) });
+    const handler = createDatabaseProbeHandler({ connect, capability, env: { NODE_ENV: "test", CU_LAUNCH_APP_ID: "app", DATABASE_URL: url }, fetch: async () => Response.json(probe.body) });
     const result = await handler(new Request("https://app.azurewebsites.net/api/cu-launch/diagnostics/database", { method: "POST", headers: { "Content-Type": "application/json", "x-cu-launch-capability": probe.capability }, body: JSON.stringify(probe.body) }));
     expect(await result.json()).toMatchObject({ connectivity: "PASSED", write: "PASSED", independentRead: "PASSED", cleanup: "PASSED" });
     expect(await db.$queryRaw`SELECT * FROM cu_launch_diagnostics`).toEqual([]);
@@ -39,7 +42,10 @@ describe.skipIf(!url)("runtime probe with isolated PostgreSQL", () => {
     const express = createRequire(import.meta.url)("express");
     const app = express(); app.use(express.json({ limit: "2kb" }));
     const probe = mintDatabaseProbe("app", "SYNTHETIC_PERSISTENCE");
-    registerDatabaseProbe(app, connect, { NODE_ENV: "test", CU_LAUNCH_APP_ID: "app", DATABASE_URL: url }, async () => Response.json(probe.body));
+    const directory = await mkdtemp(path.join(tmpdir(), "cu-probe-express-"));
+    const manifestPath = path.join(directory, "deployment-manifest.json");
+    await writeFile(manifestPath, JSON.stringify({ diagnostics: { database: capability } }));
+    registerDatabaseProbe(app, connect, { NODE_ENV: "test", CU_LAUNCH_APP_ID: "app", DATABASE_URL: url }, async () => Response.json(probe.body), manifestPath);
     app.use((_req: unknown, res: { redirect(url: string): void }) => res.redirect("/login"));
     const server: Server = await new Promise(resolve => { const running = app.listen(0, "127.0.0.1", () => resolve(running)); });
     try {
@@ -48,6 +54,6 @@ describe.skipIf(!url)("runtime probe with isolated PostgreSQL", () => {
       expect((await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(probe.body) })).status).toBe(403);
       const result = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", "x-cu-launch-capability": probe.capability }, body: JSON.stringify(probe.body) });
       expect(await result.json()).toMatchObject({ write: "PASSED", independentRead: "PASSED", cleanup: "PASSED" });
-    } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+    } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); await rm(directory, { recursive: true, force: true }); }
   });
 });

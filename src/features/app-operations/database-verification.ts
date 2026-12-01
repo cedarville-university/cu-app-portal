@@ -9,11 +9,12 @@ import { managedHealthUrl } from "@/features/publishing/app-health";
 import { resolveSelectedDatabaseProvider } from "@/features/publishing/setup/database-state";
 import { hasActiveMaintenance } from "./state";
 import { PortalApiError } from "@/features/portal-api/errors";
+import { claimProbeProviderRead } from "./probe-rate-limit";
 
 const status = z.enum(["PASSED", "FAILED", "UNKNOWN", "NOT_REQUESTED", "MIGRATION_REQUIRED", "WRITE_DENIED", "NOT_CONFIGURED"]);
 const responseSchema = probeRequestSchema.extend({ connectivity: status, write: status, independentRead: status, cleanup: status,
   applicationWorkflows: z.literal("UNVERIFIED"), runtimeDeploymentId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).nullable() }).strict();
-const defaults = { db: prisma, authorize: authorizeOwnerApp, metadata: appOperationMetadata, capability: deployedDatabaseCapability, fetch };
+const defaults = { db: prisma, budget: claimProbeProviderRead, authorize: authorizeOwnerApp, metadata: appOperationMetadata, capability: deployedDatabaseCapability, fetch };
 type Result = Record<string, unknown> & { outcome: string; applicationWorkflows: "UNVERIFIED" };
 export async function verifyAppDatabase(actorUserId: string, appId: string, mode: ProbeMode, idempotencyKey: string, deps = defaults): Promise<Result> {
   const app = await deps.authorize(actorUserId, appId);
@@ -29,6 +30,7 @@ export async function verifyAppDatabase(actorUserId: string, appId: string, mode
   if (hasActiveMaintenance(app) || ["QUEUED", "PROVISIONING", "DEPLOYING"].includes(app.publishStatus) || ["CHECKING", "REPAIRING"].includes(app.publishingSetupStatus))
     throw new PortalApiError("CONFLICT", "Wait for publishing, setup or maintenance before verifying the database.");
   if (resolveSelectedDatabaseProvider(app) !== "postgresql") return { ...base, outcome: "UNSUPPORTED", handoff: "Select PostgreSQL and integrate the application adapter before runtime verification." };
+  await deps.budget(actorUserId, appId);
   let capability: Awaited<ReturnType<typeof deployedDatabaseCapability>>;
   try { capability = await deps.capability(app); } catch { return { ...base, outcome: "UNKNOWN", handoff: "The deployed manifest could not be inspected. No runtime probe was sent." }; }
   if (!capability || mode === "SYNTHETIC_PERSISTENCE" && !capability.syntheticPersistence)
@@ -58,6 +60,7 @@ export async function verifyAppDatabase(actorUserId: string, appId: string, mode
     if (probeTargetFingerprint(current) !== fingerprint || hasActiveMaintenance(current)) throw new Error("Changed target");
     const response = await deps.fetch(`${url}${DATABASE_PROBE_PATH}`, { method: "POST", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(20_000),
       headers: { "Content-Type": "application/json", "x-cu-launch-capability": probe.capability }, body: JSON.stringify(probe.body) });
+    if (response.status === 409) { await response.body?.cancel(); result = { ...result, outcome: "UNSUPPORTED", write: "NOT_REQUESTED", independentRead: "NOT_REQUESTED", cleanup: "NOT_REQUESTED" }; throw new Error("Runtime opted out"); }
     if (response.status !== 200 || response.headers.get("content-type")?.split(";")[0] !== "application/json") { await response.body?.cancel(); throw new Error("Invalid response"); }
     const reader = response.body?.getReader(); if (!reader) throw new Error("No response");
     const chunks: Uint8Array[] = []; let length = 0;
@@ -66,6 +69,12 @@ export async function verifyAppDatabase(actorUserId: string, appId: string, mode
     const safe = responseSchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
     for (const key of ["protocol", "appId", "operationId", "mode", "nonce", "issuedAt"] as const) if (safe[key] !== probe.body[key]) throw new Error("Wrong response binding");
     if (mode === "CONNECTIVITY" && [safe.write, safe.independentRead, safe.cleanup].some(value => value !== "NOT_REQUESTED")) throw new Error("Unexpected write evidence");
+    if (safe.connectivity !== "PASSED" && [safe.write, safe.independentRead, safe.cleanup].some(value => value !== "NOT_REQUESTED")) throw new Error("Inconsistent connectivity evidence");
+    if (mode === "SYNTHETIC_PERSISTENCE" && safe.connectivity === "PASSED" && (safe.write === "NOT_REQUESTED"
+      || safe.write !== "PASSED" && safe.independentRead !== "NOT_REQUESTED"
+      || safe.write === "PASSED" && [safe.independentRead, safe.cleanup].some(value => !["PASSED", "FAILED", "UNKNOWN"].includes(value)))) throw new Error("Inconsistent persistence evidence");
+    const consumed = await deps.db.appDatabaseVerification.findFirst({ where: { id: probe.body.operationId, phase: "STARTED", consumedAt: { not: null } }, select: { id: true } });
+    if (!consumed) throw new Error("Missing capability consumption");
     const latest = await deps.authorize(actorUserId, appId);
     if (probeTargetFingerprint(latest) !== fingerprint) throw new Error("Changed target");
     result = { ...result, outcome: "OBSERVED", observedAt: new Date().toISOString(), connectivity: safe.connectivity,

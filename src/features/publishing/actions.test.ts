@@ -124,6 +124,10 @@ describe("publishing action adapters", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
+  it("rejects an auto-deploy toggle under an active maintenance claim", async () => {
+    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({ id: "request", sourceOfTruth: "PORTAL_MANAGED_REPO", repositoryStatus: "READY", publishStatus: "SUCCEEDED", maintenanceLeaseToken: "delete", maintenanceLeaseExpiresAt: new Date(Date.now() + 60_000) } as never);
+    await expect(enablePushToDeployAction("request")).rejects.toThrow(/maintenance/i);
+  });
   it("rejects push-to-deploy before a successful publish", async () => {
     vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
       id: "request-123",
