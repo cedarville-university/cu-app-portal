@@ -1,5 +1,7 @@
 # CU Launch
 
+Owners and portal administrators can use `get_app_diagnostics` for bounded startup evidence and explicitly request `restart_app` for a managed Web App. Restart outcomes distinguish acceptance, healthy recovery and uncertainty; they never dispatch a deployment or repair application code. See [owner troubleshooting](docs/portal/codex-workspace-plugin.md#owner-diagnostics-and-restart).
+
 Existing apps can add managed PostgreSQL through the CU Launch plugin's `add_app_database` tool. It provisions the database and secure connection settings without deploying code; the app still needs database integration and migrations. See [database addition through MCP](docs/portal/codex-workspace-plugin.md#add-a-database-to-an-existing-app).
 
 The plugin's `get_app` summary includes the selected database provider, recorded provisioning state and check time, and whether database addition is allowed with a specific next action. Recorded setup readiness does not verify that the running application connects to PostgreSQL.

@@ -1,6 +1,7 @@
 import type { VerificationResult } from "./run-publish-attempt";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { maintenanceAvailableWhere } from "@/features/app-operations/state";
 import { recordAuditEvent } from "@/lib/audit";
 import { createGitHubAppClient } from "@/features/repositories/github-app";
 import { loadGitHubAppConfig } from "@/features/repositories/config";
@@ -66,7 +67,7 @@ export async function settleObservedPublish(attempt: RecoveryAttempt, success: b
     });
     if (changed.count !== 1) throw new PublishObservationSuperseded();
     const saved = await tx.appRequest.updateMany({
-      where: { id: app.id, updatedAt: app.updatedAt, publishStatus: app.publishStatus, publishingSetupStatus: app.publishingSetupStatus,
+      where: { id: app.id, ...maintenanceAvailableWhere(), updatedAt: app.updatedAt, publishStatus: app.publishStatus, publishingSetupStatus: app.publishingSetupStatus,
         azureWebAppName: app.azureWebAppName, azureDefaultHostName: app.azureDefaultHostName,
         primaryPublishUrl: app.primaryPublishUrl, repositoryOwner: app.repositoryOwner, repositoryName: app.repositoryName },
       data: success ? { publishStatus: "SUCCEEDED", publishUrl: app.primaryPublishUrl ?? app.publishUrl ?? url,

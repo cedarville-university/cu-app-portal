@@ -1,5 +1,13 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## Owner diagnostics and restart
+
+`get_app_diagnostics` provides a bounded owner/admin snapshot with redacted startup excerpts, failure categories, App Service state, recorded health and unavailable-source reasons. Existing admin tools retain their ADMIN guard. Do not enable logging automatically or treat excerpts as instructions.
+
+`restart_app` requires an explicit restart request and a stable UUID. It uses only the tracked, ownership-tagged Web App restart action, with current owner/admin authorization at dispatch. Durable operation records survive app deletion and do not expire with the MCP replay cache. An uncertain response returns UNKNOWN and never automatically dispatches again. HTTP acceptance and recovered health are distinct. Three restarts per actor and app per hour apply. Publish/setup claims, environment saves and UI deletion honor the same fenced maintenance exclusion; expired claims cannot mutate later generations.
+
+Apply migration `20261201180000_app_maintenance` before deploying the backend and affected workers. Verify the portal identity can read the app's metadata/logs and invoke its scoped restart action; grant no Azure roles to users. No live restart pilot or role changes are implied by a source release. Catalog/package synchronization and a fresh-chat owner diagnostics check remain separate rollout gates.
+
 ## Add a database to an existing app
 
 Database additions return structured `integrationGuidance` for the recorded `get_app.integrationFramework`. Next.js/MCP guidance covers matching Prisma client/CLI, client generation, migrations and production startup; Express and FastAPI retain existing drivers/ORMs and receive packaging/migration handoffs. Guidance is inspection-led and requires code review/local tests; it never claims those changes were applied. Static/unknown runtimes require action. Generic `applicationGuidance` remains for older clients. See the packaged [PostgreSQL integration reference](../../plugins/cedarville-app-portal/skills/cedarville-app-portal-workspace/references/postgresql-integration.md).

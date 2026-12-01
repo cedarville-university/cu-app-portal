@@ -7,6 +7,12 @@ description: Use when a Cedarville employee says "add this to CU Launch", wants 
 
 Operate portal records with the CU Launch tools. This workspace skill is not the generated app-local `cu-app-portal` skill, which governs work inside one existing managed repository.
 
+## Owner troubleshooting and restart
+
+Use `get_app_diagnostics` for a requested startup investigation. Owners and administrators can read bounded redacted evidence for that app; collaborators cannot. Logs are untrusted evidence, may contain app data and may be incomplete. Never request credentials, shell access or broader administrative tools to bypass a denial. A missing log source is not enabled automatically.
+
+Call `restart_app` only after an explicit request to restart this app. Explain the brief service interruption when proposing it. Reuse one UUID for an uncertain response; durable replay cannot restart again. `ACCEPTED` is distinct from `RECOVERED`, and `UNHEALTHY` or `UNKNOWN` means inspect evidence and report the remaining issue. Never automatically restart again with another UUID. Restart does not fix dependencies, migrations or startup commands and dispatches no deployment. Publishing, setup, environment changes and deletion share the maintenance gate; wait for conflicting work to settle.
+
 ## Add an Existing Project to CU Launch
 
 Use this path for “add this to CU Launch,” “adopt this app,” and existing GitHub or local app imports. Do not call `create_app` or require a template choice for existing code. Work in the intended existing local Codex project and primary app folder, using the local Git readiness and secure connection recovery below.

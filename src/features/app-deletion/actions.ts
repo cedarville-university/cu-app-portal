@@ -13,6 +13,8 @@ import {
 import type { DeletedAppNotificationRecipientSnapshot } from "@/features/notifications/service";
 import { recordAuditEvent, type AuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
+import { randomUUID } from "node:crypto";
+import { claimAppMaintenance, assertMaintenanceClaim, markMaintenanceDispatch, finishAppMaintenance, maintenanceTargetFingerprint } from "@/features/app-operations/lease";
 import { deleteDefaultMcpIdentity } from "@/features/mcp-servers/default-identity";
 import {
   deleteAzureDeployment,
@@ -267,6 +269,10 @@ async function deleteApp(requestId: string, formData: FormData) {
     };
   }
 
+  const claim = await claimAppMaintenance({ appId: requestId, actorUserId, ownerUserId: appRequest.userId, kind: "DELETE",
+    idempotencyKey: randomUUID(), targetFingerprint: maintenanceTargetFingerprint(appRequest) });
+  const authorizeMutation = async () => { await loadDeletableAppRequest(requestId); await assertMaintenanceClaim(claim, requestId); };
+  if (azureDeployment) azureDeployment.authorizeMutation = authorizeMutation;
   await recordDeletionAudit("APP_DELETION_REQUESTED", {
     requestId,
     supportReference: appRequest.supportReference,
@@ -279,18 +285,23 @@ async function deleteApp(requestId: string, formData: FormData) {
   });
 
   try {
+    await authorizeMutation();
+    await markMaintenanceDispatch(claim);
     if (githubRepository) {
+      await authorizeMutation();
       await deleteManagedGitHubRepository(githubRepository);
       completed.github = true;
     }
 
     if (azureDeployment) {
-      if (appRequest.mcpConfiguration) await deleteDefaultMcpIdentity(requestId);
+      await authorizeMutation();
+      if (appRequest.mcpConfiguration) await deleteDefaultMcpIdentity(requestId, authorizeMutation);
       await deleteAzureDeployment(azureDeployment);
       completed.azure = true;
     }
 
     if (targets.portal) {
+      await authorizeMutation();
       const deletedAppNotificationRecipients =
         appDeletionNotificationRecipients(appRequest);
 
@@ -313,6 +324,7 @@ async function deleteApp(requestId: string, formData: FormData) {
       await markExternalDeletions(requestId, completed);
     }
 
+    await finishAppMaintenance(claim, requestId, { completed, portal: targets.portal });
     await recordDeletionAudit("APP_DELETION_SUCCEEDED", {
       requestId,
       supportReference: appRequest.supportReference,
@@ -324,6 +336,7 @@ async function deleteApp(requestId: string, formData: FormData) {
       adminInitiated,
     });
   } catch (error) {
+    await finishAppMaintenance(claim, requestId, { completed, outcome: "UNKNOWN" }, true).catch(() => {});
     await markExternalDeletions(requestId, completed).catch((updateError) => {
       console.error("Failed to persist partial app deletion state.", {
         requestId,

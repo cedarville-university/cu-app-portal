@@ -27,6 +27,7 @@ export type DeleteAzureDeploymentInput = {
   repositoryDefaultBranch?: string | null;
   keyVaultName?: string | null;
   managedIdentityName?: string | null;
+  authorizeMutation?: () => Promise<void>;
 };
 
 type AzureDeletionDeps = {
@@ -116,6 +117,7 @@ export async function deleteAzureDeployment(
   const postgresServer = input.postgresServer ?? deps.config.postgresServer;
 
   if (input.webAppName) {
+    await input.authorizeMutation?.();
     await deps.arm.deleteWebApp({
       resourceGroup,
       name: input.webAppName,
@@ -123,6 +125,7 @@ export async function deleteAzureDeployment(
   }
 
   if (input.databaseName) {
+    await input.authorizeMutation?.();
     await deps.arm.deletePostgresDatabase({
       resourceGroup,
       serverName: postgresServer,
@@ -131,6 +134,7 @@ export async function deleteAzureDeployment(
   }
 
   if (input.keyVaultName) {
+    await input.authorizeMutation?.();
     await deps.arm.deleteKeyVault({
       resourceGroup,
       name: input.keyVaultName,
@@ -138,6 +142,7 @@ export async function deleteAzureDeployment(
   }
 
   if (input.managedIdentityName) {
+    await input.authorizeMutation?.();
     await deps.arm.deleteUserAssignedIdentity({
       resourceGroup,
       name: input.managedIdentityName,

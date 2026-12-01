@@ -11,6 +11,7 @@ import {
   userHasAdminRole,
 } from "@/features/app-requests/access";
 import { PortalApiError } from "@/features/portal-api/errors";
+import { hasActiveMaintenance, maintenanceAvailableWhere } from "@/features/app-operations/state";
 import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { getPublishingSetupRepairEligibility } from "@/features/publishing/eligibility";
 import { prisma } from "@/lib/db";
@@ -23,6 +24,8 @@ const SETUP_REPAIR_FAILURE_SUMMARY =
   "Publishing setup could not be completed. Share the support reference with the portal support team.";
 
 type RepairableAppRequest = {
+  maintenanceLeaseToken?: string | null;
+  maintenanceLeaseExpiresAt?: Date | null;
   id: string;
   sourceOfTruth: SourceOfTruth;
   repositoryStatus: RepositoryStatus;
@@ -220,6 +223,7 @@ async function runSetupRepairForActor(
   addDatabase: boolean,
 ): Promise<{ status: PublishingSetupStatus; additionOutcome?: AddAppDatabaseResult["additionOutcome"] }> {
   const appRequest = await loadAccessibleAppRequest(input, dependencies);
+  if (hasActiveMaintenance(appRequest)) throw new PortalApiError("CONFLICT", "App maintenance is active.");
   const addition = addDatabase ? databaseAdditionConfig(appRequest) : null;
   const result = (status: PublishingSetupStatus, completed = false) => ({ status,
     ...(addition ? { additionOutcome: (completed && status === "READY"
@@ -242,6 +246,7 @@ async function runSetupRepairForActor(
     where: {
       id: input.requestId,
       sourceOfTruth: appRequest.sourceOfTruth,
+      ...maintenanceAvailableWhere(),
       repositoryStatus: "READY",
       publishStatus: appRequest.publishStatus,
       publishingSetupStatus: appRequest.publishingSetupStatus,

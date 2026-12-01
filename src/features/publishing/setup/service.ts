@@ -1,5 +1,6 @@
 import { DefaultAzureCredential } from "@azure/identity";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { maintenanceAvailableWhere } from "@/features/app-operations/state";
 
 import { loadGitHubAppConfig } from "@/features/repositories/config";
 import { createGitHubAppClient } from "@/features/repositories/github-app";
@@ -1294,13 +1295,14 @@ export async function repairPublishingSetup(
     : undefined;
 
   if (!options.statusAlreadyClaimed) {
-    await db.appRequest.update({
-      where: { id: appRequestId },
+    const claimed = await db.appRequest.updateMany({
+      where: { id: appRequestId, ...maintenanceAvailableWhere(), publishingSetupStatus: { notIn: ["REPAIRING", "CHECKING"] }, publishStatus: { notIn: ["QUEUED", "PROVISIONING", "DEPLOYING"] } },
       data: {
         publishingSetupStatus: "REPAIRING",
         publishingSetupErrorSummary: null,
       },
     });
+    if (claimed.count !== 1) throw new Error("Publishing, setup or maintenance is active.");
   }
 
   try {

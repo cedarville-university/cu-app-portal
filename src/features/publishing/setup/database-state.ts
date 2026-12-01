@@ -1,4 +1,5 @@
 import { getTemplateBySlug } from "@/features/templates/catalog";
+import { hasActiveMaintenance } from "@/features/app-operations/state";
 
 type DatabaseSelection = {
   sourceOfTruth: string;
@@ -7,6 +8,8 @@ type DatabaseSelection = {
 };
 
 export type DatabaseStateRecord = DatabaseSelection & {
+  maintenanceLeaseToken?: string | null;
+  maintenanceLeaseExpiresAt?: Date | null;
   repositoryStatus: string;
   repositoryImport: { preparationStatus: string } | null;
   publishStatus: string;
@@ -19,7 +22,7 @@ export type DatabaseStateRecord = DatabaseSelection & {
 
 export type DatabaseAdditionReason = "CONFIGURATION_INVALID" | "MANAGED_REPOSITORY_REQUIRED"
   | "UNSUPPORTED_RUNTIME" | "REPOSITORY_NOT_READY" | "PREPARATION_NOT_COMMITTED"
-  | "PUBLISH_ACTIVE" | "PUBLISH_UNAVAILABLE" | "SETUP_IN_PROGRESS";
+  | "PUBLISH_ACTIVE" | "PUBLISH_UNAVAILABLE" | "SETUP_IN_PROGRESS" | "MAINTENANCE_ACTIVE";
 
 export type DatabaseAdditionEligibility = {
   allowed: boolean;
@@ -70,6 +73,7 @@ function hasRecordedDatabaseTarget(app: DatabaseStateRecord) {
 
 export function getAddAppDatabaseEligibility(app: DatabaseStateRecord): DatabaseAdditionEligibility {
   let reason = databaseConfigurationIssue(app);
+  if (!reason && hasActiveMaintenance(app)) reason = "MAINTENANCE_ACTIVE";
   const selected = resolveSelectedDatabaseProvider(app);
   if (!reason && selected === "none" && app.azureDatabaseName) reason = "CONFIGURATION_INVALID";
   if (!reason && app.repositoryStatus !== "READY") reason = "REPOSITORY_NOT_READY";

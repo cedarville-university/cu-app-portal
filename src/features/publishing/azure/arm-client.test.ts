@@ -21,6 +21,20 @@ function text(body: string, init: ResponseInit) {
 }
 
 describe("createAzureArmClient", () => {
+  it("restarts exactly the saved Web App after the last authorization check", async () => {
+    const order: string[] = [];
+    const fetchImpl = vi.fn(async () => { order.push("request"); return new Response(null, { status: 200 }); });
+    const client = createAzureArmClient({ subscriptionId: "sub", tokenProvider: async () => { order.push("token"); return "token"; }, fetchImpl });
+    await client.restartWebApp({ resourceGroup: "rg-apps", name: "app-one", authorizeMutation: async () => { order.push("authorize"); } });
+    expect(order).toEqual(["token", "authorize", "request"]);
+    expect(fetchImpl).toHaveBeenCalledWith("https://management.azure.com/subscriptions/sub/resourceGroups/rg-apps/providers/Microsoft.Web/sites/app-one/restart?api-version=2025-03-01", expect.objectContaining({ method: "POST", redirect: "manual" }));
+  });
+  it("does not dispatch restart after last-moment authorization loss", async () => {
+    const fetchImpl = vi.fn();
+    const client = createAzureArmClient({ subscriptionId: "sub", tokenProvider: async () => "token", fetchImpl });
+    await expect(client.restartWebApp({ resourceGroup: "rg-apps", name: "app-one", authorizeMutation: async () => { throw new Error("denied"); } })).rejects.toThrow("denied");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
   it("creates or updates a web app with app settings and startup command", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()

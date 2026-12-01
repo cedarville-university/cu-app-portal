@@ -11,6 +11,8 @@ import { registerGetPublishStatusTool } from "./tools/get-publish-status";
 import { registerRepairPublishingSetupTool } from "./tools/repair-publishing-setup";
 import { registerAddAppDatabaseTool } from "./tools/add-app-database";
 import { registerRefreshAppStatusTool } from "./tools/refresh-app-status";
+import { registerGetAppDiagnosticsTool } from "./tools/get-app-diagnostics";
+import { registerRestartAppTool } from "./tools/restart-app";
 import { registerRetryPublishTool } from "./tools/retry-publish";
 import { registerGetAppEnvironmentTool } from "./tools/get-app-environment";
 import { registerSetAppEnvironmentTool } from "./tools/set-app-environment";
@@ -40,6 +42,8 @@ const registrations = [
   { names: ["repair_publishing_setup"], register: registerRepairPublishingSetupTool },
   { names: ["add_app_database"], register: registerAddAppDatabaseTool },
   { names: ["refresh_app_status"], register: registerRefreshAppStatusTool },
+  { names: ["get_app_diagnostics"], register: registerGetAppDiagnosticsTool },
+  { names: ["restart_app"], register: registerRestartAppTool },
   { names: ["retry_publish"], register: registerRetryPublishTool },
   { names: ["get_app_environment"], register: registerGetAppEnvironmentTool },
   { names: ["set_app_environment"], register: registerSetAppEnvironmentTool },

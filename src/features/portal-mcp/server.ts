@@ -17,6 +17,8 @@ import { retryPublishForActor } from "@/features/publishing/retry-publish";
 import { addAppDatabaseForActor, repairPublishingSetupForActor } from "@/features/publishing/setup/repair-publishing-setup";
 import { refreshAppStatusForActor } from "@/features/publishing/refresh-app-status";
 import { claimAppStatusRefresh } from "@/features/publishing/refresh-rate-limit";
+import { getAppDiagnostics } from "@/features/app-operations/diagnostics";
+import { restartApp } from "@/features/app-operations/restart";
 import { grantRepositoryAccessForActor } from "@/features/repositories/grant-repository-access";
 import { getActiveTemplateBySlug } from "@/features/templates/catalog";
 import { listPortalTemplateSummaries } from "@/features/templates/portal-api";
@@ -28,6 +30,8 @@ type PortalMcpInitializer = Parameters<typeof createMcpHandler>[0];
 export type PortalMcpServer = Parameters<PortalMcpInitializer>[0];
 
 export type PortalMcpDependencies = {
+  getAppDiagnostics: typeof getAppDiagnostics;
+  restartApp: typeof restartApp;
   getImportLoginGuidance: typeof getImportLoginGuidance;
   reviewImportedAppLogin: typeof reviewImportedAppLogin;
   adoptExistingApp: typeof adoptExistingApp;
@@ -68,6 +72,7 @@ export type PortalMcpToolContext = PortalMcpDependencies & {
 };
 
 const defaultDependencies: PortalMcpDependencies = {
+  getAppDiagnostics, restartApp,
   getImportLoginGuidance, reviewImportedAppLogin,
   adoptExistingApp, getAppImportStatus, prepareExistingAppForActor, verifyExistingAppPreparationForActor,
   getMyProfile,

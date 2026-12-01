@@ -82,6 +82,8 @@ function fakeServer() {
 
 function dependencies(): PortalMcpDependencies {
   return {
+    getAppDiagnostics: vi.fn() as PortalMcpDependencies["getAppDiagnostics"],
+    restartApp: vi.fn() as PortalMcpDependencies["restartApp"],
     getImportLoginGuidance: vi.fn().mockResolvedValue({ required: true, framework: "nextjs", requirements: ["Use a public /login page"], updatePrompt: "Inspect and update the app", reviewInstructions: "Review code and tests before first publish" }),
     reviewImportedAppLogin: vi.fn().mockResolvedValue({ appId: "app-1", status: "REVIEWED", commitSha: "a".repeat(40) }),
     adoptExistingApp: vi.fn(async () => ({ requestId: "app-1" })),

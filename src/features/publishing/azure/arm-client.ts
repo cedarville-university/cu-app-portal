@@ -219,6 +219,21 @@ export function createAzureArmClient({
   }
 
   return {
+    async getWebAppMetadata(input: { resourceGroup: string; name: string }) {
+      const response = await fetchImpl(resourceUrl(`/resourceGroups/${encodeURIComponent(input.resourceGroup)}/providers/Microsoft.Web/sites/${encodeURIComponent(input.name)}`, "2025-03-01"),
+        { method: "GET", headers: await headers(), redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      if (response.status === 404) { await response.body?.cancel(); return { exists: false as const, state: "UNKNOWN", tags: {} as Record<string, string> }; }
+      const result = await readJson<{ properties?: { state?: string }; tags?: Record<string, string> }>(response);
+      return { exists: true as const, state: result.properties?.state ?? "UNKNOWN", tags: result.tags ?? {} };
+    },
+    async restartWebApp(input: { resourceGroup: string; name: string; authorizeMutation: () => Promise<void> }) {
+      const authorization = await headers();
+      await input.authorizeMutation();
+      const response = await fetchImpl(resourceUrl(`/resourceGroups/${encodeURIComponent(input.resourceGroup)}/providers/Microsoft.Web/sites/${encodeURIComponent(input.name)}/restart`, "2025-03-01"),
+        { method: "POST", headers: authorization, redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      await requireAzureStatus(response, [200]);
+      await response.body?.cancel();
+    },
     appServicePlanId(resourceGroup: string, name: string) {
       return `/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Web/serverfarms/${name}`;
     },

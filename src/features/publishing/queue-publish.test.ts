@@ -134,6 +134,7 @@ describe("queuePublishForActor", () => {
     expect(transactionClient.appRequest.updateMany).toHaveBeenCalledWith({
       where: {
         id: "request-123",
+        OR: [{ maintenanceLeaseToken: null }, { maintenanceLeaseExpiresAt: { lte: expect.any(Date) } }],
         sourceOfTruth: "PORTAL_MANAGED_REPO",
         repositoryStatus: "READY",
         publishingSetupStatus: { in: ["NOT_CHECKED", "READY"] },
@@ -184,6 +185,7 @@ describe("queuePublishForActor", () => {
     expect(transactionClient.appRequest.updateMany).toHaveBeenCalledWith({
       where: {
         id: "request-123",
+        OR: [{ maintenanceLeaseToken: null }, { maintenanceLeaseExpiresAt: { lte: expect.any(Date) } }],
         sourceOfTruth: "IMPORTED_REPOSITORY",
         repositoryStatus: "READY",
         repositoryImport: {
