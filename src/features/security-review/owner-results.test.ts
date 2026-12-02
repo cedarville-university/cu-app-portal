@@ -26,3 +26,17 @@ it("catches up using the last nightly boundary and never resets at midnight", ()
   expect(nightlyCycle(new Date("2026-01-01T06:59:59Z")).toISOString()).toBe("2025-12-31T07:00:00.000Z");
   expect(nightlyCycle(new Date("2026-01-01T07:00:00Z")).toISOString()).toBe("2026-01-01T07:00:00.000Z");
 });
+
+it("shows partial scan findings while preserving the stored fully successful scan", () => {
+  const sha = "a".repeat(40), next = "b".repeat(40);
+  const complete = { mainRevision: sha, checkedAt: "2026-12-01T07:00:00Z", complete: true, scannedFiles: 1, findings: [] };
+  const partial = { ...complete, mainRevision: next, checkedAt: "2026-12-02T07:00:00Z", complete: false, scanErrors: 1,
+    coverageWarnings: [{ file: "example.ts", line: 2, kind: "parse" }] };
+  const stored = { ...complete, partialScan: partial };
+  const review = ownerSecurityReview("https://github.com/example/app", null, { successfulSha: sha, source: stored });
+  expect(review?.results.source).toMatchObject(partial);
+  expect(stored.mainRevision).toBe(sha);
+  expect(ownerSecurityReview("https://github.com/example/app", null, {
+    successfulSha: null, source: { partialScan: partial },
+  })?.results.source).toMatchObject(partial);
+});

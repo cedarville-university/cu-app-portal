@@ -4,7 +4,7 @@ import { reviewResults, type ReviewResults } from "./results";
 
 type Source = NonNullable<ReviewResults["source"]>;
 export type ScanProvider = {
-  head(repository: string): Promise<string>;
+  head(repository: string): Promise<string | null>;
   scan(repository: string, sha: string): Promise<Source>;
 };
 const day = 86_400_000;
@@ -24,7 +24,7 @@ export async function scanDueRepositories(db: PrismaClient, provider: ScanProvid
   const now = clock();
   const cycle = nightlyCycle(now);
   const next = new Date(cycle.getTime() + day);
-  const summary = { scanned: 0, unchanged: 0, failed: 0 };
+  const summary = { scanned: 0, unchanged: 0, failed: 0, partial: 0, empty: 0 };
   const candidates = await db.$queryRaw<{ repository: string }[]>`
     SELECT DISTINCT lower(a."repositoryUrl") AS repository FROM "AppRequest" a
     LEFT JOIN "NightlyRepositoryScan" s ON s.repository = lower(a."repositoryUrl")
@@ -39,7 +39,7 @@ export async function scanDueRepositories(db: PrismaClient, provider: ScanProvid
     if (start.getTime() - now.getTime() >= 120_000 || start >= next) break;
     const lease = randomUUID();
     const expires = new Date(start.getTime() + leaseMs);
-    const [claim] = await db.$queryRaw<{ successfulSha: string | null; targetSha: string | null; attempts: number }[]>`
+    const [claim] = await db.$queryRaw<{ successfulSha: string | null; targetSha: string | null; attempts: number; source: unknown }[]>`
       INSERT INTO "NightlyRepositoryScan" (repository, lease, cycle, "nextCheckAt", attempts)
       VALUES (${repository}, ${lease}, ${cycle}, ${expires}, 1)
       ON CONFLICT (repository) DO UPDATE SET lease = EXCLUDED.lease, cycle = EXCLUDED.cycle,
@@ -48,15 +48,25 @@ export async function scanDueRepositories(db: PrismaClient, provider: ScanProvid
         attempts = CASE WHEN "NightlyRepositoryScan".cycle = EXCLUDED.cycle THEN "NightlyRepositoryScan".attempts + 1 ELSE 1 END
       WHERE "NightlyRepositoryScan"."nextCheckAt" <= ${start}
       RETURNING CASE WHEN source->>'mainRevision' = "successfulSha" THEN "successfulSha" END AS "successfulSha",
-        "targetSha", attempts`;
+        "targetSha", attempts, source`;
     if (!claim) continue;
     const where = { repository, lease };
     let stage = "read main";
     try {
       const sha = claim.targetSha ?? await provider.head(repository);
+      if (sha === null) {
+        const skipped = await db.nightlyRepositoryScan.updateMany({ where, data: {
+          nextCheckAt: next, lease: null, targetSha: null, lastError: null,
+        } });
+        summary.empty += skipped.count;
+        continue;
+      }
       if (!mainSha.test(sha)) throw new Error("Invalid commit");
       if (sha === claim.successfulSha) {
-        const updated = await db.nightlyRepositoryScan.updateMany({ where, data: { nextCheckAt: next, lease: null, lastError: null } });
+        const prior = sourceSchema.parse(claim.source);
+        const updated = await db.nightlyRepositoryScan.updateMany({ where, data: {
+          nextCheckAt: next, lease: null, lastError: null, source: prior,
+        } });
         summary.unchanged += updated.count;
         continue;
       }
@@ -66,6 +76,16 @@ export async function scanDueRepositories(db: PrismaClient, provider: ScanProvid
       }
       stage = "scan source";
       const source = sourceSchema.parse(await provider.scan(repository, sha));
+      if (!source.complete && source.coverageWarnings?.length && source.scanErrors && !source.skippedFiles) {
+        stage = "save results";
+        const prior = sourceSchema.safeParse(claim.source);
+        const saved = await db.nightlyRepositoryScan.updateMany({ where, data: {
+          source: { ...(prior.success ? prior.data : {}), partialScan: { ...source, mainRevision: sha } },
+          nextCheckAt: next, lease: null, lastError: null,
+        } });
+        summary.partial += saved.count;
+        continue;
+      }
       if (!source.complete || source.skippedFiles || source.scanErrors) throw new Error("Incomplete source scan");
       stage = "save results";
       const saved = await db.nightlyRepositoryScan.updateMany({ where, data: {

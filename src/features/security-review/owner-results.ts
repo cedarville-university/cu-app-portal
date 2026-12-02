@@ -26,5 +26,13 @@ export function ownerSecurityReview(repository: string | null, pilot: PilotRevie
     results.source = { ...source.data, mainRevision: nightly.successfulSha };
     checkedAt = new Date(Math.max(checkedAt.getTime(), Date.parse(source.data.checkedAt)));
   }
+  const partialData = nightly?.source && typeof nightly.source === "object" && "partialScan" in nightly.source
+    ? nightly.source.partialScan : null;
+  const partial = reviewResults.shape.source.unwrap().safeParse(partialData);
+  if (partial.success && partial.data.mainRevision && !partial.data.complete && partial.data.coverageWarnings?.length &&
+      (!results.source || Date.parse(partial.data.checkedAt) > Date.parse(results.source.checkedAt))) {
+    results.source = partial.data;
+    checkedAt = new Date(Math.max(checkedAt.getTime(), Date.parse(partial.data.checkedAt)));
+  }
   return hasScanResults(results) ? { checkedAt, results } : null;
 }

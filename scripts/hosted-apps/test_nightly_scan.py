@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 scanner = Path(os.getenv("CU_SECURITY_SCANNER_DIR", "/opt/cu-security"))
 sys.path.insert(0, str(scanner))
@@ -32,6 +33,47 @@ class WorkerScannerTest(unittest.TestCase):
             self.assertEqual(result["scannedFiles"], 3)
             self.assertEqual([(f["file"], f["line"], f["rule"]) for f in result["findings"]],
                              [("app.py", 2, "insecure-hash-algorithm-md5")])
+
+    def test_parser_warning_preserves_findings_and_reports_incomplete_coverage(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "sample.ts").write_text(
+                "const unique = [1,2];\nfor (let offset = 0; offset < unique.length; offset++) { eval(input); }\n")
+            (repo / "app.py").write_text("import hashlib\nchecksum = hashlib.md5(b'fixture')\n")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "fixture"], check=True)
+            sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
+            result = scan_tree(repo, sha, root, scanner / "rules", str(scanner / "venv/bin/semgrep"))
+            self.assertFalse(result["complete"])
+            self.assertEqual(result["scannedFiles"], 2)
+            self.assertEqual(result["scanErrors"], 1)
+            self.assertEqual(result["coverageWarnings"], [{"file": "sample.ts", "line": 2, "kind": "parse"}])
+            self.assertTrue(any(f["file"] == "app.py" for f in result["findings"]))
+
+    def test_execution_errors_still_fail_the_scan(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "app.py").write_text("x = 1\n")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "fixture"], check=True)
+            sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
+            import json
+            response = subprocess.CompletedProcess([], 0, stdout=json.dumps({
+                "paths": {"scanned": ["app.py"]}, "version": "1.186.0", "results": [],
+                "errors": [{"code": 2, "level": "error", "type": "Timeout", "path": "app.py"}],
+            }).encode())
+            original_run = subprocess.run
+            def run(*args, **kwargs):
+                return response if kwargs.get("capture_output") else original_run(*args, **kwargs)
+            with patch("scan.subprocess.run", side_effect=run):
+                with self.assertRaisesRegex(ValueError, "Semgrep execution error"):
+                    scan_tree(repo, sha, root, scanner / "rules", str(scanner / "venv/bin/semgrep"))
 
 
 if __name__ == "__main__":
