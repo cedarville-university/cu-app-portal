@@ -15,6 +15,49 @@ type PublishTargetNames = {
   primaryPublishUrl: string;
 };
 
+export type StablePublishIdentity = {
+  id: string;
+  infrastructureName: string;
+  azureWebAppName?: string | null;
+  azureDatabaseName?: string | null;
+  azureManagedIdentityName?: string | null;
+  azureKeyVaultName?: string | null;
+  azureDefaultHostName?: string | null;
+  primaryPublishUrl?: string | null;
+  publishUrl?: string | null;
+};
+
+export type PersistedAzureScope = {
+  azureResourceGroup?: string | null;
+  azureAppServicePlan?: string | null;
+  azurePostgresServer?: string | null;
+};
+
+// Display labels must never participate in infrastructure fallback naming.
+export function resolvePublishTargetNames(app: StablePublishIdentity): PublishTargetNames {
+  const names = buildPublishTargetNames({ requestId: app.id, appName: app.infrastructureName });
+  const webAppName = app.azureWebAppName ?? names.webAppName;
+  const azureDefaultHostName = app.azureDefaultHostName ?? `${webAppName}.azurewebsites.net`;
+  return {
+    ...names,
+    webAppName,
+    databaseName: app.azureDatabaseName ?? names.databaseName,
+    managedIdentityName: app.azureManagedIdentityName ?? names.managedIdentityName,
+    keyVaultName: app.azureKeyVaultName ?? names.keyVaultName,
+    azureDefaultHostName,
+    primaryPublishUrl: app.primaryPublishUrl ?? app.publishUrl ?? `https://${azureDefaultHostName}`,
+  };
+}
+
+export function withPersistedAzureScope<T extends { resourceGroup: string }>(config: T, app: PersistedAzureScope): T {
+  return {
+    ...config,
+    ...(app.azureResourceGroup ? { resourceGroup: app.azureResourceGroup } : {}),
+    ...(app.azureAppServicePlan ? { appServicePlan: app.azureAppServicePlan } : {}),
+    ...(app.azurePostgresServer ? { postgresServer: app.azurePostgresServer } : {}),
+  };
+}
+
 type PublishResourceTagInput = {
   requestId: string;
   appName: string;

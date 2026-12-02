@@ -11,6 +11,7 @@ import {
 const unpublishedAppRequest: EnvVarAppRequest = {
   id: "clx9abc123zzzzzzzzzz",
   appName: "Campus Dashboard",
+  infrastructureName: "Campus Dashboard",
   azureWebAppName: null,
   azureKeyVaultName: null,
   azureKeyVaultUri: null,
@@ -86,6 +87,24 @@ function createDeps({
 }
 
 describe("saveEnvironmentVariable", () => {
+  it("uses the original app, vault fallback, and saved resource group after a display rename", async () => {
+    const { deps, arm } = createDeps();
+    await saveEnvironmentVariable(deps, {
+      appRequest: { ...publishedAppRequest, appName: "New Display Name", infrastructureName: "Campus Dashboard", azureResourceGroup: "original-rg" },
+      key: "API_KEY", value: "test-secret", isSecret: true,
+    });
+    expect(arm.putKeyVault).toHaveBeenCalledWith(expect.objectContaining({ name: "kv-campus-dashb-clx9abc1", resourceGroup: "original-rg" }));
+    expect(arm.putAppSettings).toHaveBeenCalledWith(expect.objectContaining({ name: "app-campus-dashboard-clx9abc1", resourceGroup: "original-rg" }));
+  });
+
+  it("reuses a saved vault name even when its URI needs repair", async () => {
+    const { deps, arm } = createDeps();
+    await saveEnvironmentVariable(deps, {
+      appRequest: { ...publishedAppRequest, appName: "New Display Name", infrastructureName: "Campus Dashboard", azureKeyVaultName: "original-vault" },
+      key: "API_KEY", value: "test-secret", isSecret: true,
+    });
+    expect(arm.putKeyVault).toHaveBeenCalledWith(expect.objectContaining({ name: "original-vault" }));
+  });
   it("stores a non-secret for an unpublished app without touching azure", async () => {
     const { deps, prisma, arm } = createDeps();
 

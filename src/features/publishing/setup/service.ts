@@ -25,7 +25,10 @@ import {
 import { createMicrosoftGraphClient } from "@/features/publishing/azure/graph-client";
 import {
   buildPublishResourceTags,
-  buildPublishTargetNames,
+  resolvePublishTargetNames,
+  withPersistedAzureScope,
+  type StablePublishIdentity,
+  type PersistedAzureScope,
 } from "@/features/publishing/azure/naming";
 import { prisma } from "@/lib/db";
 import { ensureDefaultMcpIdentity, getMcpIdentitySettings } from "@/features/mcp-servers/default-identity";
@@ -98,7 +101,7 @@ export class StalePublishingSetupRepairAttemptError extends Error {
   }
 }
 
-type SetupAppRequest = {
+type SetupAppRequest = StablePublishIdentity & PersistedAzureScope & {
   id: string;
   appName: string;
   userId: string;
@@ -300,6 +303,14 @@ async function loadSetupRequest(
   return {
     id: appRequest.id,
     appName: appRequest.appName,
+    infrastructureName: appRequest.infrastructureName,
+    azureResourceGroup: appRequest.azureResourceGroup,
+    azureAppServicePlan: appRequest.azureAppServicePlan,
+    azurePostgresServer: appRequest.azurePostgresServer,
+    azureWebAppName: appRequest.azureWebAppName,
+    azureDatabaseName: appRequest.azureDatabaseName,
+    azureManagedIdentityName: appRequest.azureManagedIdentityName,
+    azureDefaultHostName: appRequest.azureDefaultHostName,
     userId: appRequest.userId,
     supportReference: appRequest.supportReference,
     repositoryOwner: appRequest.repositoryOwner,
@@ -307,6 +318,7 @@ async function loadSetupRequest(
     repositoryDefaultBranch: appRequest.repositoryDefaultBranch,
     repositoryStatus: appRequest.repositoryStatus,
     primaryPublishUrl: appRequest.primaryPublishUrl,
+    publishUrl: appRequest.publishUrl,
     azureKeyVaultName: appRequest.azureKeyVaultName ?? null,
     azureKeyVaultUri: appRequest.azureKeyVaultUri ?? null,
     user: {
@@ -457,10 +469,7 @@ function ownerUsername(appRequest: SetupAppRequest) {
 }
 
 function targetNames(appRequest: SetupAppRequest) {
-  return buildPublishTargetNames({
-    requestId: appRequest.id,
-    appName: appRequest.appName,
-  });
+  return resolvePublishTargetNames(appRequest);
 }
 
 function repository(appRequest: SetupAppRequest) {
@@ -1249,9 +1258,10 @@ export async function preflightPublishingSetup(
   providedDeps?: PublishingSetupServiceDeps,
   options: { attemptClaimedAt?: Date } = {},
 ) {
-  const deps = providedDeps ?? createDefaultSetupDeps();
-  const db = deps.prisma ?? prisma;
+  const baseDeps = providedDeps ?? createDefaultSetupDeps();
+  const db = baseDeps.prisma ?? prisma;
   const appRequest = await loadSetupRequest(appRequestId, db);
+  const deps = { ...baseDeps, config: withPersistedAzureScope(baseDeps.config, appRequest) };
   const checks = await runPreflightChecks(appRequest, deps);
 
   return recordChecks({
@@ -1273,9 +1283,10 @@ export async function repairPublishingSetup(
   providedDeps?: PublishingSetupServiceDeps,
   options: RepairPublishingSetupOptions = {},
 ) {
-  const deps = providedDeps ?? createDefaultSetupDeps();
-  const db = deps.prisma ?? prisma;
+  const baseDeps = providedDeps ?? createDefaultSetupDeps();
+  const db = baseDeps.prisma ?? prisma;
   const appRequest = await loadSetupRequest(appRequestId, db);
+  const deps = { ...baseDeps, config: withPersistedAzureScope(baseDeps.config, appRequest) };
   const repo = repository(appRequest);
   const names = targetNames(appRequest);
   const databaseProvider = selectedDatabaseProvider(appRequest);
@@ -1344,7 +1355,7 @@ export async function repairPublishingSetup(
     const azureDefaultHostName =
       webApp.properties?.defaultHostName ?? names.azureDefaultHostName;
     const azurePublishUrl = `https://${azureDefaultHostName}`;
-    const effectivePublishUrl = appRequest.primaryPublishUrl ?? azurePublishUrl;
+    const effectivePublishUrl = appRequest.primaryPublishUrl ?? appRequest.publishUrl ?? azurePublishUrl;
     let mcpSettings: Record<string,string> = {};
     if (appRequest.template.slug === "mcp-server") {
       repairStep = "mcp_identity";

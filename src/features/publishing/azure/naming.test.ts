@@ -3,8 +3,32 @@ import {
   assertPortalOwnership,
   buildPublishResourceTags,
   buildPublishTargetNames,
+  resolvePublishTargetNames,
+  withPersistedAzureScope,
   toKeyVaultSecretName,
 } from "./naming";
+
+describe("persisted infrastructure identity", () => {
+  it("derives missing targets from the original name after a display rename", () => {
+    const names = resolvePublishTargetNames({ id: "clx9abc123zzzzzzzzzz", infrastructureName: "Campus Dashboard" });
+    expect(names.webAppName).toBe("app-campus-dashboard-clx9abc1");
+    expect(names.keyVaultName).toBe("kv-campus-dashb-clx9abc1");
+    expect(names.federatedCredentialName).toBe("github-campus-dashboard-clx9abc1");
+  });
+
+  it("prefers saved resources and addresses over every naming fallback", () => {
+    const names = resolvePublishTargetNames({
+      id: "clx9abc123zzzzzzzzzz", infrastructureName: "Campus Dashboard",
+      azureWebAppName: "legacy-web", azureDatabaseName: "legacy_database",
+      azureManagedIdentityName: "legacy-id", azureKeyVaultName: "legacy-vault",
+      azureDefaultHostName: "legacy-web.region.azurewebsites.net", primaryPublishUrl: "https://existing.example.edu",
+    });
+    expect(names).toMatchObject({ webAppName: "legacy-web", databaseName: "legacy_database", managedIdentityName: "legacy-id", keyVaultName: "legacy-vault", azureDefaultHostName: "legacy-web.region.azurewebsites.net", primaryPublishUrl: "https://existing.example.edu" });
+    expect(resolvePublishTargetNames({ id: "id", infrastructureName: "Original", azureWebAppName: "legacy-web" }).primaryPublishUrl).toBe("https://legacy-web.azurewebsites.net");
+    expect(resolvePublishTargetNames({ id: "id", infrastructureName: "Original", publishUrl: "https://existing.example.edu", primaryPublishUrl: null }).primaryPublishUrl).toBe("https://existing.example.edu");
+    expect(withPersistedAzureScope({ resourceGroup: "new-rg", appServicePlan: "new-plan", postgresServer: "new-server" }, { azureResourceGroup: "old-rg", azureAppServicePlan: "old-plan", azurePostgresServer: "old-server" })).toEqual({ resourceGroup: "old-rg", appServicePlan: "old-plan", postgresServer: "old-server" });
+  });
+});
 
 describe("buildPublishTargetNames", () => {
   it("creates stable azure-safe and postgres-safe names", () => {

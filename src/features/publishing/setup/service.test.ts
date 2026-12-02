@@ -12,6 +12,7 @@ import {
 const appRequest = {
   id: "req_123",
   appName: "Campus Dashboard",
+  infrastructureName: "Campus Dashboard",
   userId: "user-123",
   user: {
     githubUsername: "portalstaff",
@@ -45,6 +46,7 @@ const noFeatureAppRequest = {
 const fastApiAppRequest = {
   ...appRequest,
   appName: "Campus API",
+  infrastructureName: "Campus API",
   template: { slug: "python-fastapi" },
   submittedConfig: {
     templateSlug: "python-fastapi",
@@ -75,6 +77,7 @@ const fastApiWithDatabaseAndEntraAppRequest = {
 const importedFastApiAppRequest = {
   ...appRequest,
   appName: "Campus API",
+  infrastructureName: "Campus API",
   submittedConfig: {
     templateSlug: "imported-web-app",
     importRuntime: {
@@ -94,6 +97,7 @@ const importedFastApiAppRequest = {
 const readyImportedHttpServerRequest = {
   ...appRequest,
   appName: "Campus Static Site",
+  infrastructureName: "Campus Static Site",
   submittedConfig: {
     templateSlug: "imported-web-app",
     importRuntime: {
@@ -226,6 +230,23 @@ function createDeps(
 }
 
 describe("publishing setup service", () => {
+  it("repairs a renamed app using saved targets and the frozen vault fallback", async () => {
+    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({
+      ...appRequest, appName: "New Display Name", infrastructureName: "Campus Dashboard",
+      azureWebAppName: "original-web", azureDatabaseName: "original_db", azureManagedIdentityName: "original-id",
+      azureResourceGroup: "original-rg", azureAppServicePlan: "original-plan", azurePostgresServer: "original-postgres",
+      azureKeyVaultName: null, azureKeyVaultUri: null,
+    } as never);
+    const deps = createDeps();
+    await repairPublishingSetup(appRequest.id, deps);
+    expect(deps.arm.putWebApp).toHaveBeenCalledWith(expect.objectContaining({ name: "original-web", resourceGroup: "original-rg" }));
+    expect(deps.arm.putPostgresDatabase).toHaveBeenCalledWith(expect.objectContaining({ databaseName: "original_db", serverName: "original-postgres" }));
+    expect(deps.arm.putUserAssignedIdentity).toHaveBeenCalledWith(expect.objectContaining({ name: "original-id" }));
+    expect(deps.arm.putKeyVault).toHaveBeenCalledWith(expect.objectContaining({ name: "kv-campus-dashboa-req123" }));
+    expect(deps.createKeyVaultClient.mock.results[0].value.setSecret).toHaveBeenCalledWith({ name: "DATABASE-URL", value: expect.stringContaining("@original-postgres.postgres.database.azure.com:5432/original_db?") });
+    expect(deps.arm.putAppSettings).toHaveBeenCalledWith(expect.objectContaining({ name: "original-web", settings: expect.objectContaining({ AUTH_URL: "https://app-campus-dashboard.azurewebsites.net" }) }));
+    expect(deps.github.setActionsSecret).toHaveBeenCalledWith(expect.objectContaining({ secretName: "AZURE_WEBAPP_NAME", secretValue: "original-web" }));
+  });
   it("retains the new database target if later web app repair fails", async () => {
     vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...noFeatureAppRequest,
       submittedConfig: { ...noFeatureAppRequest.submittedConfig, databaseProvider: "postgresql" } } as never);

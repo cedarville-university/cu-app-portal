@@ -48,7 +48,9 @@ model AppRequest {
   templateId       String
   templateVersion  String
   appName          String
-  // Only new template apps claim a key; legacy names remain unchanged.
+  // Initialized from appName on insert and protected from updates by the database.
+  infrastructureName String          @default(dbgenerated())
+  // New/renamed apps claim a key; legacy duplicate labels remain unchanged.
   appNameKey       String?            @unique
   submittedConfig  Json
   generationStatus GenerationStatus

@@ -24,6 +24,7 @@ const config = {
 const readyAppRequest = {
   id: "clx9abc123zzzzzzzzzz",
   appName: "Campus Dashboard",
+  infrastructureName: "Campus Dashboard",
   userId: "user-123",
   user: {
     githubUsername: "portalstaff",
@@ -36,7 +37,7 @@ const readyAppRequest = {
   repositoryName: "campus-dashboard",
   repositoryDefaultBranch: "main",
   repositoryStatus: "READY",
-  primaryPublishUrl: null,
+  primaryPublishUrl: null as string | null,
 };
 
 const readyNoFeatureRequest = {
@@ -59,6 +60,7 @@ const readyImportedAppRequest = {
 const readyImportedFastApiAppRequest = {
   ...readyImportedAppRequest,
   appName: "Campus API",
+  infrastructureName: "Campus API",
   submittedConfig: {
     templateSlug: "imported-web-app",
     importRuntime: {
@@ -78,6 +80,7 @@ const readyImportedFastApiAppRequest = {
 const readyImportedHttpServerRequest = {
   ...readyImportedAppRequest,
   appName: "Campus Static Site",
+  infrastructureName: "Campus Static Site",
   submittedConfig: {
     templateSlug: "imported-web-app",
     importRuntime: {
@@ -96,6 +99,7 @@ const readyImportedHttpServerRequest = {
 const readyGeneratedFastApiWithEntraRequest = {
   ...readyAppRequest,
   appName: "Campus API",
+  infrastructureName: "Campus API",
   template: { slug: "python-fastapi" },
   submittedConfig: {
     templateSlug: "python-fastapi",
@@ -123,6 +127,13 @@ function emptyWorkflowRunsError() {
 
 function createDeps({
   appRequest = readyAppRequest as typeof readyAppRequest & {
+    infrastructureName?: string;
+    azureWebAppName?: string;
+    azureDatabaseName?: string;
+    azureManagedIdentityName?: string;
+    azureResourceGroup?: string;
+    azureAppServicePlan?: string;
+    azurePostgresServer?: string;
     sourceOfTruth?: string;
     lastPublishedAt?: Date | null;
     deploymentTriggerMode?: "PUSH_TO_DEPLOY" | "PORTAL_DISPATCH";
@@ -236,6 +247,25 @@ function createDeps({
 }
 
 describe("createAzurePublishRuntime", () => {
+  it("publishes a renamed app to its persisted resources with the original identity fallbacks", async () => {
+    const { deps, arm, github, graph } = createDeps({ appRequest: {
+      ...readyAppRequest, appName: "New Display Name", infrastructureName: "Campus Dashboard",
+      azureWebAppName: "original-web", azureDatabaseName: "original_db", azureManagedIdentityName: "original-identity",
+      azureResourceGroup: "original-rg", azureAppServicePlan: "original-plan", azurePostgresServer: "original-postgres",
+      primaryPublishUrl: "https://original.example.edu",
+    } });
+    const runtime = createAzurePublishRuntime(deps);
+    const target = await runtime.provisionInfrastructure(readyAppRequest.id);
+    expect(target).toMatchObject({ azureWebAppName: "original-web", azureDatabaseName: "original_db", primaryPublishUrl: "https://original.example.edu" });
+    expect(arm.putPostgresDatabase).toHaveBeenCalledWith(expect.objectContaining({ resourceGroup: "original-rg", serverName: "original-postgres", databaseName: "original_db" }));
+    expect(arm.putWebApp).toHaveBeenCalledWith(expect.objectContaining({ name: "original-web", resourceGroup: "original-rg" }));
+    expect(arm.putKeyVault).toHaveBeenCalledWith(expect.objectContaining({ name: "kv-campus-dashb-clx9abc1" }));
+    expect(deps.createKeyVaultClient.mock.results[0].value.setSecret).toHaveBeenCalledWith({ name: "DATABASE-URL", value: expect.stringContaining("@original-postgres.postgres.database.azure.com:5432/original_db?") });
+    expect(graph.ensureRedirectUri).toHaveBeenCalledWith(expect.objectContaining({ redirectUri: "https://original.example.edu/api/auth/callback/microsoft-entra-id" }));
+    await runtime.deployRepository(readyAppRequest.id);
+    expect(arm.ensureFederatedIdentityCredential).toHaveBeenCalledWith(expect.objectContaining({ identityName: "original-identity", name: "github-campus-dashboard-clx9abc1" }));
+    expect(github.setActionsSecret).toHaveBeenCalledWith(expect.objectContaining({ name: "campus-dashboard", secretName: "AZURE_WEBAPP_NAME", secretValue: "original-web" }));
+  });
   it("publishes MCP settings without provisioning browser auth or a database", async () => {
     const { deps, arm, graph } = createDeps({ appRequest: { ...readyAppRequest, template: {slug:"mcp-server"}, submittedConfig: {entraLogin:true,databaseProvider:"none"} } });
     const ensureMcpIdentity=vi.fn().mockResolvedValue({MCP_RESOURCE_URL:"https://tools.azurewebsites.net/api/mcp"});
@@ -621,6 +651,7 @@ describe("createAzurePublishRuntime", () => {
       appRequest: {
         ...readyNoFeatureRequest,
         appName: "Campus API",
+        infrastructureName: "Campus API",
         template: { slug: "python-fastapi" },
         submittedConfig: {
           ...readyNoFeatureRequest.submittedConfig,

@@ -4,7 +4,7 @@ import type { PortalActor } from "@/features/portal-api/principal";
 import { getAppEnvironment, authorizeEnvironmentApp, setAppEnvironment, type EnvironmentDependencies } from "./service";
 
 const actor: PortalActor = { userId: "owner", entraOid: "oid", email: "owner@cedarville.edu", displayName: "Owner", isAdmin: false };
-const app = { id: "app-1", appName: "Example", azureWebAppName: "example-app", azureKeyVaultName: null, azureKeyVaultUri: null };
+const app = { id: "app-1", appName: "Example", infrastructureName: "Example", azureResourceGroup: null, azureWebAppName: "example-app", azureKeyVaultName: null, azureKeyVaultUri: null };
 const updatedAt = new Date("2026-10-27T12:00:00Z");
 const vars = [{ key: "APP_TITLE", value: "Campus", isSecret: false, updatedAt }, { key: "API_KEY", value: "misclassified-sensitive", isSecret: false, updatedAt }, { key: "SAVED", value: "must-never-return", isSecret: true, updatedAt }];
 function fixture() {

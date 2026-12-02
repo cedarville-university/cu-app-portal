@@ -1,5 +1,11 @@
 # CU Launch Setup
 
+## Editable display names
+
+Migration `20261202160000_stable_app_infrastructure_name` freezes each current app name as `infrastructureName` without changing existing target fields. An insert trigger initializes it for every creation path, and updates cannot change it. The portal's `appName` becomes an editable display label; owners/admins can change it in App Details → Overview, with old/new names recorded atomically in the audit log.
+
+Apply the migration, rebuild/redeploy **both publishing and repository-import workers**, and then deploy the portal UI. Older publishing workers still derive targets from `appName`, so do not enable renaming before all worker jobs run the updated build. Do not run new code before the migration. See [preservation guarantees, naming collisions, and rollback](app-display-names.md).
+
 ## App share links
 
 Apply migration `20261202150000_add_app_launch_alias` before running this portal version (`npm run prisma:migrate:deploy`), then regenerate Prisma Client (`npm run prisma:generate`) when developing locally. Published browser apps opt in through **App Details → Overview → Share link**; there is no automatic backfill or display-name change. Owners/admins claim a unique alias, and collaborators can copy an existing link.
