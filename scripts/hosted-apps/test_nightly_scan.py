@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -74,6 +75,15 @@ class WorkerScannerTest(unittest.TestCase):
             with patch("scan.subprocess.run", side_effect=run):
                 with self.assertRaisesRegex(ValueError, "Semgrep execution error"):
                     scan_tree(repo, sha, root, scanner / "rules", str(scanner / "venv/bin/semgrep"))
+            shutil.rmtree(root / "source")
+            response.stdout = json.dumps({
+                "paths": {"scanned": ["app.py"]}, "version": "1.186.0", "results": [],
+                "errors": [{"code": 2, "level": "warn", "type": "Other syntax error", "path": "app.py"}],
+            }).encode()
+            with patch("scan.subprocess.run", side_effect=run):
+                partial = scan_tree(repo, sha, root, scanner / "rules", str(scanner / "venv/bin/semgrep"))
+            self.assertFalse(partial["complete"])
+            self.assertEqual(partial["coverageWarnings"], [{"file": "app.py", "line": 1, "kind": "parse"}])
 
 
 if __name__ == "__main__":
