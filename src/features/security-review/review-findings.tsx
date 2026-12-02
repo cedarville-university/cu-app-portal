@@ -89,8 +89,8 @@ function SourceFindings({ source, repository, revision, title = "Source warnings
       {!source.complete && <> The scan was incomplete.</>}</p>
     <p className="review-meta">{source.findings.length ? "These warnings identify code that needs a closer look." : "The scanner found no warnings in the files it checked."}</p>
     {!!source.coverageWarnings?.length && <div role="status">
-      <p>Semgrep could not fully read parts of these files. Review these areas manually along with the reported findings.</p>
-      <ul>{source.coverageWarnings.map((warning, index) => <li key={index}><code>{warning.file}</code> · line {warning.line}</li>)}</ul>
+      <p>Semgrep could not fully check parts of these files. Review these areas manually along with the reported findings.</p>
+      <ul>{source.coverageWarnings.map((warning, index) => <li key={index}><code>{warning.file}</code> · line {warning.line}{warning.kind === "timeout" && " · Scan time limit reached"}{warning.kind === "memory" && " · Scanner memory limit reached"}</li>)}</ul>
     </div>}
     {source.findings.map((f, i) => {
       const description = sourceDescriptions[f.rule.split(".").pop() ?? f.rule];
