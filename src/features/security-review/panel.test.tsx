@@ -89,6 +89,6 @@ it("shows parser coverage gaps even when the parsed code has no findings", () =>
   expect((screen.getByRole("textbox", { name: "Instructions for Codex" }) as HTMLTextAreaElement).value).toContain("example.ts line 7");
   fireEvent.click(screen.getByText("Review the findings"));
   fireEvent.click(screen.getByRole("tab", { name: /Source warnings/ }));
-  expect(screen.getByText(/Semgrep could not fully read/)).toBeVisible();
+  expect(screen.getByText("Semgrep could not fully check parts of these files. Review these areas manually along with the reported findings.")).toBeVisible();
   expect(screen.getByText("example.ts")).toBeVisible();
 });

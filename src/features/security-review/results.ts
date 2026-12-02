@@ -9,7 +9,7 @@ const warning = z.object({ file: text, line: z.number().int().positive(), rule: 
 const sourceResult = z.object({ checkedAt: time, scannedFiles: z.number().int().nonnegative(), complete: z.boolean(), findings: z.array(warning),
     mainRevision: z.string().regex(/^[0-9a-f]{40}$/).optional(), version: text.optional(), rulesRevision: text.optional(), ruleFiles: z.number().int().positive().optional(),
     skippedFiles: z.number().int().nonnegative().optional(), scanErrors: z.number().int().nonnegative().optional(),
-    coverageWarnings: z.array(z.object({ file: text, line: z.number().int().positive(), kind: z.literal("parse") })).max(200).optional() });
+    coverageWarnings: z.array(z.object({ file: text, line: z.number().int().positive(), kind: z.enum(["parse", "timeout", "memory"]) })).max(200).optional() });
 export const reviewResults = z.object({
   revision: text.nullable(),
   dependency: z.object({ checkedAt: time, alerts: z.array(alert), updates: z.array(securityUpdate).optional() }).nullable(),
@@ -26,7 +26,7 @@ export function isFreshDependencyReview(dependency: DependencyReview | null, now
 }
 
 export function hasScanResults(results: ReviewResults) {
-  return Boolean(results.deployedSource?.findings.length || results.dependency || (results.source && (results.source.scannedFiles > 0 || results.source.findings.length > 0))
+  return Boolean(results.deployedSource?.findings.length || results.dependency || (results.source && (results.source.scannedFiles > 0 || results.source.findings.length > 0 || results.source.coverageWarnings?.length))
     || results.checks.some(check => check.outcome !== "coverage-gap" && check.checkedAt));
 }
 
@@ -51,7 +51,7 @@ export function fixInstructions(appName: string, repositoryUrl: string, results:
     lines.push("Review these dependency alerts, prioritizing critical and high severity. Verify the versions the build installs, update affected dependencies to compatible patched versions, and check the lockfile.", ...advisories);
   }
   if (results.source?.coverageWarnings?.length) {
-    lines.push("The source scan had incomplete coverage because Semgrep could not fully parse these areas. Inspect them manually and run relevant checks before claiming the app is secure.",
+    lines.push("The source scan had incomplete coverage because Semgrep could not fully check these areas. Inspect them manually and run relevant checks before claiming the app is secure.",
       ...results.source.coverageWarnings.map(w => w.file + " line " + w.line));
   }
   if (results.source?.findings.length) {

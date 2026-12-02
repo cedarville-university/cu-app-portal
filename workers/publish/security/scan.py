@@ -3,9 +3,11 @@ import base64
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,6 +16,23 @@ RULES_SHA = "a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2"
 EXTENSIONS = {".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".cts", ".mts", ".py"}
 RULE_DIRS = ("javascript/lang/security", "javascript/browser/security", "javascript/node-crypto/security",
              "typescript/lang/security", "typescript/react/security", "python/lang/security")
+
+
+def run_semgrep(args, *, cwd, env, timeout):
+    # Semgrep may fork workers. A batch timeout must also terminate those
+    # children before the next batch starts.
+    with subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+            raise
+        return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
 
 
 def scan_tree(repo, sha, root, rules, executable):
@@ -74,37 +93,79 @@ def scan_tree(repo, sha, root, rules, executable):
               "skippedFiles": 0, "scanErrors": 0, "complete": True, "findings": []}
     if files:
         args = [executable, "scan", "--oss-only", "--jobs", "1", "--metrics", "off", "--disable-version-check",
-                "--no-git-ignore", "--max-target-bytes", "0", "--disable-nosem", "--no-rewrite-rule-ids", "--json"]
+                "--no-git-ignore", "--max-target-bytes", "0", "--max-memory", "1024", "--disable-nosem", "--no-rewrite-rule-ids", "--json"]
         for directory in RULE_DIRS:
             args += ["--config", str(rules / directory)]
-        proc = subprocess.run([*args, "."], cwd=source, env=env, capture_output=True, timeout=300)
-        data = json.loads(proc.stdout)
-        scanned = {str(Path(name)) for name in data["paths"]["scanned"]} - {".semgrepignore"}
-        if proc.returncode or data["version"] != VERSION or scanned != files:
-            raise ValueError("Incomplete Semgrep coverage")
-        errors = data["errors"]
-        # Parser warnings still contain useful findings. Retain them as explicitly
-        # incomplete coverage. Execution, rule and timeout errors remain retryable failures.
-        for error in errors:
-            kind = error.get("type")
-            kind = kind[0] if isinstance(kind, list) else kind
-            parser_warning = error.get("level") == "warn" and (
-                (error.get("code") == 3 and kind in ("PartialParsing", "ParseError")) or
-                (error.get("code") == 2 and kind == "Other syntax error"))
-            if not parser_warning:
-                raise ValueError("Semgrep execution error")
-            if error.get("path") not in files:
-                raise ValueError("Unexpected parser warning path")
-        if errors:
+        # Community rules are intrafile. Bound each batch so one large library
+        # cannot discard results from every other source file in the repository.
+        paths = sorted(files, key=lambda name: ((source / name).stat().st_size > 256 * 1024, name))
+        batches = []
+        small = []
+        for name in paths:
+            if (source / name).stat().st_size > 256 * 1024:
+                if small:
+                    batches.append(small)
+                    small = []
+                batches.append([name])
+            else:
+                small.append(name)
+                if len(small) == 64:
+                    batches.append(small)
+                    small = []
+        if small:
+            batches.append(small)
+        deadline = time.monotonic() + 300
+        all_scanned = set()
+        coverage_warnings = []
+        for batch in batches:
+            remaining = deadline - time.monotonic()
+            if remaining < 1:
+                result["skippedFiles"] += len(batch)
+                result["scanErrors"] += 1
+                coverage_warnings.extend({"file": name, "line": 1, "kind": "timeout"} for name in batch)
+                continue
+            try:
+                proc = run_semgrep([*args, *("./" + name for name in batch)], cwd=source, env=env, timeout=min(45, remaining))
+            except subprocess.TimeoutExpired:
+                result["skippedFiles"] += len(batch)
+                result["scanErrors"] += 1
+                coverage_warnings.extend({"file": name, "line": 1, "kind": "timeout"} for name in batch)
+                continue
+            data = json.loads(proc.stdout)
+            scanned = {str(Path(name)) for name in data["paths"]["scanned"]}
+            if proc.returncode or data["version"] != VERSION or scanned - set(batch):
+                raise ValueError("Incomplete Semgrep coverage")
+            errors = data["errors"]
+            for error in errors:
+                kind = error.get("type")
+                kind = kind[0] if isinstance(kind, list) else kind
+                parser_warning = error.get("level") == "warn" and (
+                    (error.get("code") == 3 and kind in ("PartialParsing", "ParseError")) or
+                    (error.get("code") == 2 and kind == "Other syntax error"))
+                target_timeout = kind == "Timeout" and error.get("code") == 2
+                target_memory = kind == "Out of memory" and error.get("code") == 2
+                if not (parser_warning or target_timeout or target_memory):
+                    raise ValueError("Semgrep execution error")
+                error_path = str(Path(error.get("path", "")))
+                if error_path not in batch:
+                    raise ValueError("Unexpected coverage warning path")
+                coverage_warnings.append({
+                    "file": error_path,
+                    "line": max(1, (error.get("spans") or [{}])[0].get("start", {}).get("line", 1)),
+                    "kind": "timeout" if target_timeout else "memory" if target_memory else "parse"})
+            missing = set(batch) - scanned
+            if not missing <= {str(Path(error["path"])) for error in errors}:
+                raise ValueError("Incomplete Semgrep coverage")
+            result["skippedFiles"] += len(missing)
+            result["scanErrors"] += len(errors)
+            all_scanned.update(scanned)
+            result["findings"].extend({
+                "file": str(Path(f["path"])), "rule": f["check_id"], "severity": f["extra"]["severity"], "line": f["start"]["line"]
+            } for f in data["results"] if str(Path(f["path"])) in batch)
+        result["scannedFiles"] = len(all_scanned)
+        if coverage_warnings:
             result["complete"] = False
-            result["scanErrors"] = len(errors)
-            result["coverageWarnings"] = [
-                {"file": error["path"], "line": max(1, (error.get("spans") or [{}])[0].get("start", {}).get("line", 1)),
-                 "kind": "parse"} for error in errors[:200]]
-
-        result["scannedFiles"] = len(scanned)
-        result["findings"] = [{"file": f["path"], "rule": f["check_id"], "severity": f["extra"]["severity"],
-                              "line": f["start"]["line"]} for f in data["results"] if f["path"] in files]
+            result["coverageWarnings"] = coverage_warnings[:200]
     return {**result, "checkedAt": datetime.now(timezone.utc).isoformat()}
 
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 scanner = Path(os.getenv("CU_SECURITY_SCANNER_DIR", "/opt/cu-security"))
 sys.path.insert(0, str(scanner))
-from scan import scan_tree
+from scan import scan_tree, run_semgrep
 
 
 class WorkerScannerTest(unittest.TestCase):
@@ -67,12 +67,12 @@ class WorkerScannerTest(unittest.TestCase):
             import json
             response = subprocess.CompletedProcess([], 0, stdout=json.dumps({
                 "paths": {"scanned": ["app.py"]}, "version": "1.186.0", "results": [],
-                "errors": [{"code": 2, "level": "error", "type": "Timeout", "path": "app.py"}],
+                "errors": [{"code": 2, "level": "error", "type": "InvalidRule", "path": "app.py"}],
             }).encode())
-            original_run = subprocess.run
+            original_run = run_semgrep
             def run(*args, **kwargs):
-                return response if kwargs.get("capture_output") else original_run(*args, **kwargs)
-            with patch("scan.subprocess.run", side_effect=run):
+                return response
+            with patch("scan.run_semgrep", side_effect=run):
                 with self.assertRaisesRegex(ValueError, "Semgrep execution error"):
                     scan_tree(repo, sha, root, scanner / "rules", str(scanner / "venv/bin/semgrep"))
             shutil.rmtree(root / "source")
@@ -80,10 +80,60 @@ class WorkerScannerTest(unittest.TestCase):
                 "paths": {"scanned": ["app.py"]}, "version": "1.186.0", "results": [],
                 "errors": [{"code": 2, "level": "warn", "type": "Other syntax error", "path": "app.py"}],
             }).encode()
-            with patch("scan.subprocess.run", side_effect=run):
+            with patch("scan.run_semgrep", side_effect=run):
                 partial = scan_tree(repo, sha, root, scanner / "rules", str(scanner / "venv/bin/semgrep"))
             self.assertFalse(partial["complete"])
             self.assertEqual(partial["coverageWarnings"], [{"file": "app.py", "line": 1, "kind": "parse"}])
+            shutil.rmtree(root / "source")
+            def timed_out(*args, **kwargs):
+                raise subprocess.TimeoutExpired(args[0], 45)
+            with patch("scan.run_semgrep", side_effect=timed_out):
+                partial = scan_tree(repo, sha, root, scanner / "rules", str(scanner / "venv/bin/semgrep"))
+            self.assertFalse(partial["complete"])
+            self.assertEqual(partial["skippedFiles"], 1)
+            self.assertEqual(partial["coverageWarnings"], [{"file": "app.py", "line": 1, "kind": "timeout"}])
+
+    def test_timed_out_batch_keeps_findings_from_the_next_batch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            for number in range(65):
+                (repo / f"sample{number:02d}.py").write_text("import hashlib\nchecksum = hashlib.md5(b'fixture')\n")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "fixture"], check=True)
+            sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"]).decode().strip()
+            original_run = run_semgrep
+            calls = 0
+            def run(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise subprocess.TimeoutExpired(args[0], 45)
+                return original_run(*args, **kwargs)
+            with patch("scan.run_semgrep", side_effect=run):
+                result = scan_tree(repo, sha, root, scanner / "rules", str(scanner / "venv/bin/semgrep"))
+            self.assertEqual(calls, 2)
+            self.assertFalse(result["complete"])
+            self.assertEqual(result["skippedFiles"], 64)
+            self.assertEqual(result["scannedFiles"], 1)
+            self.assertEqual([f["file"] for f in result["findings"]], ["sample64.py"])
+            self.assertEqual(len(result["coverageWarnings"]), 64)
+
+    def test_batch_timeout_stops_forked_workers(self):
+        import time
+        with tempfile.TemporaryDirectory() as temp:
+            heartbeat = Path(temp) / "heartbeat"
+            child = ("import time;from pathlib import Path;p=Path(" + repr(str(heartbeat)) +
+                     ");\nfor n in range(200): p.write_text(str(n));time.sleep(.01)")
+            parent = "import subprocess,time;subprocess.Popen([" + repr(sys.executable) + ", '-c', " + repr(child) + "]);time.sleep(60)"
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_semgrep([sys.executable, "-c", parent], cwd=temp, env=os.environ.copy(), timeout=.4)
+            self.assertTrue(heartbeat.exists())
+            value = heartbeat.read_text()
+            time.sleep(.15)
+            self.assertEqual(heartbeat.read_text(), value)
 
 
 if __name__ == "__main__":

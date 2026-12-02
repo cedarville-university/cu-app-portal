@@ -76,7 +76,7 @@ export async function scanDueRepositories(db: PrismaClient, provider: ScanProvid
       }
       stage = "scan source";
       const source = sourceSchema.parse(await provider.scan(repository, sha));
-      if (!source.complete && source.coverageWarnings?.length && source.scanErrors && !source.skippedFiles) {
+      if (!source.complete && source.coverageWarnings?.length && source.scanErrors) {
         stage = "save results";
         const prior = sourceSchema.safeParse(claim.source);
         const saved = await db.nightlyRepositoryScan.updateMany({ where, data: {
