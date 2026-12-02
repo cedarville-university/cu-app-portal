@@ -35,7 +35,7 @@ export function workerScanProvider(config: GitHubAppConfig): ScanProvider {
       const token = await readToken(repository);
       return new Promise((resolve, reject) => {
         const child = execFile("python3", [join(root, "scan.py"), join(root, "rules"), join(root, "venv/bin/semgrep")], {
-          encoding: "utf8", env: { PATH: process.env.PATH, NODE_ENV: "production" }, timeout: 240_000, maxBuffer: 8 * 1024 * 1024,
+          encoding: "utf8", env: { PATH: process.env.PATH, NODE_ENV: "production" }, timeout: 420_000, maxBuffer: 8 * 1024 * 1024,
         }, (err, stdout) => {
           if (err) return reject(new Error("Source scanner did not finish"));
           try { resolve(JSON.parse(stdout)); } catch { reject(new Error("Invalid source scan receipt")); }

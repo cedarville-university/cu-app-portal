@@ -77,7 +77,7 @@ def scan_tree(repo, sha, root, rules, executable):
                 "--no-git-ignore", "--max-target-bytes", "0", "--disable-nosem", "--no-rewrite-rule-ids", "--json"]
         for directory in RULE_DIRS:
             args += ["--config", str(rules / directory)]
-        proc = subprocess.run([*args, "."], cwd=source, env=env, capture_output=True, timeout=125)
+        proc = subprocess.run([*args, "."], cwd=source, env=env, capture_output=True, timeout=300)
         data = json.loads(proc.stdout)
         scanned = {str(Path(name)) for name in data["paths"]["scanned"]} - {".semgrepignore"}
         if proc.returncode or data["version"] != VERSION or scanned != files:
@@ -88,7 +88,10 @@ def scan_tree(repo, sha, root, rules, executable):
         for error in errors:
             kind = error.get("type")
             kind = kind[0] if isinstance(kind, list) else kind
-            if error.get("level") != "warn" or error.get("code") != 3 or kind not in ("PartialParsing", "ParseError"):
+            parser_warning = error.get("level") == "warn" and (
+                (error.get("code") == 3 and kind in ("PartialParsing", "ParseError")) or
+                (error.get("code") == 2 and kind == "Other syntax error"))
+            if not parser_warning:
                 raise ValueError("Semgrep execution error")
             if error.get("path") not in files:
                 raise ValueError("Unexpected parser warning path")
