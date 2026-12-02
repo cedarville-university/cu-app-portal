@@ -10,6 +10,8 @@ CU Launch is Cedarville's internal portal for staff to launch managed GitHub rep
 
 ## What It Does
 
+Published browser apps can have a stable, memorable share link. In App Details → Overview, an owner or administrator chooses a link name; owners and collaborators can then copy the link. The public `/launch/{alias}` endpoint redirects to the managed Azure app, where normal app sign-in still applies. Names remain reserved after deletion. See [share links and the Fastly handoff](docs/portal/launch-links.md) for migration and rollout instructions.
+
 New Next.js and FastAPI starters with Cedarville sign-in include server-side helpers to check the signed-in user's direct and nested Entra group memberships using delegated `User.Read`. See [starter group checks](docs/portal/template-authoring.md#server-side-group-membership-checks). Existing app repositories require a code update to use them.
 
 New Next.js starters with Cedarville sign-in use a custom `/login` page and a server-side Microsoft sign-in action to reduce Chrome warnings associated with the default sign-in screen. The existing Entra callback stays unchanged. Older generated sign-in apps and imported Next.js or Express sign-in apps have a dismissible notice with a framework-specific, copyable Codex update prompt in the Deployment section, regardless of import date. Updated generated starters remain excluded. Imported sign-in apps require a review of the current managed code and relevant tests before first publish; the portal and plugin both provide the instructions and confirmation workflow. See [the login update behavior](docs/portal/template-authoring.md#cedarville-login-pages).

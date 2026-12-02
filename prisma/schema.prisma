@@ -107,6 +107,15 @@ model AppRequest {
   mcpConfiguration AppMcpConfiguration?
   securityReview AppSecurityReview?
   dependencyReviews AppDependencyReview[]
+  launchAlias AppLaunchAlias?
+}
+
+// Keep the alias reserved when its app is removed, so old links cannot be reused.
+model AppLaunchAlias {
+  alias        String      @id
+  appRequestId String?     @unique
+  createdAt    DateTime    @default(now())
+  appRequest   AppRequest? @relation(fields: [appRequestId], references: [id], onDelete: SetNull)
 }
 
 model AppSecurityReview {

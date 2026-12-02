@@ -1,5 +1,11 @@
 # CU Launch Setup
 
+## App share links
+
+Apply migration `20261202150000_add_app_launch_alias` before running this portal version (`npm run prisma:migrate:deploy`), then regenerate Prisma Client (`npm run prisma:generate`) when developing locally. Published browser apps opt in through **App Details → Overview → Share link**; there is no automatic backfill or display-name change. Owners/admins claim a unique alias, and collaborators can copy an existing link.
+
+Leave `LAUNCH_SHARE_BASE_URL` blank until Nat's Fastly `/launch/` rule has been verified. Share links initially use the configured `PORTAL_APP_URL` origin plus `/launch` (falling back to `AUTH_URL`, `NEXTAUTH_URL`, or the browser origin for local development). After verification, set `LAUNCH_SHARE_BASE_URL=https://www.cedarville.edu/launch` in the portal's runtime settings and restart the portal. Do not set this on hosted apps or workers. Existing direct CU Launch links keep working. No Entra app registration changes are needed. See [resolver behavior, Fastly contract, and rollout checks](launch-links.md).
+
 ## Database addition through MCP
 
 The CU Launch plugin supports `add_app_database` for existing managed apps. No new schema migration or UI is required. The tool uses the existing Azure PostgreSQL, Key Vault, and publishing setup identities and permissions. Its dedicated limit defaults to three calls per actor per hour; `PORTAL_MCP_RATE_DATABASE_MAX` may only lower that limit. Deploy the portal and refresh MCP metadata plus workspace plugin source version `1.0.7+codex.20261130` to expose the capability. See [tool behavior and rollout checks](codex-workspace-plugin.md#add-a-database-to-an-existing-app).

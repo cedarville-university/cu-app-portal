@@ -768,3 +768,22 @@ describe("DownloadPage diagnostic redaction", () => {
     expect(document.body).toHaveTextContent("raw-123");
   });
 });
+
+describe("DownloadPage share links", () => {
+  it("shows the stored share link on the app overview", async () => {
+    await renderPage({
+      publishStatus: "SUCCEEDED",
+      azureWebAppName: "campus-dashboard-123",
+      azureDefaultHostName: "campus-dashboard-123.azurewebsites.net",
+      lastPublishedAt: new Date(),
+      launchAlias: { alias: "campus-dashboard" },
+    }, "overview");
+    expect(screen.getByRole("textbox", { name: "Share link" })).toHaveAttribute("value", expect.stringContaining("/launch/campus-dashboard"));
+    expect(screen.getByRole("button", { name: "Copy share link" })).toBeVisible();
+  });
+
+  it("does not offer browser share links for MCP servers", async () => {
+    await renderPage({ publishStatus: "SUCCEEDED", template: { slug: "mcp-server" } }, "overview");
+    expect(screen.queryByRole("region", { name: "App share link" })).not.toBeInTheDocument();
+  });
+});
