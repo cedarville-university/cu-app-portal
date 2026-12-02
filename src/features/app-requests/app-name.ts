@@ -6,6 +6,7 @@ export const APP_NAME_CONFLICT_MESSAGE =
 export async function isAppNameAvailable(
   appName: string,
   database: Pick<typeof prisma, "appRequest"> = prisma,
+  excludeAppId?: string,
 ): Promise<boolean> {
   const name = appName.trim();
   if (!name) return false;
@@ -14,7 +15,7 @@ export async function isAppNameAvailable(
   // Prisma's insensitive equality uses ILIKE, so escape pattern characters.
   const literalName = name.replace(/[\\%_]/g, "\\$&");
   const existing = await database.appRequest.findFirst({
-    where: { appName: { equals: literalName, mode: "insensitive" } },
+    where: { appName: { equals: literalName, mode: "insensitive" }, ...(excludeAppId ? { id: { not: excludeAppId } } : {}) },
     select: { id: true },
   });
   return existing === null;

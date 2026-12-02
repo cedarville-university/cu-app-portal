@@ -20,7 +20,7 @@ const defaults: EnvironmentDependencies = { db: prisma, createEnvDeps: createDef
 export async function authorizeEnvironmentApp(actor: PortalActor, appId: string, db: EnvironmentDatabase = prisma) {
   const app = await db.appRequest.findFirst({
     where: appAccessWhere(appId, actor.userId, actor.isAdmin),
-    select: { id: true, appName: true, azureWebAppName: true, azureKeyVaultName: true, azureKeyVaultUri: true },
+    select: { id: true, appName: true, infrastructureName: true, azureResourceGroup: true, azureWebAppName: true, azureKeyVaultName: true, azureKeyVaultUri: true },
   });
   if (!app) throw new PortalApiError("NOT_FOUND", "App not found.");
   return app;

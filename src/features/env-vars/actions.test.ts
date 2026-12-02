@@ -38,6 +38,7 @@ import {
 const accessibleAppRequest = {
   id: "req-1",
   appName: "Campus Dashboard",
+  infrastructureName: "Campus Dashboard",
   azureWebAppName: null,
   azureKeyVaultName: null,
   azureKeyVaultUri: null,

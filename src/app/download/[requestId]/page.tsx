@@ -54,6 +54,9 @@ import { getImportedLoginReview, needsImportedLoginReview } from "@/features/rep
 import { buildImportedLoginReviewPrompt } from "@/features/repository-imports/import-login-guidance";
 import { LoginReviewPanel } from "@/features/repository-imports/login-review-panel";
 import { PublicListingPanel } from "@/features/public-apps/public-listing-panel";
+import { ShareLinkPanel } from "@/features/launch-links/share-link-panel";
+import { RenameAppPanel } from "@/features/app-details/rename-panel";
+import { getLaunchShareUrl, getLaunchTarget } from "@/features/launch-links/links";
 import { PendingSubmitButton } from "@/features/forms/pending-submit-button";
 import {
   buildCodexHandoffPrompt,
@@ -1535,6 +1538,10 @@ export default async function DownloadPage({
     case "overview": {
       const appRequest = { ...app, ...await readSection({
         ...securityReviewFields,
+        azureWebAppName: true,
+        azureDefaultHostName: true,
+        lastPublishedAt: true,
+        launchAlias: { select: { alias: true } },
         publishingSetupStatus: true,
         publishWarningSummary: true,
         submittedConfig: true,
@@ -1575,6 +1582,17 @@ export default async function DownloadPage({
             audience={getAppAudience(appRequest.submittedConfig)}
           />
           {mcp ? <McpConnectionCard connection={buildMcpConnectionSummary(mcp.mcpConfiguration, { published: app.publishStatus === "SUCCEEDED" })} /> : null}
+          {canDeleteAppRequest ? <RenameAppPanel appRequestId={app.id} appName={app.appName} /> : null}
+          {appRequest.template.slug !== "mcp-server" ? (
+            <ShareLinkPanel
+              appRequestId={app.id}
+              appName={app.appName}
+              alias={appRequest.launchAlias?.alias ?? null}
+              shareUrl={appRequest.launchAlias ? getLaunchShareUrl(appRequest.launchAlias.alias) : null}
+              canManage={canDeleteAppRequest}
+              available={Boolean(getLaunchTarget(appRequest))}
+            />
+          ) : null}
           <div className="app-details__overview-links">
             <Link className="btn btn--ghost" href={appDetailsSectionHref("deployment")}>
               {publishFailed ? "Review publishing" : "View deployment"}

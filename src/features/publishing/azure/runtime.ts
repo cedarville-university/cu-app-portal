@@ -21,7 +21,7 @@ import type {
   PortalTemplate,
 } from "@/features/templates/types";
 import type { AzurePublishConfig } from "./config";
-import { buildPublishResourceTags, buildPublishTargetNames } from "./naming";
+import { buildPublishResourceTags, resolvePublishTargetNames, withPersistedAzureScope, type StablePublishIdentity, type PersistedAzureScope } from "./naming";
 import { verifyPublishedUrl as defaultVerifyPublishedUrl } from "./verify-deployment";
 import { buildUserAppSettings } from "@/features/env-vars/settings";
 import {
@@ -161,7 +161,7 @@ type RuntimeDeps = {
   };
 };
 
-type PublishableAppRequest = {
+type PublishableAppRequest = StablePublishIdentity & PersistedAzureScope & {
   sourceOfTruth: string;
   lastPublishedAt: Date | null;
   publishedAt: Date | null;
@@ -227,6 +227,14 @@ async function loadPublishableRequest(
     deploymentTriggerMode: appRequest.deploymentTriggerMode,
     id: appRequest.id,
     appName: appRequest.appName,
+    infrastructureName: appRequest.infrastructureName,
+    azureResourceGroup: appRequest.azureResourceGroup,
+    azureAppServicePlan: appRequest.azureAppServicePlan,
+    azurePostgresServer: appRequest.azurePostgresServer,
+    azureWebAppName: appRequest.azureWebAppName,
+    azureDatabaseName: appRequest.azureDatabaseName,
+    azureManagedIdentityName: appRequest.azureManagedIdentityName,
+    azureDefaultHostName: appRequest.azureDefaultHostName,
     userId: appRequest.userId,
     supportReference: appRequest.supportReference,
     repositoryOwner: appRequest.repositoryOwner,
@@ -234,6 +242,7 @@ async function loadPublishableRequest(
     repositoryDefaultBranch: appRequest.repositoryDefaultBranch,
     repositoryStatus: appRequest.repositoryStatus,
     primaryPublishUrl: appRequest.primaryPublishUrl,
+    publishUrl: appRequest.publishUrl,
     azureKeyVaultName: appRequest.azureKeyVaultName ?? null,
     azureKeyVaultUri: appRequest.azureKeyVaultUri ?? null,
     user: {
@@ -523,14 +532,12 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       options?: ProvisionInfrastructureOptions,
     ): Promise<ProvisionedPublishTarget> {
       const appRequest = await loadPublishableRequest(deps, appRequestId);
+      const config = withPersistedAzureScope(deps.config, appRequest);
       const appServiceRuntime = selectedAppServiceRuntime(
         appRequest,
-        deps.config,
+        config,
       );
-      const names = buildPublishTargetNames({
-        requestId: appRequest.id,
-        appName: appRequest.appName,
-      });
+      const names = resolvePublishTargetNames(appRequest);
       const tags = buildPublishResourceTags({
         requestId: appRequest.id,
         appName: appRequest.appName,
@@ -552,12 +559,12 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       if (databaseProvider === "postgresql") {
         await options?.authorizeProviderMutation?.();
         await deps.arm.putPostgresDatabase({
-          resourceGroup: deps.config.resourceGroup,
-          serverName: deps.config.postgresServer,
+          resourceGroup: config.resourceGroup,
+          serverName: config.postgresServer,
           databaseName: names.databaseName,
           tags,
         });
-        await persistMcpTarget({azureResourceGroup:deps.config.resourceGroup,azurePostgresServer:deps.config.postgresServer,azureDatabaseName:names.databaseName});
+        await persistMcpTarget({azureResourceGroup:config.resourceGroup,azurePostgresServer:config.postgresServer,azureDatabaseName:names.databaseName});
       }
 
       const environmentVariables =
@@ -569,12 +576,12 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       );
       await options?.authorizeProviderMutation?.();
       const webApp = await deps.arm.putWebApp({
-        resourceGroup: deps.config.resourceGroup,
+        resourceGroup: config.resourceGroup,
         name: names.webAppName,
-        location: deps.config.location,
+        location: config.location,
         appServicePlanId: deps.arm.appServicePlanId(
-          deps.config.resourceGroup,
-          deps.config.appServicePlan,
+          config.resourceGroup,
+          config.appServicePlan,
         ),
         runtimeStack: appServiceRuntime.azureRuntimeStack,
         startupCommand: appServiceRuntime.startupCommand,
@@ -582,42 +589,42 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       });
       const azureDefaultHostName =
         webApp.properties?.defaultHostName ?? names.azureDefaultHostName;
-      const primaryPublishUrl = `https://${azureDefaultHostName}`;
+      const primaryPublishUrl = appRequest.primaryPublishUrl ?? appRequest.publishUrl ?? `https://${azureDefaultHostName}`;
       if (appRequest.template.slug === "mcp-server") {
-        const partialTarget={azureResourceGroup:deps.config.resourceGroup,azureAppServicePlan:deps.config.appServicePlan,azureWebAppName:names.webAppName,azureDefaultHostName,primaryPublishUrl};
+        const partialTarget={azureResourceGroup:config.resourceGroup,azureAppServicePlan:config.appServicePlan,azureWebAppName:names.webAppName,azureDefaultHostName,primaryPublishUrl};
         // Enrollment normally suspends first publish. Retain cleanup targets
         // before that stage, fenced by the worker when available.
         await persistMcpTarget(partialTarget);
         options?.onSetupStep?.("mcp_identity");
       }
       const mcpSettings = appRequest.template.slug === "mcp-server"
-        ? await (deps.ensureMcpIdentity ?? ensureDefaultMcpIdentity)({ appId: appRequest.id, endpointUrl: `${primaryPublishUrl}/api/mcp`, tenantId: deps.config.azureTenantId, authorizeProviderMutation: options?.authorizeProviderMutation })
+        ? await (deps.ensureMcpIdentity ?? ensureDefaultMcpIdentity)({ appId: appRequest.id, endpointUrl: `${primaryPublishUrl}/api/mcp`, tenantId: config.azureTenantId, authorizeProviderMutation: options?.authorizeProviderMutation })
         : {};
 
       // Each app deploys through its own managed identity, which may only
       // touch this app's Web App.
       await options?.authorizeProviderMutation?.();
       const deployIdentity = await deps.arm.putUserAssignedIdentity({
-        resourceGroup: deps.config.resourceGroup,
+        resourceGroup: config.resourceGroup,
         name: names.managedIdentityName,
-        location: deps.config.location,
+        location: config.location,
         tags,
       });
       await options?.authorizeProviderMutation?.();
       await deps.arm.putRoleAssignment({
-        scope: deps.arm.webAppId(deps.config.resourceGroup, names.webAppName),
+        scope: deps.arm.webAppId(config.resourceGroup, names.webAppName),
         roleDefinitionId: WEBSITE_CONTRIBUTOR_ROLE_DEFINITION_ID,
         principalId: deployIdentity.principalId,
       });
 
       const secretStore = await configureAppSecretStore({
-        deps,
+        deps: { ...deps, config },
         appRequest,
         webAppName: names.webAppName,
         webAppPrincipalId: webApp.identity?.principalId,
         tags,
         hasUserSecrets: hasSecretVariables,
-        secrets: managedSecretValues(deps.config, {
+        secrets: managedSecretValues(config, {
           databaseProvider,
           databaseName: names.databaseName,
           entraLogin: selectedEntraLogin(appRequest),
@@ -644,13 +651,13 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       if (selectedEntraLogin(appRequest)) {
         settings.AUTH_URL = primaryPublishUrl;
         settings.NEXTAUTH_URL = primaryPublishUrl;
-        settings.AUTH_MICROSOFT_ENTRA_ID_ID = deps.config.entraClientId;
-        settings.AUTH_MICROSOFT_ENTRA_ID_ISSUER = deps.config.entraIssuer;
+        settings.AUTH_MICROSOFT_ENTRA_ID_ID = config.entraClientId;
+        settings.AUTH_MICROSOFT_ENTRA_ID_ISSUER = config.entraIssuer;
       }
 
       await options?.authorizeProviderMutation?.();
       await deps.arm.putAppSettings({
-        resourceGroup: deps.config.resourceGroup,
+        resourceGroup: config.resourceGroup,
         name: names.webAppName,
         settings,
       });
@@ -658,19 +665,19 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       if (selectedEntraLogin(appRequest)) {
         await options?.authorizeProviderMutation?.();
         await deps.graph.ensureRedirectUri({
-          applicationObjectId: deps.config.entraAppObjectId,
+          applicationObjectId: config.entraAppObjectId,
           redirectUri: `${primaryPublishUrl}${selectedEntraCallbackPath(
             appRequest,
-            deps.config,
+            config,
           )}`,
         });
       }
 
       return {
-        azureResourceGroup: deps.config.resourceGroup,
-        azureAppServicePlan: deps.config.appServicePlan,
+        azureResourceGroup: config.resourceGroup,
+        azureAppServicePlan: config.appServicePlan,
         azureWebAppName: names.webAppName,
-        azurePostgresServer: deps.config.postgresServer,
+        azurePostgresServer: config.postgresServer,
         azureDatabaseName:
           databaseProvider === "postgresql" ? names.databaseName : null,
         azureKeyVaultName: keyVaultName ?? null,
@@ -686,11 +693,9 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       options?: DeployRepositoryOptions,
     ): Promise<DeploymentRun> {
       const appRequest = await loadPublishableRequest(deps, appRequestId);
+      const config = withPersistedAzureScope(deps.config, appRequest);
       mcpAppId = appRequest.template.slug === "mcp-server" ? appRequest.id : null;
-      const names = buildPublishTargetNames({
-        requestId: appRequest.id,
-        appName: appRequest.appName,
-      });
+      const names = resolvePublishTargetNames(appRequest);
       const owner = appRequest.repositoryOwner;
       const name = appRequest.repositoryName;
       const branch = appRequest.repositoryDefaultBranch;
@@ -716,7 +721,7 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       });
       await options?.authorizeProviderMutation?.();
       await deps.arm.ensureFederatedIdentityCredential({
-        resourceGroup: deps.config.resourceGroup,
+        resourceGroup: config.resourceGroup,
         identityName: names.managedIdentityName,
         name: names.federatedCredentialName,
         subject: buildGitHubFederatedCredentialSubject({
@@ -725,7 +730,7 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
         }),
       });
       const deployIdentity = await deps.arm.getUserAssignedIdentity({
-        resourceGroup: deps.config.resourceGroup,
+        resourceGroup: config.resourceGroup,
         name: names.managedIdentityName,
       });
 
@@ -748,14 +753,14 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
         owner,
         name,
         secretName: "AZURE_TENANT_ID",
-        secretValue: deps.config.azureTenantId,
+        secretValue: config.azureTenantId,
       });
       await options?.authorizeProviderMutation?.();
       await deps.github.setActionsSecret({
         owner,
         name,
         secretName: "AZURE_SUBSCRIPTION_ID",
-        secretValue: deps.config.azureSubscriptionId,
+        secretValue: config.azureSubscriptionId,
       });
       await options?.authorizeProviderMutation?.();
       await deps.github.setActionsSecret({

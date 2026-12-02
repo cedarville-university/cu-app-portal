@@ -6,7 +6,8 @@ import {
 import { loadAzurePublishConfig } from "@/features/publishing/azure/config";
 import { createKeyVaultClient } from "@/features/publishing/azure/key-vault-client";
 import {
-  buildPublishTargetNames,
+  resolvePublishTargetNames,
+  withPersistedAzureScope,
   toKeyVaultSecretName,
 } from "@/features/publishing/azure/naming";
 import { prisma } from "@/lib/db";
@@ -21,6 +22,8 @@ import {
 export type EnvVarAppRequest = {
   id: string;
   appName: string;
+  infrastructureName: string;
+  azureResourceGroup?: string | null;
   azureWebAppName: string | null;
   azureKeyVaultName: string | null;
   azureKeyVaultUri: string | null;
@@ -118,10 +121,7 @@ async function ensureKeyVault(
     };
   }
 
-  const names = buildPublishTargetNames({
-    requestId: appRequest.id,
-    appName: appRequest.appName,
-  });
+  const names = resolvePublishTargetNames(appRequest);
   const vault = await deps.arm.putKeyVault({
     resourceGroup: deps.config.resourceGroup,
     name: names.keyVaultName,
@@ -181,7 +181,7 @@ export async function saveEnvironmentVariables(
 ): Promise<Array<{ operation: "set" | "delete"; key: string; isSecret: boolean }>> {
   if (!input.changes.length) return [];
   return deps.withEnvironmentLock(input.appRequest.id, (database) =>
-    saveLockedEnvironmentVariables({ ...deps, prisma: database }, input),
+    saveLockedEnvironmentVariables({ ...deps, config: withPersistedAzureScope(deps.config, input.appRequest), prisma: database }, input),
   );
 }
 

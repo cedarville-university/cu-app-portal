@@ -12,7 +12,7 @@ function signal() {
 describe("concurrent UI and MCP environment saves", () => {
   it.each(["SAVED", "saved"])("cannot replace or collide with a concurrently created secret (%s)", async key => {
     const entered = signal(); const finishSecret = signal();
-    const app = { id: "app-1", appName: "Example", azureWebAppName: "example-app", azureKeyVaultName: "vault", azureKeyVaultUri: "https://vault.example.test" };
+    const app = { id: "app-1", appName: "Example", infrastructureName: "Example", azureWebAppName: "example-app", azureKeyVaultName: "vault", azureKeyVaultUri: "https://vault.example.test" };
     const rows = new Map<string, { key: string; isSecret: boolean; value: string | null }>();
     const db = {
       appRequest: { findFirst: vi.fn().mockResolvedValue(app), update: vi.fn() },

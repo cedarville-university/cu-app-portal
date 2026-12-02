@@ -48,7 +48,9 @@ model AppRequest {
   templateId       String
   templateVersion  String
   appName          String
-  // Only new template apps claim a key; legacy names remain unchanged.
+  // Initialized from appName on insert and protected from updates by the database.
+  infrastructureName String          @default(dbgenerated())
+  // New/renamed apps claim a key; legacy duplicate labels remain unchanged.
   appNameKey       String?            @unique
   submittedConfig  Json
   generationStatus GenerationStatus
@@ -107,6 +109,15 @@ model AppRequest {
   mcpConfiguration AppMcpConfiguration?
   securityReview AppSecurityReview?
   dependencyReviews AppDependencyReview[]
+  launchAlias AppLaunchAlias?
+}
+
+// Keep the alias reserved when its app is removed, so old links cannot be reused.
+model AppLaunchAlias {
+  alias        String      @id
+  appRequestId String?     @unique
+  createdAt    DateTime    @default(now())
+  appRequest   AppRequest? @relation(fields: [appRequestId], references: [id], onDelete: SetNull)
 }
 
 model AppSecurityReview {
