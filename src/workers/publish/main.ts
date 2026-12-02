@@ -17,7 +17,7 @@ export async function runPublishWorker() {
     console.info("[app-health]", health);
     try {
       const security = await checkNightlySecurity();
-      if (security.scanned || security.unchanged || security.failed) console.info("[nightly-security]", security);
+      if (security.scanned || security.unchanged || security.failed || security.partial || security.empty) console.info("[nightly-security]", security);
     } finally {
       try {
         const digest = await notifyOwnersOfSecurityReviews();

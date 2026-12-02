@@ -66,6 +66,24 @@ async function main() {
     assert.equal(await db.nightlyRepositoryScan.count(), 1);
     const review = ownerSecurityReview(repo, null, await row());
     assert.equal(review?.results.source?.mainRevision, head);
+    // Parser limitations produce a visible partial receipt, preserving the full result.
+    now = new Date("2026-01-06T07:00:01Z");
+    const partial = { checkedAt: now.toISOString(), scannedFiles: 2, complete: false, scanErrors: 1,
+      coverageWarnings: [{ file: "example.ts", line: 2, kind: "parse" as const }], findings: [] };
+    const partialProvider: ScanProvider = { async head() { return "3".repeat(40); }, async scan() { return partial; } };
+    assert.equal((await scanDueRepositories(db, partialProvider, ["fixture"], () => now)).partial, 1);
+    assert.equal((await row()).successfulSha, head);
+    assert.equal((await row()).lastError, null);
+    assert.equal(ownerSecurityReview(repo, null, await row())?.results.source?.complete, false);
+    assert.equal((await scanDueRepositories(db, partialProvider, ["fixture"], () => now)).partial, 0);
+    now = new Date("2026-01-07T07:00:01Z");
+    const emptyProvider: ScanProvider = { async head() { return null; }, async scan() { throw new Error("Empty repository was scanned"); } };
+    assert.equal((await scanDueRepositories(db, emptyProvider, ["fixture"], () => now)).empty, 1);
+    assert.equal((await row()).successfulSha, head);
+    assert.equal((await row()).lastError, null);
+    // Restore the fixture to a complete source before the independent real-scanner checks.
+    now = new Date("2026-01-08T07:00:01Z");
+    await run();
     let realFixture = null;
     const fixtureScript = process.argv[process.argv.indexOf("--fixture-script") + 1];
     if (process.argv.includes("--fixture-script")) {
@@ -83,14 +101,14 @@ async function main() {
         assert.equal((await tick()).scanned, 1);
         git("advance", "20");
         assert.equal((await tick()).scanned, 0);
-        now = new Date("2026-01-06T07:00:00Z");
+        now = new Date("2026-01-09T07:00:00Z");
         assert.equal((await tick()).scanned, 1);
         const expected = git("head");
         const saved = await db.nightlyRepositoryScan.findUniqueOrThrow({ where: { repository } });
         const source = ownerSecurityReview(repository, null, saved)?.results.source;
         assert.equal(source?.mainRevision, expected);
         assert.equal(source?.scannedFiles, 1);
-        now = new Date("2026-01-07T07:00:00Z");
+        now = new Date("2026-01-10T07:00:00Z");
         assert.equal((await tick()).unchanged, 1);
         assert.equal(runs, 2);
         realFixture = { baselineScans: 1, commitsDuringDevelopment: 20, nextNightScans: 1,

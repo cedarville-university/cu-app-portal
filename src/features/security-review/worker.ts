@@ -24,6 +24,10 @@ export function workerScanProvider(config: GitHubAppConfig): ScanProvider {
         headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
         signal: AbortSignal.timeout(15_000), redirect: "error",
       });
+      if (response.status === 409) {
+        const error = await response.json();
+        if (error.message === "Git Repository is empty.") return null;
+      }
       if (!response.ok) throw new Error("Could not read main");
       return (await response.json()).object.sha;
     },
@@ -49,11 +53,11 @@ export async function checkNightlySecurity() {
     if (!Number.isFinite(start.getTime()) || !firstCycle.endsWith("Z") || nightlyCycle(start).getTime() !== start.getTime()) {
       throw new Error("NIGHTLY_SECURITY_START_AT must be a nightly boundary at 07:00 UTC.");
     }
-    if (Date.now() < start.getTime()) return { scanned: 0, unchanged: 0, failed: 0 };
+    if (Date.now() < start.getTime()) return { scanned: 0, unchanged: 0, failed: 0, partial: 0, empty: 0 };
   }
   // A default local portal can run the database publishing worker before GitHub is configured.
   if (process.env.NODE_ENV !== "production" && !process.env.GITHUB_ALLOWED_ORGS) {
-    return { scanned: 0, unchanged: 0, failed: 0 };
+    return { scanned: 0, unchanged: 0, failed: 0, partial: 0, empty: 0 };
   }
   const config = loadGitHubAppConfig();
   return scanDueRepositories(prisma, workerScanProvider(config), config.allowedOrgs);

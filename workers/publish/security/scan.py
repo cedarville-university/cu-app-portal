@@ -80,8 +80,25 @@ def scan_tree(repo, sha, root, rules, executable):
         proc = subprocess.run([*args, "."], cwd=source, env=env, capture_output=True, timeout=125)
         data = json.loads(proc.stdout)
         scanned = {str(Path(name)) for name in data["paths"]["scanned"]} - {".semgrepignore"}
-        if proc.returncode or data["version"] != VERSION or data["errors"] or scanned != files:
+        if proc.returncode or data["version"] != VERSION or scanned != files:
             raise ValueError("Incomplete Semgrep coverage")
+        errors = data["errors"]
+        # Parser warnings still contain useful findings. Retain them as explicitly
+        # incomplete coverage. Execution, rule and timeout errors remain retryable failures.
+        for error in errors:
+            kind = error.get("type")
+            kind = kind[0] if isinstance(kind, list) else kind
+            if error.get("level") != "warn" or error.get("code") != 3 or kind not in ("PartialParsing", "ParseError"):
+                raise ValueError("Semgrep execution error")
+            if error.get("path") not in files:
+                raise ValueError("Unexpected parser warning path")
+        if errors:
+            result["complete"] = False
+            result["scanErrors"] = len(errors)
+            result["coverageWarnings"] = [
+                {"file": error["path"], "line": max(1, (error.get("spans") or [{}])[0].get("start", {}).get("line", 1)),
+                 "kind": "parse"} for error in errors[:200]]
+
         result["scannedFiles"] = len(scanned)
         result["findings"] = [{"file": f["path"], "rule": f["check_id"], "severity": f["extra"]["severity"],
                               "line": f["start"]["line"]} for f in data["results"] if f["path"] in files]

@@ -80,3 +80,15 @@ describe("owner security review", () => {
   });
 
 });
+
+it("shows parser coverage gaps even when the parsed code has no findings", () => {
+  show({ source: { checkedAt, complete: false, scannedFiles: 2, scanErrors: 1, findings: [],
+    coverageWarnings: [{ file: "example.ts", line: 7, kind: "parse" }] } });
+  expect(screen.getByRole("heading", { name: "A security check needs a closer look" })).toBeVisible();
+  fireEvent.click(screen.getByText("Read the review instructions"));
+  expect((screen.getByRole("textbox", { name: "Instructions for Codex" }) as HTMLTextAreaElement).value).toContain("example.ts line 7");
+  fireEvent.click(screen.getByText("Review the findings"));
+  fireEvent.click(screen.getByRole("tab", { name: /Source warnings/ }));
+  expect(screen.getByText(/Semgrep could not fully read/)).toBeVisible();
+  expect(screen.getByText("example.ts")).toBeVisible();
+});

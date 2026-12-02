@@ -8,7 +8,8 @@ const alert = z.object({ number: z.number().int().positive(), package: text, adv
 const warning = z.object({ file: text, line: z.number().int().positive(), rule: text, severity: text });
 const sourceResult = z.object({ checkedAt: time, scannedFiles: z.number().int().nonnegative(), complete: z.boolean(), findings: z.array(warning),
     mainRevision: z.string().regex(/^[0-9a-f]{40}$/).optional(), version: text.optional(), rulesRevision: text.optional(), ruleFiles: z.number().int().positive().optional(),
-    skippedFiles: z.number().int().nonnegative().optional(), scanErrors: z.number().int().nonnegative().optional() });
+    skippedFiles: z.number().int().nonnegative().optional(), scanErrors: z.number().int().nonnegative().optional(),
+    coverageWarnings: z.array(z.object({ file: text, line: z.number().int().positive(), kind: z.literal("parse") })).max(200).optional() });
 export const reviewResults = z.object({
   revision: text.nullable(),
   dependency: z.object({ checkedAt: time, alerts: z.array(alert), updates: z.array(securityUpdate).optional() }).nullable(),
@@ -35,7 +36,7 @@ export const checkNames: Record<string, string> = {
 };
 
 export function needsAttention(results: ReviewResults) {
-  return Boolean(results.dependency?.alerts.length || results.source?.findings.length || results.deployedSource?.findings.length || results.checks.some(c => c.outcome === "finding"));
+  return Boolean(results.dependency?.alerts.length || results.source?.findings.length || results.source?.coverageWarnings?.length || results.deployedSource?.findings.length || results.checks.some(c => c.outcome === "finding"));
 }
 
 export function fixInstructions(appName: string, repositoryUrl: string, results: ReviewResults) {
@@ -48,6 +49,10 @@ export function fixInstructions(appName: string, repositoryUrl: string, results:
   if (results.dependency?.alerts.length) {
     const advisories = new Set(results.dependency.alerts.map(a => `${a.severity} · ${a.package} · ${a.advisory} · ${a.manifest}`));
     lines.push("Review these dependency alerts, prioritizing critical and high severity. Verify the versions the build installs, update affected dependencies to compatible patched versions, and check the lockfile.", ...advisories);
+  }
+  if (results.source?.coverageWarnings?.length) {
+    lines.push("The source scan had incomplete coverage because Semgrep could not fully parse these areas. Inspect them manually and run relevant checks before claiming the app is secure.",
+      ...results.source.coverageWarnings.map(w => w.file + " line " + w.line));
   }
   if (results.source?.findings.length) {
     lines.push("Inspect these source warnings in context. Fix confirmed unsafe behavior and explain any warning already covered by existing protections.",
