@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { buildManagedAppPortalSkill } from "@/features/generation/portal-skill";
+import { parse as parseYaml } from "yaml";
 import { PORTAL_TOOL_NAMES } from "./tool-catalog";
 
 const root = process.cwd();
@@ -317,5 +319,28 @@ describe("existing-project adoption guidance", () => {
     expect(skill).toMatch(/declines.*migration.*stop/i);
     expect(skill).toContain("verify_imported_app");
     expect(skill).not.toContain("Route existing GitHub or local app imports");
+  });
+});
+
+
+describe("CU Launch Utilities skill", () => {
+  const utilitiesRoot = resolve(pluginRoot, "skills/cu-launch-utilities");
+
+  it("ships discoverable utilities with the same verified WebJob guidance as app skills", () => {
+    const skill = readFileSync(resolve(utilitiesRoot, "SKILL.md"), "utf8");
+    expect(skill).toContain("name: cu-launch-utilities");
+    expect(skill).toContain("# CU Launch Utilities");
+    expect(skill).toContain("references/webjobs.md");
+    expect(skill).toContain("#customize-safely");
+    const reference = readFileSync(resolve(utilitiesRoot, "references/webjobs.md"), "utf8");
+    const appSkill = buildManagedAppPortalSkill();
+    const start = appSkill.indexOf("## Azure WebJobs and user-defined schedules");
+    const end = appSkill.indexOf("\n## App Compatibility", start);
+    expect(reference.trim()).toBe(appSkill.slice(start, end).trim());
+    const workspace = readFileSync(resolve(skillRoot, "SKILL.md"), "utf8");
+    expect(workspace).toContain("../cu-launch-utilities/SKILL.md");
+    const metadata = parseYaml(readFileSync(resolve(utilitiesRoot, "agents/openai.yaml"), "utf8"));
+    expect(metadata.interface.display_name).toBe("CU Launch Utilities");
+    expect(metadata.policy.allow_implicit_invocation).toBe(true);
   });
 });

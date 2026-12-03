@@ -1,5 +1,7 @@
 # CU Launch
 
+Generated and imported app skills include the verified Azure WebJobs setup, UTC and user-defined scheduling patterns, scheduled-run verification, and Linux pause/resume guidance. The recipe extends an app's own deployment workflow using its existing app-scoped identity. See [WebJob skill guidance](docs/portal/template-authoring.md#webjob-guidance-in-app-skills).
+
 With CU Launch connected, an owner can ask in any Codex chat, “What did the security review find for Campus Planner?” Codex can explain the saved findings by app name or ID and help test requested fixes in the app's local project. [Security findings in the plugin](docs/portal/codex-workspace-plugin.md#read-saved-security-findings)
 
 `verify_app_database` checks an opted-in deployed app's PostgreSQL connection without credentials or shell access. Explicit synthetic persistence commits a diagnostic row, reads it on a separate connection, and reports cleanup separately. Application workflows remain unverified. See [runtime diagnostics integration](docs/portal/runtime-database-verification.md).

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { IMPORTED_EXPRESS_RUNTIME, IMPORTED_NEXT_RUNTIME } from "./compatibility";
 import { planPublishingBundle } from "./publishing-bundle";
@@ -196,7 +197,10 @@ describe("planPublishingBundle", () => {
     expect(plan.filesToWrite["app-portal/deployment-manifest.json"]).toBeDefined();
   });
 
-  it("upgrades the previous portal-generated skill during preparation", () => {
+  it.each([
+    ["previous", buildPreviousManagedAppPortalSkillForTest()],
+    ["before WebJobs", readFileSync("src/features/generation/fixtures/managed-app-portal-skill-before-webjobs.md", "utf8")],
+  ])("upgrades the %s portal-generated skill during preparation", (_version, previousSkill) => {
     const plan = planPublishingBundle({
       appName: "Campus Dashboard",
       repositoryOwner: "cedarville-it",
@@ -208,8 +212,7 @@ describe("planPublishingBundle", () => {
           dependencies: { next: "15.5.15" },
           engines: { node: ">=24" },
         }),
-        ".codex/skills/cu-app-portal/SKILL.md":
-          buildPreviousManagedAppPortalSkillForTest(),
+        ".codex/skills/cu-app-portal/SKILL.md": previousSkill,
       },
     });
 

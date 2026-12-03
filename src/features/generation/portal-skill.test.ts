@@ -124,3 +124,24 @@ describe("portal skill generation", () => {
     ).toBe(false);
   });
 });
+
+
+describe("WebJob guidance delivery", () => {
+  it.each([
+    ["app", buildManagedAppPortalSkill],
+    ["mcp", buildManagedMcpAppPortalSkill],
+  ] as const)("includes the tested setup and pause recipe in %s skills", (kind, build) => {
+    const skill = build();
+    expect(skill).toContain("## Azure WebJobs and user-defined schedules");
+    expect(skill).toContain("/home/site/jobs/triggered/");
+    expect(skill).toContain("WEBSITE_SKIP_RUNNING_KUDUAGENT=false");
+    expect(skill).toContain("Schedule - 0 * * * * *");
+    expect(skill).toContain("WEBJOBS_DISABLE_SCHEDULE=1");
+    expect(skill).toContain("replace the installed job's settings.job with {}");
+    expect(skill).toContain("America/New_York");
+    expect(skill).toContain("five consecutive");
+    const old = readFileSync(`src/features/generation/fixtures/managed-${kind}-portal-skill-before-webjobs.md`, "utf8");
+    expect(isCanonicalManagedAppPortalSkill(old)).toBe(true);
+    expect(isCanonicalManagedAppPortalSkill(`${old}\nCustom instructions`)).toBe(false);
+  });
+});

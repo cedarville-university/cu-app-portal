@@ -5,7 +5,39 @@ export const PORTAL_SKILL_PATH = ".codex/skills/cu-app-portal/SKILL.md";
 export const LEGACY_PUBLISH_SKILL_PATH =
   ".codex/skills/publish-to-azure/SKILL.md";
 
+const WEBJOB_GUIDANCE = `## Azure WebJobs and user-defined schedules
+
+Use this recipe when the user requests background work or scheduled jobs for this app. Keep implementation and deployment changes in this app's managed repository and existing GitHub Actions workflow. The app's existing Web App can host a WebJob. App-specific WebJob configuration through that workflow is an intended extension of CU Launch publishing. Reuse the workflow's Azure OIDC login and app-scoped Website Contributor identity. Read the resource group from the deployment manifest and the Web App name from the workflow's existing AZURE_WEBAPP_NAME secret. Keep shared plan changes within separately authorized scope.
+
+### Configure and deploy
+
+1. Inspect the actual hosting runtime, deployment settings, workflow and existing jobs. The verified configuration is Next.js on Linux App Service with Node.js 24 and WEBSITE_RUN_FROM_PACKAGE=1. Other runtime stacks require their own execution check. WebJobs share the app's compute capacity and lifecycle.
+2. Check that the existing plan supports Always On before changing configuration. After the workflow's existing Azure login, enable Always On on this Web App with \`az webapp config set --resource-group "$APP_RESOURCE_GROUP" --name "$AZURE_WEBAPP_NAME" --always-on true --output none\`. Set \`WEBSITE_SKIP_RUNNING_KUDUAGENT=false\` with \`az webapp config appsettings set\` using the same app target and \`--output none\`. CU Launch's ordinary environment editor reserves WEBSITE_ keys, so apply this app setting through the app's workflow. Retain the existing runtime, startup, authentication, Key Vault references and package settings.
+3. Keep job sources under \`app_data/jobs/triggered/<job-name>/\` in the app repository. Supply \`run.sh\` with a Bash shebang and \`set -euo pipefail\`, invoking a job-local script with \`node "$(dirname "$0")/job.cjs"\`. Package the script and its required runtime dependencies together. Resolve paths explicitly because the job runs from its own directory. The pilot used a dependency-free Node script, stdout and synthetic JSON-lines output under \`/home/data/\`.
+4. For Linux run-from-package, install the job separately under \`/home/site/jobs/triggered/<job-name>/\` after deploying the app. The pilot's bundled app_data directory alone was invisible to job discovery. Adapt this tested SCM recipe in a checked-in deployment helper, called by the existing workflow after Azure login. Obtain an ARM token in memory through \`az account get-access-token --resource https://management.azure.com/ --output json\`. Send its accessToken as a Bearer header to the app's verified HTTPS SCM hostname. Create the directory with \`PUT /api/vfs/site/jobs/triggered/<job-name>/\`, then upload a ZIP of the job directory's contents with \`PUT /api/zip/site/jobs/triggered/<job-name>/\` and Content-Type application/zip. Use bounded HTTP timeouts and fail the workflow on errors. Keep tokens in memory and out of logs, command arguments, repository files and artifacts. Preserve secure SCM authentication.
+5. For changes to an installed multi-file job, pause its recurrence first, upload the code and dependencies, then restore settings.job after successful upload. Keep the desired schedule in the repository's settings.job for deployment-managed jobs, including a committed paused version with its schedule removed. The installer reads that desired state and restores recurrence only when enabled. For runtime-editable pauses, use the database enabled/version state as the worker's authority across deployments.
+
+### Choose the schedule
+
+A scheduled triggered WebJob reads a six-field NCRONTAB expression from settings.job, including seconds. For a once-per-minute dispatcher use this complete file.
+
+\`\`\`json
+{"schedule":"0 * * * * *"}
+\`\`\`
+
+Use UTC for the Azure timer. \`0 0 8 * * 1-5\` means weekdays at 08:00 UTC. Confirm the user's intended time zone when it is unspecified. For user-selected local schedules, store the recurrence, an IANA time zone such as America/New_York, an enabled flag and nextRunAt in UTC in the app's durable database. Run one fixed dispatcher every minute, claim due occurrences atomically, record run status and retries, and compute each next occurrence in the user's time zone to handle daylight saving changes. Use occurrence IDs and leases to handle overlapping checks, retries and interrupted work. Define missed-run behavior for downtime. Users edit or pause their database schedules through authorized application routes. Database integration and this dispatcher logic require app-specific implementation and testing.
+
+### Verify execution and pause
+
+Read registered jobs and settings through \`GET <web-app-resource-id>/triggeredwebjobs?api-version=2025-03-01\` on Azure Resource Manager. Read execution history through \`GET <web-app-resource-id>/triggeredwebjobs/<job-name>/history?api-version=2025-03-01\`. Confirm several consecutive Success entries at the expected boundaries, the matching \`Schedule - 0 * * * * *\` trigger and actual job stdout or synthetic output. Record timestamps, run IDs, deployment commit and workflow URL. Verify the app health endpoint separately. A manual run can diagnose execution problems before the scheduled-run check.
+
+For the tested job whose only setting is schedule, replace the installed job's settings.job with {} through \`PUT /api/vfs/site/jobs/triggered/<job-name>/settings.job\`, using Content-Type application/json and If-Match \`*\`. For jobs with additional settings, read the current settings, remove only the schedule property and retain the other properties. Update the repository's desired schedule state as well. Verify that Azure reports the recurrence removed and history gains no scheduled executions across subsequent due boundaries. The tested Linux agent continued running after WEBJOBS_DISABLE_SCHEDULE=1 was saved, so use recurrence removal and observed history for shutdown verification. This pauses future scheduled starts. An active run needs its own cancellation/completion handling. Resume by deliberately restoring the intended schedule, clearing any disabled-schedule flag previously set, and observing new scheduled executions. A per-user database pause also needs a worker-side enabled/version check before performing work.
+
+The December 3, 2026 disposable pilot verified five consecutive minute-scheduled runs, app-scoped workflow permissions, separate SCM installation and recurrence removal. Longer-term reliability, restart recovery, other stacks and per-user dispatcher behavior require their own checks. Record this app's setup and results in docs/publishing/lessons-learned.md. [Verified pilot evidence](https://github.com/cu-app-portal-repos/webjob-schedule-pilot-261203-cmx7w0dem0060pjj66z9aqwrs/blob/main/docs/publishing/webjob-pilot-evidence.json)`;
+
 const PREVIOUS_MANAGED_APP_PORTAL_SKILL_HASHES = new Set([
+  "cacaadedd5fd7d3d569ff89dff9922f989e2d616fb95a752ce005887d1af0779",
+  "48bcf1c768a1f583426d14ee0ae734b92dfd33902effc41e357243a8db5789e1",
   "bc0b7ac49ea5bf6e70ac5243cf818604284ff72da5af864c54b6e0245cac034d",
   "45e9f7f5bf62103524d2cff217139a4843077bfc9a9069ea3b80f5d436a299f6",
   "2545b174f9bc885bfbafef27f664bb5b746c6251fc3b838814a02529f820751b",
@@ -53,6 +85,8 @@ Use this skill when Codex is working inside a CU Launch-managed app repository.
 - The first publish still requires an explicitly user-authorized CU Launch publish action. Generated workflows stay manual until that explicitly requested publish activates the push trigger after Azure resources and secrets are ready.
 - To stop automatic deployments, use the authorized CU Launch workflow or tell the user to select **Disable Auto-Deploy** on the app details page. Manual **Publish to Azure** remains available, and **Enable Auto-Deploy** can restore automatic deployments later.
 - Existing apps retain their saved deployment mode; check their CU Launch setting and workflow instead of assuming the new default changed them.
+
+${WEBJOB_GUIDANCE}
 
 ## App Compatibility and Safe Migration
 
@@ -161,6 +195,8 @@ PostgreSQL is optional and defaults to no database. Read the manifest before ass
 Test with npm test, npm run typecheck, and npm run build before committing and pushing authorized changes. After first publish, default-branch pushes deploy automatically when auto-deploy is enabled; explain that effect. Preserve the exact health endpoint independently of external dependencies.
 
 When a plugin is requested, read Plugin Creator's installed existing-MCP-server and package instructions. Use this app's verified Azure endpoint; do not create a Site or second server. Preserve an existing plugin's identity and sharing. Keep secrets out of chat/archives. Package creation, OAuth connection, tool discovery, and a verified harmless tool call are separate stages. Report missing host/identity setup honestly; no anonymous or Sites fallback.
+
+${WEBJOB_GUIDANCE}
 `;
 }
 

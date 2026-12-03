@@ -7,6 +7,10 @@ description: Use when a Cedarville employee says "add this to CU Launch", wants 
 
 Operate portal records with the CU Launch tools. This workspace skill is not the generated app-local `cu-app-portal` skill, which governs work inside one existing managed repository.
 
+## App utilities
+
+For Azure WebJobs, scheduled background work, user-defined schedules, execution verification and pause/resume, use [CU Launch Utilities](../cu-launch-utilities/SKILL.md). Its references describe app-specific workflow extensions using the app's existing deployment identity. Follow the existing app access and secure local Git workflow before customization.
+
 ## Security review
 
 An owner can ask “What did the security review find for Campus Planner?” from any Codex chat. With an app name, match it in `list_my_apps` and ask which app they mean if several match. With an app ID, read `get_app_security_review` directly. Follow `nextCursor` and explain the dated findings and coverage in plain language. The saved review uses the CU Launch connection alone. If a pasted digest contains several app IDs and the owner hasn’t selected one, ask which app to review before reading any findings. If they explicitly request all the listed apps, read each separately.

@@ -150,3 +150,14 @@ Run `npm run prisma:seed` after catalog changes so the database template rows st
 ### MCP database variants
 
 The MCP template declares PostgreSQL optional with `defaultProvider: "none"`. Conditional PostgreSQL assets contain its schema, migration, and server-only client. `mcp-server-source.ts` supplies database-aware package files, the matching pinned lockfile, and local env examples via generated overrides. No-database output excludes these Prisma assets/dependencies. Publishing and repair reuse existing database and Key Vault support; bearer authentication stays separate from browser login.
+
+
+## WebJob guidance in app skills
+
+`src/features/generation/portal-skill.ts` supplies the same WebJob recipe to regular app and MCP server skills. Source snapshot generation, FastAPI generation, imported publishing bundles, local adoption bootstrap guidance and Codex handoffs consume these builders. Keep the recipe shared when changing either skill variant.
+
+The instructions cover app-scoped GitHub OIDC setup, Always On, the Linux WebJobs agent, separate SCM installation under `/home/site/jobs/triggered/<job-name>/`, six-field UTC schedules, database-backed user recurrence, execution history and output verification, and pause/resume. Existing app workflows are extended when a user requests a job. Generated starters acquire guidance only.
+
+The December 3, 2026 disposable Next.js/Linux/Node.js 24 pilot verified five scheduled executions at 18:37 through 18:41 UTC. Bundling the job only inside the app ZIP failed discovery. Separate SCM VFS/ZIP installation worked using the existing Website Contributor identity. Saving `WEBJOBS_DISABLE_SCHEDULE=1` left the Linux agent scheduling runs. Replacing the installed settings.job with `{}` removed recurrence, and history remained unchanged across later due boundaries. Runtime-specific and per-user scheduling logic still needs application testing. [Pilot evidence](https://github.com/cu-app-portal-repos/webjob-schedule-pilot-261203-cmx7w0dem0060pjj66z9aqwrs/blob/main/docs/publishing/webjob-pilot-evidence.json)
+
+Source changes take effect for newly generated guidance after deploying the relevant portal and import-worker builds. Existing repositories receive guidance through their existing preparation/update paths. Previous canonical skill hashes are retained so preparation recognizes managed content and preserves conflict handling for customized skills. There is no automatic bulk rewrite of existing repositories. Keep fixtures and recognition tests when adding another canonical skill version.

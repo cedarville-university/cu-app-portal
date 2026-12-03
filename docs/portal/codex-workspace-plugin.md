@@ -1,5 +1,11 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## CU Launch Utilities
+
+Package `1.0.11+codex.20261203` adds [CU Launch Utilities](../../plugins/cedarville-app-portal/skills/cu-launch-utilities/SKILL.md), a collection of documented app operations. Its first reference covers the tested WebJob setup, scheduling, execution checks and pause/resume. The main workspace skill routes utility requests there. The WebJob reference is checked against the generated app skill so both carry the same guidance. App-specific implementation remains in the managed app repository and its existing deployment workflow.
+
+The plugin skill release is independent of portal deployment. Version `1.0.11+codex.20261203` was saved to the existing listed workspace plugin as release `pluginrel_6b11baf632d88191805ae84838f2fe52`. Read-back confirmed the new skill, agent metadata, WebJob reference and workspace route exactly match the reviewed candidate, and all existing packaged paths remain present. Visibility in a refreshed host remains unverified.
+
 ## Read saved security findings
 
 With CU Launch connected, an owner can ask in any Codex chat, “What did CU Launch find for Campus Planner, and what should I fix first?” Codex matches the name in `list_my_apps` and asks the owner to choose if several apps match. An app ID can go directly to `get_app_security_review`. Reading the saved review requires only the CU Launch connection. Collaborators, administrators who do not own the app, and callers with an unknown ID receive the same `NOT_FOUND` response.
@@ -225,9 +231,7 @@ need a separate explicit request and a caller-provided idempotency UUID.
 
 Collaborator management, secret environment-variable
 management, push-to-deploy, deletion, and other excluded workflows must be
-completed in the CU Launch UI. The plugin must not substitute
-template-based launch for an excluded workflow or perform direct provider
-operations against GitHub, Azure, Entra, or other external services.
+completed in the CU Launch UI. The plugin must not substitute template-based launch for an excluded workflow or use direct provider operations to bypass excluded lifecycle actions. Requested app utilities use the app-specific provider operations documented in CU Launch Utilities, with existing app-scoped credentials and verified targets.
 
 ## Adopt an existing Codex project
 
