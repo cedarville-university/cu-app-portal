@@ -36,6 +36,13 @@ describe("runtime database verification", () => {
     expect(await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never)).toMatchObject({ outcome: "UNSUPPORTED" });
     expect(deps.fetch).not.toHaveBeenCalled();
   });
+  it("returns inconclusive evidence without dispatch when the newest deployment cannot be confirmed", async () => {
+    const deps = fixture(); deps.capability.mockRejectedValue(new Error("untrusted provider detail"));
+    const result = await verifyAppDatabase("owner", "app", "SYNTHETIC_PERSISTENCE", "key", deps as never);
+    expect(result).toMatchObject({ outcome: "UNKNOWN", write: "NOT_REQUESTED", independentRead: "NOT_REQUESTED", cleanup: "NOT_REQUESTED" });
+    expect(JSON.stringify(result)).not.toContain("untrusted provider detail");
+    expect(deps.metadata).not.toHaveBeenCalled(); expect(deps.fetch).not.toHaveBeenCalled(); expect(deps.db.appDatabaseVerification.create).not.toHaveBeenCalled();
+  });
   it.each(["redirect", "timeout", "invalid-response", "target-drift"])("safely reports %s", async reason => {
     const deps = fixture();
     if (reason === "redirect") deps.fetch.mockResolvedValue(new Response("secret", { status: 302, headers: { location: "https://evil.test" } }));

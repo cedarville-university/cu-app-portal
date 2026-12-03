@@ -32,7 +32,7 @@ export async function verifyAppDatabase(actorUserId: string, appId: string, mode
   if (resolveSelectedDatabaseProvider(app) !== "postgresql") return { ...base, outcome: "UNSUPPORTED", handoff: "Select PostgreSQL and integrate the application adapter before runtime verification." };
   await deps.budget(actorUserId, appId);
   let capability: Awaited<ReturnType<typeof deployedDatabaseCapability>>;
-  try { capability = await deps.capability(app); } catch { return { ...base, outcome: "UNKNOWN", handoff: "The deployed manifest could not be inspected. No runtime probe was sent." }; }
+  try { capability = await deps.capability(app); } catch { return { ...base, outcome: "UNKNOWN", handoff: "The latest managed deployment could not be confirmed or its manifest inspected. Wait for a successful deployment, then retry. No runtime probe was sent." }; }
   if (!capability || mode === "SYNTHETIC_PERSISTENCE" && !capability.syntheticPersistence)
     return { ...base, outcome: "UNSUPPORTED", handoff: "Deliberately upgrade and publish the versioned diagnostics adapter/manifest and optional diagnostics-table migration. See the PostgreSQL integration reference." };
   const url = managedHealthUrl(app);
