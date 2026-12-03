@@ -25,6 +25,10 @@ Open **Admin → Apps → the app → Publishing recovery**. This displays the l
 
 Every correction checks administrator authorization on the server. Running publishes block setup and note corrections. State corrections use compare-and-set updates, and reconciliation uses a database transaction for the attempt and app together. Corrections record an audit event with the actor, app, support reference, and reason. There is no arbitrary table editor or unchecked “mark published” control.
 
+Ordinary health observations update `healthCheckedAt` and increment `healthCheckVersion` while preserving the app's `updatedAt`. Health checks therefore do not renew the 30-minute setup recovery delay or invalidate the timestamp claim held by a setup repair. During CHECKING/REPAIRING, checks still record availability but defer deployment reconciliation. Actual deployment recovery continues to advance the app version. A repair already stranded before this fix can become eligible 30 minutes after its last pre-fix app update; the fix does not backdate existing records or automatically reset repairs.
+
+Deploy both the portal and publishing/recovery worker images for this correction: manual checks run in the portal, while scheduled checks run in the recovery job. No new migration is required.
+
 ## Local development
 
 The default development transport is `database`. Keep the portal running in one terminal and run this in a second terminal:
@@ -40,6 +44,8 @@ npm run publish:recover
 ```
 
 Production rejects the database transport. There is no inline publishing fallback.
+
+`src/features/publishing/app-health.integration.test.ts` exercises health persistence and administrator setup recovery against real PostgreSQL. It runs when `CU_LAUNCH_HEALTH_REPAIR_TEST_DATABASE_URL` points to a disposable local database named `cu_launch_health_repair_test` with schema `health_repair_regression`; other targets are rejected. Apply the existing migrations to that isolated target, generate Prisma Client, then run the test with that environment variable. The ordinary unit suite covers the health-write contract without requiring PostgreSQL.
 
 ## Azure rollout
 

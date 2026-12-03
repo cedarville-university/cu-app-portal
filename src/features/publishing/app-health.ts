@@ -61,7 +61,8 @@ export async function checkAppHealth(requestId: string, actorUserId?: string, ev
   let replacementRun: HealthWorkflowEvidence["replacementRun"];
   let recoveredAttemptId = attempt?.id;
   let reconciliationNote: string | null = null;
-  if (verification && app.publishStatus === "FAILED") {
+  const setupActive = ["CHECKING", "REPAIRING"].includes(app.publishingSetupStatus);
+  if (verification && app.publishStatus === "FAILED" && !setupActive) {
     if (attempt?.status === "FAILED") {
       try {
         const run = await evidence.workflow({ ...attempt, appRequest: app });
@@ -84,11 +85,13 @@ export async function checkAppHealth(requestId: string, actorUserId?: string, ev
         data: {
           healthCheckVersion: { increment: 1 },
           healthStatus, healthCheckedAt: checkedAt, healthSummary: [healthSummary, reconciliationNote].filter(Boolean).join(" ").slice(0, 1500) || null,
+          // Health has its own version; only publishing recovery should advance
+          // the app timestamp used for setup repair claims and recovery age.
           ...(recovered ? {
             publishStatus: "SUCCEEDED", publishErrorSummary: null,
             publishUrl: app.primaryPublishUrl ?? app.publishUrl ?? url,
             publishWarningSummary: recoveredWarning(app, verification?.warningSummary),
-          } : {}),
+          } : { updatedAt: app.updatedAt }),
         },
       });
       if (saved.count !== 1) throw new HealthObservationSuperseded();
