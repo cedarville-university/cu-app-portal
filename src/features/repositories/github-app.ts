@@ -207,6 +207,8 @@ type GitHubWorkflowRunsResponse = {
     head_branch?: string;
     path?: string;
     created_at?: string;
+    event?: string;
+    head_repository?: { full_name?: string } | null;
   }>;
 };
 
@@ -1191,6 +1193,8 @@ export function createGitHubAppClient({
         ...(run.head_branch ? { headBranch: run.head_branch } : {}),
         ...(run.path ? { path: run.path } : {}),
         ...(run.created_at ? { createdAt: run.created_at } : {}),
+        ...(run.event ? { event: run.event } : {}),
+        ...(run.head_repository?.full_name ? { headRepositoryFullName: run.head_repository.full_name } : {}),
       };
     },
     async getWorkflowRun({ owner, name, runId }: GetWorkflowRunInput) {

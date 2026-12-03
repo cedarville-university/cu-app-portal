@@ -621,6 +621,21 @@ describe("createGitHubAppClient", () => {
     });
   });
 
+  it("retains the event and source repository when discovering the latest deployment", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const fetchImpl = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
+      .mockResolvedValueOnce(createJsonResponse({ workflow_runs: [{
+        id: 456, html_url: "https://github.com/org/app/actions/runs/456", status: "completed", conclusion: "success",
+        event: "push", head_repository: { full_name: "org/app" }, head_branch: "main", head_sha: "b".repeat(40),
+        path: ".github/workflows/deploy-azure-app-service.yml", created_at: "2026-12-03T04:00:00Z",
+      }] }));
+    const client = createGitHubAppClient({ appId: "12345", privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(), installationId: "111", fetchImpl });
+    expect(await client.getLatestWorkflowRun({ owner: "org", name: "app", workflowFileName: "deploy-azure-app-service.yml", branch: "main" })).toMatchObject({
+      event: "push", headRepositoryFullName: "org/app", headSha: "b".repeat(40),
+    });
+  });
+
   it("reads a workflow run by id", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi

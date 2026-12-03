@@ -13,6 +13,8 @@ It returns an HTTP 302 redirect directly to the managed Azure hostname. The brow
 
 After the app has published successfully, its owner or a CU Launch administrator can claim a link name in **App Details → Overview → Share link**. The form suggests a name from the app's current display name. Existing imported and generated browser apps use the same form. A claim is optional; no names are silently assigned or backfilled. MCP servers retain their canonical MCP endpoints and do not offer browser share links.
 
+Apps with a claimed alias also show their full short URL and a **Copy URL** button on **My Apps**, below the published address. Owners and collaborators can copy the link there. The URL uses the same configured prefix as App Details; apps without an alias do not show these controls. If clipboard access is unavailable, the visible URL is selected for manual copying.
+
 Aliases are 1–63 ASCII letters/numbers with single hyphens separating words. Input is trimmed and converted to lowercase. Collisions display an error so the owner can choose a different name. Each app gets one immutable alias, independent of its display name, repository name, and Azure resource name. Collaborators can copy a link but cannot claim or replace one.
 
 `AppLaunchAlias.alias` is the database primary key, with a unique nullable `appRequestId`. Deleting an app sets the reference to null and retains the alias reservation. This keeps old shared links from being reassigned to a different app. Deleting only the Azure deployment also disables resolution through its `DELETED` state. A later failed publish or in-progress redeployment does not disable a previously published app's link. No availability probe runs on the redirect path.

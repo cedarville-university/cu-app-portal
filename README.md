@@ -2,6 +2,8 @@
 
 `verify_app_database` checks an opted-in deployed app's PostgreSQL connection without credentials or shell access. Explicit synthetic persistence commits a diagnostic row, reads it on a separate connection, and reports cleanup separately. Application workflows remain unverified. See [runtime diagnostics integration](docs/portal/runtime-database-verification.md).
 
+Database verification recognizes successful default-branch auto-deployments without an additional portal publish. It inspects the latest managed workflow run's exact commit; an unfinished, failed or unavailable deployment returns an inconclusive result without sending a database probe.
+
 Owners and portal administrators can use `get_app_diagnostics` for bounded startup evidence and explicitly request `restart_app` for a managed Web App. Restart outcomes distinguish acceptance, healthy recovery and uncertainty; they never dispatch a deployment or repair application code. See [owner troubleshooting](docs/portal/codex-workspace-plugin.md#owner-diagnostics-and-restart).
 
 Existing apps can add managed PostgreSQL through the CU Launch plugin's `add_app_database` tool. It provisions the database and secure connection settings without deploying code; the app still needs database integration and migrations. See [database addition through MCP](docs/portal/codex-workspace-plugin.md#add-a-database-to-an-existing-app).
