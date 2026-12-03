@@ -125,6 +125,8 @@ setting.
 
 App management and failed-publishing onboarding offer **Check Health** to inspect a running app without retrying publishing. Automatic checks run every five minutes until healthy, then every two hours. A healthy app plus a successful rerun of its recorded GitHub deployment can correct a stale failed publishing status. Apply migration `20261119180000_app_health_checks` before deploying the portal and publishing worker.
 
+Health-only observations preserve the app timestamp used by setup repair and stale-repair recovery, using their own health timestamp and version instead. Active setup keeps recording availability while deployment reconciliation waits. See [publishing recovery](docs/portal/publishing-worker.md) for rollout and regression-test details.
+
 Publishing saves the exact GitHub run returned by workflow dispatch immediately, so delayed run-list updates do not leave a successful deployment stuck at **Deploying**.
 
 Worker deployment workflows preserve Key Vault references and verify the applied image and environment through a versioned Azure API before reporting success.

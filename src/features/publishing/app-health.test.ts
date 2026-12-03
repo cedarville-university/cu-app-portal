@@ -33,6 +33,21 @@ beforeEach(() => {
   workflow.mockResolvedValue({ status: "completed", conclusion: "success" });
 });
 describe("app health", () => {
+  it.each(["healthy", "unhealthy"])("keeps the repair/recovery timestamp unchanged for %s observations", async state => {
+    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...app, publishStatus: "SUCCEEDED" } as never);
+    if (state === "unhealthy") health.mockRejectedValue(new Error("App unavailable"));
+    expect(await checkAppHealth("app", undefined, { health, workflow })).toBe("checked");
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      updatedAt: new Date("2026-11-18"), healthCheckVersion: { increment: 1 }, healthCheckedAt: expect.any(Date),
+    }) }));
+  });
+  it.each(["CHECKING", "REPAIRING"])("records health without reconciling publishing during %s setup", async publishingSetupStatus => {
+    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...app, publishingSetupStatus } as never);
+    expect(await checkAppHealth("app", undefined, { health, workflow })).toBe("checked");
+    expect(workflow).not.toHaveBeenCalled();
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ healthStatus: "HEALTHY", updatedAt: app.updatedAt }) }));
+    expect(prisma.publishAttempt.updateMany).not.toHaveBeenCalled();
+  });
   it("recovers a successful rerun and records health without invoking publishing", async () => {
     expect(await checkAppHealth("app", "actor", { health, workflow })).toBe("recovered");
     expect(createPublishQueue).not.toHaveBeenCalled();
