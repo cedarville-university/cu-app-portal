@@ -20,19 +20,43 @@ export async function claimLaunchAliasAction(
 
   try {
     const userId = await getCurrentUserIdOrNull();
-    if (!userId) return { error: "Sign in again to create a share link." };
+    if (!userId) return { error: "Sign in again to save a share link." };
     const isAdmin = await userHasAdminRole(userId);
     const app = await prisma.appRequest.findFirst({
       where: isAdmin ? { id: appRequestId } : { id: appRequestId, userId },
       select: { ...launchTargetSelect, launchAlias: { select: { alias: true } } },
     });
-    if (!app) return { error: "Only the app owner or an administrator can create its share link." };
+    if (!app) return { error: "Only the app owner or an administrator can manage its share link." };
     if (!getLaunchTarget(app)) return { error: "Publish this app to Azure before creating a share link." };
-    if (app.launchAlias && app.launchAlias.alias !== alias) {
-      return { error: "This app already has a share link. Its name stays the same to preserve existing links." };
-    }
     const result = { error: null, alias, shareUrl: getLaunchShareUrl(alias) };
-    if (app.launchAlias) return result;
+    if (app.launchAlias?.alias === alias) return result;
+
+    if (app.launchAlias) {
+      const oldAlias = app.launchAlias.alias;
+      const staleMessage = "The share link changed while you were editing. Refresh and try again.";
+      if (formData.get("currentAlias") !== oldAlias) return { error: staleMessage };
+      if (formData.get("confirmChange") !== "on") {
+        return { error: "Confirm that you understand the old share link will stop working." };
+      }
+      try {
+        // Replace the primary key in one statement: a collision leaves the old
+        // alias intact, and the previous alias is neither kept nor reserved.
+        const updated = await prisma.appLaunchAlias.updateMany({
+          where: { appRequestId, alias: oldAlias, ...(!isAdmin ? { appRequest: { userId } } : {}) },
+          data: { alias },
+        });
+        if (updated.count !== 1) return { error: staleMessage };
+      } catch (error) {
+        if (!(error && typeof error === "object" && "code" in error && error.code === "P2002")) throw error;
+        return { error: "That link name is already reserved. Choose another name." };
+      }
+      await recordAuditEvent("APP_LAUNCH_ALIAS_CHANGED", { requestId: appRequestId, oldAlias, newAlias: alias, actorUserId: userId });
+      revalidatePath(`/download/${appRequestId}`);
+      revalidatePath("/apps");
+      return result;
+    }
+
+    if (formData.get("currentAlias")) return { error: "The share link changed while you were editing. Refresh and try again." };
 
     try {
       await prisma.appLaunchAlias.create({ data: { alias, appRequestId } });
@@ -48,8 +72,9 @@ export async function claimLaunchAliasAction(
 
     await recordAuditEvent("APP_LAUNCH_ALIAS_CREATED", { requestId: appRequestId, alias, actorUserId: userId });
     revalidatePath(`/download/${appRequestId}`);
+    revalidatePath("/apps");
     return result;
   } catch {
-    return { error: "The share link could not be created. Please try again." };
+    return { error: "The share link could not be saved. Please try again." };
   }
 }

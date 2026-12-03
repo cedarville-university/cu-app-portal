@@ -3,16 +3,23 @@
 import React, { useActionState, useEffect, useRef, useState } from "react";
 import { PendingSubmitButton } from "@/features/forms/pending-submit-button";
 import { claimLaunchAliasAction, type ClaimLaunchAliasState } from "./actions";
-import { suggestLaunchAlias } from "./links";
+import { normalizeLaunchAlias, suggestLaunchAlias } from "./links";
 
-export function ShareLinkPanel({ appRequestId, appName, alias, shareUrl, canManage, available }: {
+type ShareLinkPanelProps = {
   appRequestId: string;
   appName: string;
   alias: string | null;
   shareUrl: string | null;
   canManage: boolean;
   available: boolean;
-}) {
+};
+
+export function ShareLinkPanel(props: ShareLinkPanelProps) {
+  // A refreshed stored alias supersedes any earlier action result and draft.
+  return <ShareLinkPanelContent key={props.alias ?? ""} {...props} />;
+}
+
+function ShareLinkPanelContent({ appRequestId, appName, alias, shareUrl, canManage, available }: ShareLinkPanelProps) {
   const [state, action, pending] = useActionState<ClaimLaunchAliasState, FormData>(
     claimLaunchAliasAction.bind(null, appRequestId), { error: null },
   );
@@ -20,10 +27,16 @@ export function ShareLinkPanel({ appRequestId, appName, alias, shareUrl, canMana
   const activeUrl = state.shareUrl ?? shareUrl;
   const [displayUrl, setDisplayUrl] = useState(activeUrl ?? "");
   const [copyStatus, setCopyStatus] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [draftAlias, setDraftAlias] = useState(alias ?? suggestLaunchAlias(appName));
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     setDisplayUrl(activeUrl ? new URL(activeUrl, window.location.origin).href : "");
+    setCopyStatus("");
   }, [activeUrl]);
+  useEffect(() => {
+    if (state.alias) setEditing(false);
+  }, [state]);
 
   async function copy() {
     try {
@@ -43,19 +56,34 @@ export function ShareLinkPanel({ appRequestId, appName, alias, shareUrl, canMana
       {activeAlias && activeUrl ? <>
         <label htmlFor="app-share-url">Share link</label>
         <input ref={field} id="app-share-url" className="form-control" readOnly value={displayUrl} />
-        <p><button type="button" className="btn btn--secondary btn--sm" onClick={copy}>Copy share link</button></p>
-        <p role="status" aria-live="polite">{copyStatus}</p>
+        <div className="app-details__actions">
+          <button type="button" className="btn btn--secondary btn--sm" onClick={copy}>Copy share link</button>
+          {canManage && available && !editing ? <button type="button" className="btn btn--ghost btn--sm" onClick={() => { setDraftAlias(activeAlias); setEditing(true); }}>Change share link</button> : null}
+        </div>
+        <p role="status" aria-live="polite">{copyStatus || (state.alias ? "Share link saved." : "")}</p>
         {!available ? <p>This link will work again when the app has a published Azure deployment.</p> : null}
-      </> : !available ? <p>Publish your app to Azure to create a share link.</p> : canManage ? (
-        <form action={action}>
+      </> : !available ? <p>Publish your app to Azure to create a share link.</p> : !canManage ? <p>The app owner or an administrator can create a share link.</p> : null}
+      {canManage && available && (!activeAlias || editing) ? (
+        <form action={action} key={activeAlias ?? "new"}>
+          {activeAlias ? <input type="hidden" name="currentAlias" value={activeAlias} /> : null}
           <label htmlFor="app-launch-alias">Link name</label>
-          <input id="app-launch-alias" name="alias" className="form-control" defaultValue={suggestLaunchAlias(appName)}
+          <input id="app-launch-alias" name="alias" className="form-control" value={draftAlias} onChange={event => setDraftAlias(event.currentTarget.value)} autoFocus={Boolean(activeAlias)}
             required maxLength={63} pattern="[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*" aria-describedby="app-launch-alias-help" disabled={pending} />
-          <p id="app-launch-alias-help">Use letters, numbers, and hyphens. Choose carefully: this name stays the same even if you rename or remove the app.</p>
-          <PendingSubmitButton idleLabel="Create share link" pendingLabel="Creating…" statusText="Creating your app’s share link." variant="secondary" size="sm" />
+          <p id="app-launch-alias-help">Use letters, numbers, and hyphens. Renaming your app does not change this link.</p>
+          {activeAlias ? <>
+            <p id="app-launch-alias-warning"><strong>Changing this share link will break the old link.</strong> Anyone using it will need the new link.</p>
+            <label className="share-link-confirmation">
+              <input type="checkbox" name="confirmChange" required={normalizeLaunchAlias(draftAlias) !== activeAlias} disabled={pending} aria-describedby="app-launch-alias-warning" />
+              <span>I understand that the old share link will stop working.</span>
+            </label>
+          </> : null}
+          <div className="app-details__actions">
+            <PendingSubmitButton idleLabel={activeAlias ? "Save share link" : "Create share link"} pendingLabel="Saving…" statusText="Saving your app’s share link." variant="secondary" size="sm" />
+            {activeAlias ? <button type="button" className="btn btn--ghost btn--sm" disabled={pending} onClick={() => setEditing(false)}>Cancel</button> : null}
+          </div>
         </form>
-      ) : <p>The app owner or an administrator can create a share link.</p>}
-      {state.error ? <p role="alert">{state.error}</p> : null}
+      ) : null}
+      {state.error && (!activeAlias || editing) ? <p role="alert">{state.error}</p> : null}
     </section>
   );
 }
