@@ -16,6 +16,8 @@
 - Read manifest content only at a validated successful workflow SHA, never the moving branch head.
 - A pending, failed, malformed, or unavailable newest deployment is inconclusive; never fall back to an older opt-in.
 - No extra deployment or portal publish-history mutation from database verification.
+- Automatic evidence requires a same-repository push; recorded manual dispatches must have a checkout source that can be confirmed from the immutable workflow.
+- Recheck provider deployment identity before dispatch and before positive attribution; auto-deploy changes do not necessarily change the portal attempt.
 - Retain the pilot's resources and keep credentials inside existing managed boundaries.
 - Preserve both user-facing release notes in the first-parent integration commit.
 

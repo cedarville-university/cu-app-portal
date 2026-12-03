@@ -43,6 +43,21 @@ describe("runtime database verification", () => {
     expect(JSON.stringify(result)).not.toContain("untrusted provider detail");
     expect(deps.metadata).not.toHaveBeenCalled(); expect(deps.fetch).not.toHaveBeenCalled(); expect(deps.db.appDatabaseVerification.create).not.toHaveBeenCalled();
   });
+  it("does not dispatch if another auto-deployment replaces the selected run before the probe", async () => {
+    const deps = fixture();
+    deps.capability.mockResolvedValueOnce({ syntheticPersistence: true, deploymentIdentity: "run:A" }).mockResolvedValue({ syntheticPersistence: true, deploymentIdentity: "run:B" });
+    expect(await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never)).toMatchObject({ outcome: "UNKNOWN", connectivity: "UNKNOWN" });
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
+  it.each(["changed", "unavailable"])("does not attribute positive evidence when the deployment becomes %s during the probe", async reason => {
+    const deps = fixture();
+    deps.capability.mockResolvedValueOnce({ syntheticPersistence: true, deploymentIdentity: "run:A" }).mockResolvedValueOnce({ syntheticPersistence: true, deploymentIdentity: "run:A" });
+    if (reason === "changed") deps.capability.mockResolvedValue({ syntheticPersistence: true, deploymentIdentity: "run:B" });
+    else deps.capability.mockRejectedValue(new Error("provider unavailable"));
+    const result = await verifyAppDatabase("owner", "app", "CONNECTIVITY", "key", deps as never);
+    expect(deps.fetch).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ outcome: "UNKNOWN", connectivity: "UNKNOWN" });
+  });
   it.each(["redirect", "timeout", "invalid-response", "target-drift"])("safely reports %s", async reason => {
     const deps = fixture();
     if (reason === "redirect") deps.fetch.mockResolvedValue(new Response("secret", { status: 302, headers: { location: "https://evil.test" } }));

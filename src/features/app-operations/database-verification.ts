@@ -32,7 +32,7 @@ export async function verifyAppDatabase(actorUserId: string, appId: string, mode
   if (resolveSelectedDatabaseProvider(app) !== "postgresql") return { ...base, outcome: "UNSUPPORTED", handoff: "Select PostgreSQL and integrate the application adapter before runtime verification." };
   await deps.budget(actorUserId, appId);
   let capability: Awaited<ReturnType<typeof deployedDatabaseCapability>>;
-  try { capability = await deps.capability(app); } catch { return { ...base, outcome: "UNKNOWN", handoff: "The latest managed deployment could not be confirmed or its manifest inspected. Wait for a successful deployment, then retry. No runtime probe was sent." }; }
+  try { capability = await deps.capability(app); } catch { return { ...base, outcome: "UNKNOWN", handoff: "The latest managed deployment or its checkout source could not be confirmed. Check its deployment status and source before retrying. No runtime probe was sent." }; }
   if (!capability || mode === "SYNTHETIC_PERSISTENCE" && !capability.syntheticPersistence)
     return { ...base, outcome: "UNSUPPORTED", handoff: "Deliberately upgrade and publish the versioned diagnostics adapter/manifest and optional diagnostics-table migration. See the PostgreSQL integration reference." };
   const url = managedHealthUrl(app);
@@ -58,6 +58,7 @@ export async function verifyAppDatabase(actorUserId: string, appId: string, mode
   try {
     const current = await deps.authorize(actorUserId, appId);
     if (probeTargetFingerprint(current) !== fingerprint || hasActiveMaintenance(current)) throw new Error("Changed target");
+    if ((await deps.capability(current))?.deploymentIdentity !== capability.deploymentIdentity) throw new Error("Changed deployment");
     const response = await deps.fetch(`${url}${DATABASE_PROBE_PATH}`, { method: "POST", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(20_000),
       headers: { "Content-Type": "application/json", "x-cu-launch-capability": probe.capability }, body: JSON.stringify(probe.body) });
     if (response.status === 409) { await response.body?.cancel(); result = { ...result, outcome: "UNSUPPORTED", write: "NOT_REQUESTED", independentRead: "NOT_REQUESTED", cleanup: "NOT_REQUESTED" }; throw new Error("Runtime opted out"); }
@@ -77,6 +78,7 @@ export async function verifyAppDatabase(actorUserId: string, appId: string, mode
     if (!consumed) throw new Error("Missing capability consumption");
     const latest = await deps.authorize(actorUserId, appId);
     if (probeTargetFingerprint(latest) !== fingerprint) throw new Error("Changed target");
+    if ((await deps.capability(latest))?.deploymentIdentity !== capability.deploymentIdentity) throw new Error("Changed deployment");
     result = { ...result, outcome: "OBSERVED", observedAt: new Date().toISOString(), connectivity: safe.connectivity,
       write: safe.write, independentRead: safe.independentRead, cleanup: safe.cleanup, runtimeDeploymentId: safe.runtimeDeploymentId };
   } catch { /* Safe UNKNOWN only. Capabilities and raw provider errors never leave this service. */ }
