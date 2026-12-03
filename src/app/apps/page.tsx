@@ -6,6 +6,8 @@ import { LaunchRocketIcon } from "@/components/launch-rocket-icon";
 import { appListWhereForUser } from "@/features/app-requests/access";
 import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
 import { getEffectivePublishingSetupStatus } from "@/features/publishing/setup/status";
+import { getLaunchShareUrl } from "@/features/launch-links/links";
+import { AppShortUrl } from "@/features/launch-links/short-url";
 import { prisma } from "@/lib/db";
 
 function appInitials(appName: string) {
@@ -77,6 +79,7 @@ export default async function MyAppsPage() {
   const appRequests = await prisma.appRequest.findMany({
     where: appListWhereForUser(userId),
     orderBy: { createdAt: "desc" },
+    include: { launchAlias: { select: { alias: true } } },
   });
 
   return (
@@ -137,6 +140,9 @@ export default async function MyAppsPage() {
                       App URL available after publishing
                     </span>
                   )}
+                  {request.launchAlias ? (
+                    <AppShortUrl appName={request.appName} url={getLaunchShareUrl(request.launchAlias.alias)} />
+                  ) : null}
                   {request.publishStatus === "SUCCEEDED" && request.publishWarningSummary ? (
                     <p className="warning-box">{request.publishWarningSummary}</p>
                   ) : null}

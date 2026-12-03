@@ -1496,6 +1496,33 @@ select.form-control {
   color: var(--text-secondary);
 }
 
+.my-app-row__short-url {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 0.625rem;
+  margin-top: 0.35rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.my-app-row__short-url .my-app-row__url {
+  display: inline;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.my-app-row__short-url-feedback { grid-column: 1 / -1; }
+.my-app-row__short-url-feedback:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .my-app-row__status {
   display: inline-flex;
   align-items: center;
@@ -1595,6 +1622,8 @@ select.form-control {
   }
 
   .my-app-row__details { grid-column: 2 / 4; }
+  .my-app-row__short-url { grid-template-columns: minmax(0, 1fr); }
+  .my-app-row__short-url button { justify-self: start; }
   .my-app-row__status { grid-column: 2; justify-self: start; }
   .my-app-row__actions { grid-column: 3; }
 }

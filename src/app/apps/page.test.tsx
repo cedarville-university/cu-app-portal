@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MyAppsPage from "./page";
 
@@ -75,6 +75,54 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe("My Apps short URLs", () => {
+  const app = {
+    id: "short-app", appName: "Room Reservations", createdAt: new Date(), updatedAt: new Date(),
+    publishStatus: "SUCCEEDED", publishingSetupStatus: "READY", publishUrl: "https://rooms.azurewebsites.net",
+    primaryPublishUrl: null, repositoryUrl: null, launchAlias: { alias: "room-reservations" },
+  };
+
+  it.each(["https://launch.cedarville.edu/launch", "https://www.cedarville.edu/launch"])("shows and copies the saved alias using %s", async prefix => {
+    vi.stubEnv("LAUNCH_SHARE_BASE_URL", prefix);
+    vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
+    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+      app,
+      { ...app, id: "second-app", appName: "Campus Calendar", launchAlias: { alias: "campus-calendar" } },
+      { ...app, id: "no-alias", appName: "Unshared App", launchAlias: null },
+    ] as never);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(await MyAppsPage());
+
+    expect(screen.getByRole("link", { name: "Short URL for Room Reservations" })).toHaveAttribute("href", `${prefix}/room-reservations`);
+    const calendar = within(screen.getByRole("heading", { name: "Campus Calendar" }).closest("li")!);
+    expect(calendar.getByRole("link", { name: "Published app URL" })).toHaveAttribute("href", "https://rooms.azurewebsites.net");
+    fireEvent.click(calendar.getByRole("button", { name: "Copy short URL for Campus Calendar" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${prefix}/campus-calendar`));
+    expect(calendar.getByRole("status")).toHaveTextContent(/copied/i);
+    const unshared = within(screen.getByRole("heading", { name: "Unshared App" }).closest("li")!);
+    expect(unshared.queryByRole("button", { name: /copy/i })).not.toBeInTheDocument();
+    expect(unshared.queryByText("Short URL:")).not.toBeInTheDocument();
+    expect(prisma.appRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ include: { launchAlias: { select: { alias: true } } } }));
+  });
+
+  it("selects the absolute short URL for manual copying if clipboard access is unavailable", async () => {
+    vi.stubEnv("LAUNCH_SHARE_BASE_URL", "");
+    vi.stubEnv("PORTAL_APP_URL", "");
+    vi.stubEnv("AUTH_URL", "");
+    vi.stubEnv("NEXTAUTH_URL", "");
+    vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
+    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([{ ...app, publishStatus: "FAILED" }] as never);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    render(await MyAppsPage());
+    fireEvent.click(screen.getByRole("button", { name: "Copy short URL for Room Reservations" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/selected/i));
+    expect(screen.getByRole("link", { name: "Short URL for Room Reservations" })).toHaveFocus();
+    expect(window.getSelection()?.toString()).toBe("http://localhost:3000/launch/room-reservations");
+  });
 });
 
 describe("MyAppsPage", () => {
