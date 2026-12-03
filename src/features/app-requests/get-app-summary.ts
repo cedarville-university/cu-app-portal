@@ -9,6 +9,7 @@ import { PortalApiError } from "@/features/portal-api/errors";
 import type { PortalActor } from "@/features/portal-api/principal";
 import { resolveRepositoryAccessForActor } from "@/features/repositories/actor-access";
 import { prisma } from "@/lib/db";
+import { lastDatabaseVerification } from "@/features/app-operations/last-database-verification";
 
 const appSummaryInclude = {
   mcpConfiguration: true,
@@ -67,7 +68,9 @@ export async function getAccessibleAppSummary(
     throw new PortalApiError("NOT_FOUND", "App not found.");
   }
 
-  return summarizePortalApp(app, await repositoryAccessForActor(actor, app));
+  const summary = summarizePortalApp(app, await repositoryAccessForActor(actor, app));
+  summary.database.lastVerification = await lastDatabaseVerification(app.id);
+  return summary;
 }
 
 export async function getAccessiblePublishAttemptSummary(

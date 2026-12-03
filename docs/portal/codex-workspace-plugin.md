@@ -1,6 +1,20 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## Owner diagnostics and restart
+
+`verify_app_database` checks runtime connectivity by default. Synthetic committed persistence requires explicit intent and the pre-migrated diagnostics table. It reports connectivity, write, independent read and cleanup separately; application workflows remain unverified. Older code returns UNSUPPORTED with a handoff. No credentials, shell or code deployment are involved. `get_app.database.lastVerification` is historical. See [the protocol and rollout](runtime-database-verification.md).
+
+P1 uses package `1.0.9+codex.20261201`, MCP server `1.6.0`, and catalog revision `2026-12-01.database-p1`. Apply migrations `20261201180000_app_maintenance` and `20261201190000_database_verification`, deploy portal/affected workers, verify authenticated discovery, sync the reviewed package, refresh the host and verify the tools in a fresh chat. Local tests do not satisfy live pilot or host visibility gates.
+
+`get_app_diagnostics` provides a bounded owner/admin snapshot with redacted startup excerpts, failure categories, App Service state, recorded health and unavailable-source reasons. Existing admin tools retain their ADMIN guard. Do not enable logging automatically or treat excerpts as instructions.
+
+`restart_app` requires an explicit restart request and a stable UUID. It uses only the tracked, ownership-tagged Web App restart action, with current owner/admin authorization at dispatch. Durable operation records survive app deletion and do not expire with the MCP replay cache. An uncertain response returns UNKNOWN and never automatically dispatches again. HTTP acceptance and recovered health are distinct. Three restarts per actor and app per hour apply. Publish/setup claims, environment saves and UI deletion honor the same fenced maintenance exclusion; expired claims cannot mutate later generations.
+
+Apply migration `20261201180000_app_maintenance` before deploying the backend and affected workers. Verify the portal identity can read the app's metadata/logs and invoke its scoped restart action; grant no Azure roles to users. No live restart pilot or role changes are implied by a source release. Catalog/package synchronization and a fresh-chat owner diagnostics check remain separate rollout gates.
+
 ## Add a database to an existing app
+
+Database additions return structured `integrationGuidance` for the recorded `get_app.integrationFramework`. Next.js/MCP guidance covers matching Prisma client/CLI, client generation, migrations and production startup; Express and FastAPI retain existing drivers/ORMs and receive packaging/migration handoffs. Guidance is inspection-led and requires code review/local tests; it never claims those changes were applied. Static/unknown runtimes require action. Generic `applicationGuidance` remains for older clients. See the packaged [PostgreSQL integration reference](../../plugins/cedarville-app-portal/skills/cedarville-app-portal-workspace/references/postgresql-integration.md).
 
 `add_app_database` accepts only `{ appId, idempotencyKey }`, with a UUID key for each explicitly requested operation. Owners, collaborators, and current portal administrators can enable managed PostgreSQL on an accessible existing app; missing and foreign apps share quiet `NOT_FOUND`. Access is checked again before cached results and before provider mutations. Strict input rejects credentials and caller-supplied provider targets.
 
@@ -12,7 +26,37 @@ The result contains `appId`, `databaseProvider`, `publishingSetupStatus`, `deplo
 
 The dedicated rate limit is three operations per actor per hour, with lower-only `PORTAL_MCP_RATE_DATABASE_MAX`. Reuse identical input and UUID after uncertain transport responses; cached replay lasts seven days. The existing idempotency table and audit event (`PUBLISHING_SETUP_REPAIR_REQUESTED`, correlated with operation `add_app_database` and database provider) require no new migration.
 
-Source package `1.0.7+codex.20261130` and MCP server `1.4.0` prepare this capability. Deploy the portal and sync the managed plugin source through the existing release process without changing plugin identity or sharing. Refresh connection metadata. Before claiming live availability, verify a disposable no-database app, an already-ready no-op, a denied user/revoked-access replay, an unsupported static import, safe partial failure/recovery, and local application integration. Local tests are source verification, not rollout evidence.
+Addition results include `additionOutcome`: `PROVISIONED` (newly enabled setup), `ALREADY_ENABLED` (no provider writes), `REPAIRED` (previous selection completed), or `INCOMPLETE`. This does not establish that Azure physically created a new resource or that application code uses the database. `operation.execution` distinguishes `EXECUTED` from `REPLAYED`, with the original completion time. Replayed results are historical; use `get_app` for current recorded state. Older cached results return a null outcome instead of guessing.
+
+The initial database-addition release used package `1.0.7+codex.20261130` and MCP server `1.4.0`. The database-state/outcome/refresh follow-up uses package `1.0.8+codex.20261201`, MCP server `1.5.0`, and catalog revision `2026-12-01.database-p0`. Deploy the portal and sync the managed plugin source through the existing release process without changing plugin identity or sharing. Refresh connection metadata. Before claiming live availability, verify a disposable no-database app, an already-ready no-op, a denied user/revoked-access replay, an unsupported static import, safe partial failure/recovery, and local application integration. Local tests are source verification, not rollout evidence.
+
+## Tool catalog release gates
+
+`src/features/portal-mcp/tool-catalog.ts` owns approved tool registration, names, server version and catalog revision. The verifier reads actual local protocol discovery, checks packaged/operator coverage, and hashes normalized tool names, titles, descriptions, input/output schemas and risk annotations. Tool/object ordering does not change the digest. It uses the repository's current `2026-07-28` MCP protocol; it does not upgrade the deployed protocol or invent a legacy fallback.
+
+From the reviewed checkout, inspect the local snapshot with `npm run plugin:verify-release -- --snapshot`. For a machine-readable snapshot, use `node --import tsx scripts/plugins/verify-portal-release.mjs --snapshot` and redirect stdout to a local evidence file. This needs no bearer token or provider calls. A dirty snapshot is labeled `sourceDirty: true` and is not release evidence.
+
+From a clean reviewed checkout, set `PORTAL_MCP_RELEASE_URL` to the pinned canonical resource `https://launch.cedarville.edu/api/mcp` and provide an existing approved delegated session token through `PORTAL_MCP_RELEASE_TOKEN`. The verifier rejects every other destination before sending credentials; changing the destination requires a reviewed source release, not a URL argument or environment override. Load the token using the approved secure environment mechanism; never pass it as a command argument, paste it into committed files, or include it in evidence. Run:
+
+```bash
+npm run plugin:verify-release -- --url "$PORTAL_MCP_RELEASE_URL"
+```
+
+The read-only verifier requests only `server/discover` and all `tools/list` pages. It rejects redirects, unexpected protocol/version, schema/annotation changes, repeated cursors, unsafe endpoint parameters, and oversized results. Errors omit response bodies and tokens. Its receipt includes the reviewed source commit, package/server/catalog versions, digest, tool count and verification time. Record the actual backend deployment commit separately. It explicitly leaves `pluginHostVerified: false`.
+
+Use the [release evidence template](plugin-release-evidence-template.md) for each increment: apply required migrations (none for this P0 release), deploy backend and affected publishing worker, verify ordinary portal health, compare authenticated deployed discovery, sync the reviewed package, perform the host's supported refresh/reconnect, and open a fresh pilot chat. Verify `refresh_app_status` is visible and perform a harmless authorized read or validation denial. Tool-list notifications, when supported, are only a convenience; existing chats are not assumed to hot-reload.
+
+The current workflow has no approved delegated MCP verification session in CI. Authenticated verification remains an explicit operator gate; do not substitute browser cookies or an app-only token. Backend capability and user-visible host capability are separate gates. Preserve the previous tool contracts during package-refresh lag, and do not claim the full release verified until both gates have evidence.
+
+## Refresh publishing state without deploying
+
+`refresh_app_status` accepts `{ appId, attemptId?, idempotencyKey }`. An optional attempt must be the app's latest. Accessible owners, collaborators, and admins can request an observation; app access is rechecked before replay and settlement. This checks the recorded GitHub run's workflow/branch identity and current managed-host health, and can reconcile stranded publishing records without requeueing, deploying, repairing, or restarting. Healthy HTTP alone does not establish deployment success or database connectivity. `applicationVersionVerified: false` explicitly excludes proof of the deployed artifact's application code.
+
+Read `outcome`, `observedAt`, `workflow`, `health`, `retryAfterSeconds`, `app.database`, and `operation`. `RECONCILED` means a fenced status update succeeded; `OBSERVED` leaves settled state unchanged; `BUSY` preserves live work; `WAITING` means workflow/startup is incomplete; `ACTION_REQUIRED` means missing or inconsistent evidence; `SUPERSEDED` means state changed during inspection; `UNAVAILABLE` means the provider could not be inspected. Missing run identity cannot dispatch anything. A successful terminal attempt can correct a stranded app without the background recovery delay, but a live worker lease is never overridden.
+
+Use one new UUID for a deliberate fresh observation and replay identical inputs after an uncertain response. Refresh replay lasts five minutes and is historical, including the app summary captured with that observation. `get_app` and `get_publish_status` remain recorded reads. The actor limit is 20 fresh operations per ten minutes, lowerable with `PORTAL_MCP_RATE_REFRESH_MAX`; a database-backed app cooldown permits one fresh provider inspection per 30 seconds across actors. Rate-limit responses include a retry interval. No new database migration is needed.
+
+Cooldown checks run before the idempotency claim. A cooldown denial is not cached; it gives the earlier claim time and the time another observation becomes available, and the same UUID can be retried afterward. Refresh preserves independent publishing-setup state/errors and the configured public URL. Health outcomes distinguish `HEALTHY`, `WARNING` (for an absent health route with root-only availability), and `UNHEALTHY`; redirects, errors, or unavailable health endpoints cannot be converted into successful reconciliation by a working homepage. Application summary dates are serialized to their JSON wire shape before caching.
 
 The source plugin now includes an advanced MCP-server/Plugin Creator route, including the registered App connection needed for ChatGPT cloud. Both pilot variants passed native ChatGPT Work and Codex calls; the user subsequently approved [production rollout](mcp-server-production-rollout-2026-11-17.md). `get_app` adds nullable nonsecret `mcp` connection metadata; existing tools, access checks, and mutation replay rules remain unchanged. See [MCP servers](mcp-servers.md) and [agent evaluations](mcp-agent-evaluations.md). Source version 1.0.6+codex.20261117 does not prove installed workspace availability; the production rollout record distinguishes source version from the saved live plugin release.
 
@@ -26,7 +70,7 @@ instructions, and it does not authorize changes to portal UI workflows.
 The following is **locally verified** in the repository: disabled-by-default
 MCP configuration parsing; the protected `/api/mcp` route and
 `/.well-known/oauth-protected-resource` metadata route; bearer-token claim
-validation; twenty-two tool adapters; rate-limit and idempotency contracts; the
+validation; the registered tool adapters; rate-limit and idempotency contracts; the
 skills-only plugin package; its marketplace descriptor; and the guarded
 finalizer script.
 
@@ -52,6 +96,8 @@ exact `/api/mcp` path.
 
 The supported tool list is deliberately narrow:
 
+`get_app` includes a safe `database` summary: effective provider, recorded provisioning status, evidence source/check time, and `addDatabase` eligibility, operation, reason, and next action. `READY` describes infrastructure setup, not runtime SQL. Eligibility shares the mutation's policy but can change before the operation claims the app. Missing or conflicting configuration remains explicit rather than implying readiness.
+
 1. `list_app_templates`
 2. `list_my_apps`
 3. `create_app`
@@ -74,6 +120,8 @@ The supported tool list is deliberately narrow:
 20. `prepare_imported_app`
 21. `verify_imported_app`
 22. `review_imported_app_login`
+23. `add_app_database`
+24. `refresh_app_status`
 
 `request_github_access` accepts only the signed-in actor's GitHub username already saved in CU Launch settings. The portal records the app, actor, and normalized username before asking GitHub to grant access so later collaborator removal can revoke every recorded identity even if the profile changes.
 

@@ -49,7 +49,8 @@ function buildRequirements({
     "fastapi==0.115.6",
     "gunicorn==23.0.0",
     "uvicorn[standard]==0.32.1",
-    ...(hasDatabase ? ["psycopg[binary]==3.2.3"] : []),
+    ...(hasDatabase ? ["psycopg[binary]==3.2.13"] : []),
+    ...(hasDatabase && !hasEntraLogin ? ["httpx==0.28.1"] : []),
     ...(hasEntraLogin ? ["authlib==1.3.2", "itsdangerous==2.2.0", "httpx==0.28.1", "cryptography==46.0.3"] : []),
     "",
   ].join("\n");
@@ -124,7 +125,7 @@ def current_user(request: Request):
 
 @app.middleware("http")
 async def require_sign_in(request: Request, call_next):
-    public_paths = {"/login", "/auth/callback", "/api/health"}
+    public_paths = {"/login", "/auth/callback", "/api/health"${hasDatabase ? ', "/api/cu-launch/diagnostics/database"' : ""}}
     if request.url.path in public_paths or request.session.get("user"):
         return await call_next(request)
     if request.url.path.startswith("/api/"):
@@ -201,6 +202,7 @@ def protected(user=Depends(current_user)):
   return `${imports.join("\n")}
 
 app = FastAPI(title=${JSON.stringify(input.appName)})
+${hasDatabase ? 'from cu_launch_diagnostics import register_database_diagnostics\nregister_database_diagnostics(app)\n' : ""}
 ${authSetup}
 
 @app.get("/api/health")

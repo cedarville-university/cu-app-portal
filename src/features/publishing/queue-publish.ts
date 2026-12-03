@@ -11,6 +11,7 @@ import {
   userHasAdminRole,
 } from "@/features/app-requests/access";
 import { PortalApiError } from "@/features/portal-api/errors";
+import { hasActiveMaintenance, maintenanceAvailableWhere } from "@/features/app-operations/state";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import {
@@ -28,6 +29,8 @@ type QueueablePublishingSetupStatus =
   | "BLOCKED";
 
 type PublishAppRequest = {
+  maintenanceLeaseToken?: string | null;
+  maintenanceLeaseExpiresAt?: Date | null;
   submittedConfig?: unknown;
   lastPublishedAt?: Date | null;
   publishedAt?: Date | null;
@@ -258,6 +261,7 @@ export async function queuePublishAttemptForActor(
 ): Promise<QueuedPublishResult> {
   const queue = dependencies.queue ?? createPublishQueue();
   const appRequest = await loadAccessibleAppRequest(input, dependencies);
+  if (hasActiveMaintenance(appRequest)) throw new PortalApiError("CONFLICT", "App maintenance is active.");
   requirePublishEligibility(appRequest, policy, dependencies);
 
   // Authorization and eligibility are deliberately re-read at the mutation
@@ -276,6 +280,7 @@ export async function queuePublishAttemptForActor(
       where: {
         id: input.requestId,
         sourceOfTruth: authorizedAppRequest.sourceOfTruth,
+        ...maintenanceAvailableWhere(),
         repositoryStatus: "READY",
         ...(authorizedAppRequest.sourceOfTruth === "IMPORTED_REPOSITORY"
           ? {

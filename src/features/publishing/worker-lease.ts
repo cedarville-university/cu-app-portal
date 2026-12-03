@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PublishAttempt } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { maintenanceAvailableWhere } from "@/features/app-operations/state";
 
 export const PUBLISH_LEASE_MS = 120_000;
 export const LEGACY_PUBLISH_STALE_MS = 30 * 60_000;
@@ -21,29 +22,36 @@ export async function claimPublishAttempt(attempt: PublishAttempt, allowQueued =
   if (!allowQueued && !isPublishAttemptStale(attempt, now)) return null;
   if (allowQueued && attempt.status !== "QUEUED" && !isPublishAttemptStale(attempt, now)) return null;
   const token = randomUUID();
-  const claimed = await prisma.publishAttempt.updateMany({
-    where: {
-      id: attempt.id, status: attempt.status, workerToken: attempt.workerToken,
-      workerLeaseExpiresAt: attempt.workerLeaseExpiresAt,
-      workerHeartbeatAt: attempt.workerHeartbeatAt,
-    },
-    data: { workerToken: token, workerLeaseExpiresAt: new Date(now.getTime() + PUBLISH_LEASE_MS), workerHeartbeatAt: now },
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT a.id FROM "AppRequest" a JOIN "PublishAttempt" p ON p."appRequestId" = a.id WHERE p.id = ${attempt.id} FOR UPDATE OF a`;
+    const claimed = await tx.publishAttempt.updateMany({
+      where: {
+        id: attempt.id, status: attempt.status, workerToken: attempt.workerToken,
+        appRequest: { is: maintenanceAvailableWhere() },
+        workerLeaseExpiresAt: attempt.workerLeaseExpiresAt,
+        workerHeartbeatAt: attempt.workerHeartbeatAt,
+      },
+      data: { workerToken: token, workerLeaseExpiresAt: new Date(now.getTime() + PUBLISH_LEASE_MS), workerHeartbeatAt: now },
+    });
+    return claimed.count === 1 ? { attemptId: attempt.id, token } : null;
   });
-  return claimed.count === 1 ? { attemptId: attempt.id, token } : null;
 }
 
 export async function renewPublishClaim(claim: PublishWorkerClaim) {
-  const now = new Date();
-  const renewed = await prisma.publishAttempt.updateMany({
-    where: { id: claim.attemptId, workerToken: claim.token, status: { in: ["QUEUED", "RUNNING"] }, workerLeaseExpiresAt: { gt: now } },
-    data: { workerHeartbeatAt: now, workerLeaseExpiresAt: new Date(now.getTime() + PUBLISH_LEASE_MS) },
+  await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT a.id FROM "AppRequest" a JOIN "PublishAttempt" p ON p."appRequestId" = a.id WHERE p.id = ${claim.attemptId} FOR UPDATE OF a`;
+    const now = new Date();
+    const renewed = await tx.publishAttempt.updateMany({
+      where: { id: claim.attemptId, appRequest: { is: maintenanceAvailableWhere() }, workerToken: claim.token, status: { in: ["QUEUED", "RUNNING"] }, workerLeaseExpiresAt: { gt: now } },
+      data: { workerHeartbeatAt: now, workerLeaseExpiresAt: new Date(now.getTime() + PUBLISH_LEASE_MS) },
+    });
+    if (renewed.count !== 1) throw new PublishClaimLostError();
   });
-  if (renewed.count !== 1) throw new PublishClaimLostError();
 }
 
 export async function assertPublishClaim(claim: PublishWorkerClaim) {
   const attempt = await prisma.publishAttempt.findFirst({
-    where: { id: claim.attemptId, workerToken: claim.token, workerLeaseExpiresAt: { gt: new Date() }, status: { in: ["QUEUED", "RUNNING"] } },
+    where: { id: claim.attemptId, appRequest: { is: maintenanceAvailableWhere() }, workerToken: claim.token, workerLeaseExpiresAt: { gt: new Date() }, status: { in: ["QUEUED", "RUNNING"] } },
     select: { id: true },
   });
   if (!attempt) throw new PublishClaimLostError();
@@ -56,10 +64,11 @@ export async function persistPublishProgress(
   appData?: Prisma.AppRequestUpdateManyMutationInput,
 ) {
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "AppRequest" WHERE id = ${appRequestId} FOR UPDATE`;
     const latest = await tx.publishAttempt.findFirst({ where: { appRequestId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true } });
     if (latest?.id !== claim.attemptId) throw new PublishClaimLostError();
     const updated = await tx.publishAttempt.updateMany({
-      where: { id: claim.attemptId, workerToken: claim.token, workerLeaseExpiresAt: { gt: new Date() }, status: { in: ["QUEUED", "RUNNING"] } },
+      where: { id: claim.attemptId, appRequest: { is: maintenanceAvailableWhere() }, workerToken: claim.token, workerLeaseExpiresAt: { gt: new Date() }, status: { in: ["QUEUED", "RUNNING"] } },
       // Prisma returns count: 0 for an empty update, even with a matching lease.
       // App-only progress must still perform a real fenced attempt write.
       data: { ...attemptData, workerHeartbeatAt: new Date() },
@@ -67,7 +76,7 @@ export async function persistPublishProgress(
     if (updated.count !== 1) throw new PublishClaimLostError();
     if (appData) {
       const app = await tx.appRequest.updateMany({
-        where: { id: appRequestId, publishStatus: { in: ["QUEUED", "PROVISIONING", "DEPLOYING", "FAILED"] } },
+        where: { id: appRequestId, ...maintenanceAvailableWhere(), publishStatus: { in: ["QUEUED", "PROVISIONING", "DEPLOYING", "FAILED"] } },
         data: appData,
       });
       if (app.count !== 1) throw new PublishClaimLostError();

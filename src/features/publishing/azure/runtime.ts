@@ -644,6 +644,7 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
         ...buildUserAppSettings(environmentVariables, keyVaultUri),
         ...secretStore.settings,
         NODE_ENV: "production",
+        CU_LAUNCH_APP_ID: appRequest.id,
         ...appServiceDeploymentSettings(appServiceRuntime),
         ...mcpSettings,
       };

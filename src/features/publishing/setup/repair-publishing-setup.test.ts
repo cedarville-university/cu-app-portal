@@ -28,6 +28,7 @@ const repairableRequest = {
   submittedConfig: { databaseProvider: "none", entraLogin: true, description: "Preserve me" },
   updatedAt: new Date("2026-11-30T12:00:00Z"),
   azureDatabaseName: null,
+  azurePostgresServer: "shared-postgres", azureResourceGroup: "rg-apps",
 };
 
 function createDependencies(): RepairPublishingSetupDependencies {
@@ -51,6 +52,18 @@ function createDependencies(): RepairPublishingSetupDependencies {
 }
 
 describe("addAppDatabaseForActor", () => {
+  it.each([
+    ["none", null, "NEEDS_REPAIR", "PROVISIONED"],
+    ["postgresql", "existing", "READY", "ALREADY_ENABLED"],
+    ["postgresql", "existing", "NEEDS_REPAIR", "REPAIRED"],
+  ] as const)("distinguishes %s/%s/%s as %s", async (databaseProvider, azureDatabaseName, publishingSetupStatus, additionOutcome) => {
+    const deps = createDependencies();
+    vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
+      submittedConfig: { databaseProvider }, azureDatabaseName, publishingSetupStatus });
+    expect(await addAppDatabaseForActor({ requestId: "request-123", actorUserId: "owner", source: "codex-mcp" }, deps))
+      .toMatchObject({ status: "READY", additionOutcome });
+  });
+
   const input = { requestId: "request-123", actorUserId: "owner-123", source: "codex-mcp" as const,
     portalOperation: "add_app_database", idempotencyKey: "53b6240b-2f6f-4ab8-bf70-3458b861bf3f" };
 
@@ -75,7 +88,7 @@ describe("addAppDatabaseForActor", () => {
 
   it("atomically saves PostgreSQL with the setup claim and preserves the other choices", async () => {
     const deps = createDependencies();
-    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY" });
+    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY", additionOutcome: "PROVISIONED" });
     expect(deps.prisma.appRequest.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
       where: expect.objectContaining({ updatedAt: repairableRequest.updatedAt, publishingSetupStatus: "NEEDS_REPAIR" }),
       data: expect.objectContaining({ publishingSetupStatus: "REPAIRING", submittedConfig: {
@@ -92,7 +105,7 @@ describe("addAppDatabaseForActor", () => {
     const deps = createDependencies();
     vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
       publishingSetupStatus: "READY", publishStatus: "NOT_STARTED" });
-    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY" });
+    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY", additionOutcome: "PROVISIONED" });
     expect(deps.repairPublishingSetup).toHaveBeenCalledOnce();
   });
 
@@ -132,7 +145,7 @@ describe("addAppDatabaseForActor", () => {
     vi.mocked(deps.prisma.appRequest.findUnique).mockRejectedValue(new Error("database unavailable"));
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "NEEDS_REPAIR" });
+      expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "NEEDS_REPAIR", additionOutcome: "INCOMPLETE" });
     } finally { errorLog.mockRestore(); }
   });
 
@@ -151,7 +164,7 @@ describe("addAppDatabaseForActor", () => {
     vi.mocked(deps.prisma.appRequest.findFirst).mockResolvedValue({ ...repairableRequest,
       publishingSetupStatus: "READY", azureDatabaseName: "db_existing",
       submittedConfig: { databaseProvider: "postgresql" } });
-    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY" });
+    expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "READY", additionOutcome: "ALREADY_ENABLED" });
     expect(deps.prisma.appRequest.updateMany).not.toHaveBeenCalled();
     expect(deps.repairPublishingSetup).not.toHaveBeenCalled();
   });
@@ -182,7 +195,7 @@ describe("addAppDatabaseForActor", () => {
     vi.mocked(deps.repairPublishingSetup).mockRejectedValue(new Error("private provider failure"));
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "NEEDS_REPAIR" });
+      expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "NEEDS_REPAIR", additionOutcome: "INCOMPLETE" });
       expect(deps.prisma.appRequest.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
         data: { publishingSetupStatus: "NEEDS_REPAIR", publishingSetupErrorSummary: expect.any(String) },
       }));
@@ -311,6 +324,7 @@ describe("repairPublishingSetupForActor", () => {
       {
         where: {
           id: "request-123",
+          OR: [{ maintenanceLeaseToken: null }, { maintenanceLeaseExpiresAt: { lte: expect.any(Date) } }],
           sourceOfTruth: "PORTAL_MANAGED_REPO",
           repositoryStatus: "READY",
           publishStatus: "FAILED",

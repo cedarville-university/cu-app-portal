@@ -1,5 +1,6 @@
 import { DefaultAzureCredential } from "@azure/identity";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { maintenanceAvailableWhere } from "@/features/app-operations/state";
 
 import { loadGitHubAppConfig } from "@/features/repositories/config";
 import { createGitHubAppClient } from "@/features/repositories/github-app";
@@ -8,6 +9,7 @@ import {
   type GitHubOidcRepositoryIdentity,
 } from "@/features/publishing/github-oidc";
 import { getTemplateBySlug } from "@/features/templates/catalog";
+import { resolveSelectedDatabaseProvider } from "./database-state";
 import type { DatabaseProvider, PortalTemplate } from "@/features/templates/types";
 import {
   WEBSITE_CONTRIBUTOR_ROLE_DEFINITION_ID,
@@ -366,18 +368,14 @@ function submittedConfigObject(
 }
 
 function selectedDatabaseProvider(appRequest: SetupAppRequest): DatabaseProvider {
-  const value = submittedConfigObject(appRequest)?.databaseProvider;
-
-  if (value === "postgresql" || value === "none") {
-    return value;
-  }
-
-  return (
-    (isImportedAppRequest(appRequest)
-      ? null
-      : requireSetupTemplate(appRequest)
-    )?.features.database.defaultProvider ?? "postgresql"
-  );
+  // Legacy setup records can predate submittedConfig. Preserve their repair
+  // default; addition and summaries still flag absent configuration for review.
+  if (!isImportedAppRequest(appRequest) && submittedConfigObject(appRequest)?.databaseProvider == null) requireSetupTemplate(appRequest);
+  const provider = resolveSelectedDatabaseProvider({ ...appRequest,
+    submittedConfig: appRequest.submittedConfig == null ? {} : appRequest.submittedConfig,
+    sourceOfTruth: isImportedAppRequest(appRequest) ? "IMPORTED_REPOSITORY" : "PORTAL_MANAGED_REPO" });
+  if (provider === "unknown") throw new Error("The app database selection needs support review.");
+  return provider;
 }
 
 function selectedEntraLogin(appRequest: SetupAppRequest): boolean {
@@ -1308,13 +1306,14 @@ export async function repairPublishingSetup(
     : undefined;
 
   if (!options.statusAlreadyClaimed) {
-    await db.appRequest.update({
-      where: { id: appRequestId },
+    const claimed = await db.appRequest.updateMany({
+      where: { id: appRequestId, ...maintenanceAvailableWhere(), publishingSetupStatus: { notIn: ["REPAIRING", "CHECKING"] }, publishStatus: { notIn: ["QUEUED", "PROVISIONING", "DEPLOYING"] } },
       data: {
         publishingSetupStatus: "REPAIRING",
         publishingSetupErrorSummary: null,
       },
     });
+    if (claimed.count !== 1) throw new Error("Publishing, setup or maintenance is active.");
   }
 
   try {
@@ -1418,7 +1417,7 @@ export async function repairPublishingSetup(
         publishUrl: effectivePublishUrl,
         entraLogin,
         runtime: appServiceRuntime,
-      }), ...mcpSettings },
+      }), ...mcpSettings, CU_LAUNCH_APP_ID: appRequest.id },
     });
 
     if (entraLogin) {

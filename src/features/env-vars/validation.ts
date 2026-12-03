@@ -18,6 +18,7 @@ export const RESERVED_ENV_KEYS = [
 ] as const;
 
 export const RESERVED_ENV_KEY_PREFIXES = [
+  "CU_LAUNCH_",
   "WEBSITE_",
   "SCM_",
   "ENABLE_ORYX",

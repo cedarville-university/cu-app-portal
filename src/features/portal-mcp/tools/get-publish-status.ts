@@ -26,7 +26,7 @@ export function registerGetPublishStatusTool(
     "get_publish_status",
     {
       title: "Get Publish Status",
-      description: "Get the safe current state of an accessible publish attempt.",
+      description: "Get the safe recorded state of an accessible publish attempt. Use refresh_app_status for a bounded fresh deployment/health observation and scoped reconciliation without deploying.",
       inputSchema: getPublishStatusMcpInputSchema,
       annotations: {
         readOnlyHint: true,

@@ -1,6 +1,14 @@
 # CU Launch
 
+`verify_app_database` checks an opted-in deployed app's PostgreSQL connection without credentials or shell access. Explicit synthetic persistence commits a diagnostic row, reads it on a separate connection, and reports cleanup separately. Application workflows remain unverified. See [runtime diagnostics integration](docs/portal/runtime-database-verification.md).
+
+Owners and portal administrators can use `get_app_diagnostics` for bounded startup evidence and explicitly request `restart_app` for a managed Web App. Restart outcomes distinguish acceptance, healthy recovery and uncertainty; they never dispatch a deployment or repair application code. See [owner troubleshooting](docs/portal/codex-workspace-plugin.md#owner-diagnostics-and-restart).
+
 Existing apps can add managed PostgreSQL through the CU Launch plugin's `add_app_database` tool. It provisions the database and secure connection settings without deploying code; the app still needs database integration and migrations. See [database addition through MCP](docs/portal/codex-workspace-plugin.md#add-a-database-to-an-existing-app).
+
+The plugin's `get_app` summary includes the selected database provider, recorded provisioning state and check time, and whether database addition is allowed with a specific next action. Recorded setup readiness does not verify that the running application connects to PostgreSQL.
+
+Use the plugin's `refresh_app_status` tool to inspect a finished deployment and safely reconcile a stranded publishing status without redeploying. It preserves active worker leases and returns current database eligibility after reconciliation. Database additions distinguish new setup, already-enabled no-ops, repairs, and cached replays.
 
 The advanced MCP server starter and CU Launch–Plugin Creator handoff are approved for production rollout. The starter retains Azure hosting, requires Cedarville sign-in, and offers optional managed PostgreSQL, defaulting to no database. See [MCP servers](docs/portal/mcp-servers.md) and the [production rollout record](docs/portal/mcp-server-production-rollout-2026-11-17.md) for current deployment status and per-server Entra enrollment.
 

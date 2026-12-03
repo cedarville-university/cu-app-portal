@@ -76,6 +76,8 @@ model AppRequest {
   healthCheckVersion Int @default(0)
   healthCheckedAt DateTime?
   healthSummary String?
+  maintenanceLeaseToken String?
+  maintenanceLeaseExpiresAt DateTime?
   publishingSetupStatus PublishingSetupStatus @default(NOT_CHECKED)
   publishingSetupCheckedAt DateTime?
   publishingSetupRepairedAt DateTime?
@@ -126,6 +128,50 @@ model AppSecurityReview {
   checkedAt     DateTime
   results       Json
   appRequest    AppRequest @relation(fields: [appRequestId], references: [id], onDelete: Cascade)
+}
+
+// No AppRequest/User FK: operation evidence survives app deletion and ownership
+// changes. Services reauthorize against the current app before serving results.
+model AppMaintenanceOperation {
+  id String @id @default(cuid())
+  appRequestId String
+  ownerUserId String
+  actorUserId String
+  kind String
+  idempotencyKey String
+  targetFingerprint String
+  phase String @default("CLAIMED")
+  leaseToken String
+  leaseExpiresAt DateTime
+  dispatchStartedAt DateTime?
+  finishedAt DateTime?
+  safeResult Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([actorUserId, kind, idempotencyKey])
+  @@index([appRequestId, createdAt])
+  @@index([phase, leaseExpiresAt])
+}
+
+// One-use capability digests and safe historical evidence. No credentials or raw responses.
+model AppDatabaseVerification {
+  id String @id
+  appRequestId String
+  actorUserId String
+  idempotencyKey String
+  mode String
+  targetFingerprint String
+  deploymentIdentity String?
+  capabilityDigest String
+  expiresAt DateTime
+  consumedAt DateTime?
+  phase String @default("STARTED")
+  safeResult Json?
+  createdAt DateTime @default(now())
+  finishedAt DateTime?
+  @@unique([actorUserId, idempotencyKey])
+  @@index([appRequestId, createdAt])
 }
 
 model AppDependencyReview {

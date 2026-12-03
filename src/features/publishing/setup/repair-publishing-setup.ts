@@ -11,17 +11,21 @@ import {
   userHasAdminRole,
 } from "@/features/app-requests/access";
 import { PortalApiError } from "@/features/portal-api/errors";
+import { hasActiveMaintenance, maintenanceAvailableWhere } from "@/features/app-operations/state";
 import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { getPublishingSetupRepairEligibility } from "@/features/publishing/eligibility";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { repairPublishingSetup } from "./service";
 import { databaseAdditionConfig } from "./database-addition";
+import { getAddAppDatabaseEligibility } from "./database-state";
 
 const SETUP_REPAIR_FAILURE_SUMMARY =
   "Publishing setup could not be completed. Share the support reference with the portal support team.";
 
 type RepairableAppRequest = {
+  maintenanceLeaseToken?: string | null;
+  maintenanceLeaseExpiresAt?: Date | null;
   id: string;
   sourceOfTruth: SourceOfTruth;
   repositoryStatus: RepositoryStatus;
@@ -32,6 +36,8 @@ type RepairableAppRequest = {
   submittedConfig: Prisma.JsonValue;
   updatedAt: Date;
   azureDatabaseName: string | null;
+  azurePostgresServer?: string | null;
+  azureResourceGroup?: string | null;
   repositoryImport: {
     preparationStatus: RepositoryPreparationStatus;
   } | null;
@@ -75,6 +81,11 @@ export type RepairPublishingSetupInput = {
   source: "portal-ui" | "codex-mcp";
   portalOperation?: string;
   idempotencyKey?: string;
+};
+
+export type AddAppDatabaseResult = {
+  status: PublishingSetupStatus;
+  additionOutcome: "PROVISIONED" | "ALREADY_ENABLED" | "REPAIRED" | "INCOMPLETE";
 };
 
 function isStaleRepairAttempt(error: unknown) {
@@ -200,24 +211,33 @@ export async function repairPublishingSetupForActor(
 export async function addAppDatabaseForActor(
   input: RepairPublishingSetupInput,
   dependencies: RepairPublishingSetupDependencies = defaultDependencies,
-): Promise<{ status: PublishingSetupStatus }> {
+): Promise<AddAppDatabaseResult> {
   return runSetupRepairForActor(input, dependencies, true);
 }
 
+function runSetupRepairForActor(input: RepairPublishingSetupInput, dependencies: RepairPublishingSetupDependencies, addDatabase: true): Promise<AddAppDatabaseResult>;
+function runSetupRepairForActor(input: RepairPublishingSetupInput, dependencies: RepairPublishingSetupDependencies, addDatabase: false): Promise<{ status: PublishingSetupStatus }>;
 async function runSetupRepairForActor(
   input: RepairPublishingSetupInput,
   dependencies: RepairPublishingSetupDependencies,
   addDatabase: boolean,
-): Promise<{ status: PublishingSetupStatus }> {
+): Promise<{ status: PublishingSetupStatus; additionOutcome?: AddAppDatabaseResult["additionOutcome"] }> {
   const appRequest = await loadAccessibleAppRequest(input, dependencies);
+  if (hasActiveMaintenance(appRequest)) throw new PortalApiError("CONFLICT", "App maintenance is active.");
   const addition = addDatabase ? databaseAdditionConfig(appRequest) : null;
+  const result = (status: PublishingSetupStatus, completed = false) => ({ status,
+    ...(addition ? { additionOutcome: (completed && status === "READY"
+      ? addition.alreadySelected ? "REPAIRED" : "PROVISIONED" : "INCOMPLETE") as AddAppDatabaseResult["additionOutcome"] } : {}),
+  });
   // Adding a database is also valid after first-time setup completed but before
   // first publish. Ordinary repair keeps its existing eligibility behavior.
-  requireRepairEligibility(addition && appRequest.publishStatus === "NOT_STARTED" &&
-    appRequest.publishingSetupStatus === "READY"
-    ? { ...appRequest, publishingSetupStatus: "NOT_CHECKED" } : appRequest, dependencies);
-  if (addition?.alreadySelected && appRequest.azureDatabaseName && appRequest.publishingSetupStatus === "READY") {
-    return { status: "READY" };
+  if (addition) {
+    const eligibility = getAddAppDatabaseEligibility(appRequest);
+    if (!eligibility.allowed) throw new PortalApiError(eligibility.reason === "SETUP_IN_PROGRESS" ? "CONFLICT" : "ACTION_REQUIRED",
+      `Database addition requires action: ${eligibility.reason}. Inspect get_app for next steps.`);
+  } else requireRepairEligibility(appRequest, dependencies);
+  if (addition && getAddAppDatabaseEligibility(appRequest).operation === "NO_OP") {
+    return { status: "READY", additionOutcome: "ALREADY_ENABLED" };
   }
   const unconfirmedStatus = addition ? "NEEDS_REPAIR" : appRequest.publishingSetupStatus;
 
@@ -226,6 +246,7 @@ async function runSetupRepairForActor(
     where: {
       id: input.requestId,
       sourceOfTruth: appRequest.sourceOfTruth,
+      ...maintenanceAvailableWhere(),
       repositoryStatus: "READY",
       publishStatus: appRequest.publishStatus,
       publishingSetupStatus: appRequest.publishingSetupStatus,
@@ -305,20 +326,18 @@ async function runSetupRepairForActor(
     if (status === "BLOCKED") {
       await notifyBlockedActor(input, dependencies);
     }
-    return { status };
+    return result(status, true);
   } catch (error) {
     if (isStaleRepairAttempt(error)) {
       console.warn(
         "Publishing setup repair attempt skipped after its claim changed.",
         { requestId: input.requestId, source: input.source },
       );
-      return {
-        status: await readRepairStatus(
+      return result(await readRepairStatus(
           input.requestId,
           unconfirmedStatus,
           dependencies,
-        ),
-      };
+        ));
     }
 
     const failureStatus =
@@ -351,14 +370,12 @@ async function runSetupRepairForActor(
       if (status === "BLOCKED") {
         await notifyBlockedActor(input, dependencies);
       }
-      return {
-        status,
-      };
+      return result(status);
     }
     if (failureStatus === "BLOCKED") {
       await notifyBlockedActor(input, dependencies);
     }
-    return { status: failureStatus };
+    return result(failureStatus);
   }
 }
 

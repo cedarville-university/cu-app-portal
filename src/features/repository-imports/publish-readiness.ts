@@ -2,6 +2,7 @@ import {
   LEGACY_PUBLISH_SKILL_PATH,
   PORTAL_SKILL_PATH,
 } from "@/features/generation/portal-skill";
+import { parseDatabaseCapability } from "@/features/app-operations/probe-capability";
 import {
   HTTP_SERVER_START_PATH,
   IMPORTED_HTTP_SERVER_RUNTIME,
@@ -183,6 +184,10 @@ export async function verifyImportedPublishReadiness({
   const packageIssues = compatibility.findings
     .filter((finding) => finding.code !== "FILE_CONFLICT")
     .map(formatFinding);
+  try {
+    const manifest = JSON.parse(files["app-portal/deployment-manifest.json"]);
+    if (manifest.diagnostics !== undefined && !parseDatabaseCapability(manifest)) packageIssues.push("The optional database diagnostics capability is invalid. Use protocol v1 and the fixed diagnostic path.");
+  } catch { /* Existing manifest checks report invalid JSON below. */ }
   const runtime = compatibility.runtime ?? parseManifestRuntime(files);
   const missingPaths = missingReadinessPaths(files, runtime);
   const selectedFeatures = resolveImportedFeatures(runtime, features);

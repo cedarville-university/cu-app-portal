@@ -29,7 +29,7 @@ export type LogReadDependencies = {
     position?: AzurePosition;
   }, budget: LogReadBudget): Promise<ProviderLogPage<AzurePosition>>;
 };
-const defaults: LogReadDependencies = {
+export const appLogProviders: LogReadDependencies = {
   async readGitHub(target, selection, budget) {
     let config;
     try {
@@ -89,7 +89,7 @@ export async function adminGetAppLogs(actor: PortalActor, input: AdminGetAppLogs
   ])).digest("hex");
   if (cursor && cursor.targetKey !== targetKey)
     throw new PortalApiError("INVALID_INPUT", "The app log target changed; request logs again without a cursor.");
-  const deps = { ...defaults, ...overrides };
+  const deps = { ...appLogProviders, ...overrides };
   const budget = new LogReadBudget();
   const sources: LogEntry[] = [];
   let githubNext: GitHubPosition | null = null;

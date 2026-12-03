@@ -11,6 +11,7 @@ import { loadGitHubAppConfig } from "@/features/repositories/config";
 import { createGitHubAppClient } from "@/features/repositories/github-app";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
+import { hasActiveMaintenance } from "@/features/app-operations/state";
 import { disablePushTriggerForAzureWorkflow } from "./disable-push-trigger";
 import { supportsPostSuccessPushToDeploy } from "./providers";
 import { queuePublishForActor } from "./queue-publish";
@@ -114,6 +115,7 @@ async function updatePushToDeploy(
   tx: Prisma.TransactionClient,
 ) {
   const appRequest = await loadAccessibleAppRequest(requestId, tx);
+  if (hasActiveMaintenance(appRequest)) throw new Error("Wait for app maintenance to finish before changing auto-deploy.");
 
   if (
     !["PORTAL_MANAGED_REPO", "IMPORTED_REPOSITORY"].includes(appRequest.sourceOfTruth)

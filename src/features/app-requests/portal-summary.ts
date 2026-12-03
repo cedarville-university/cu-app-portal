@@ -18,8 +18,12 @@ import type { ActorRepositoryAccess } from "@/features/repositories/actor-access
 import { buildMcpConnectionSummary, type McpConnectionSummary } from "@/features/mcp-servers/connection-summary";
 import type { McpIdentityRecord } from "@/features/mcp-servers/types";
 import { needsImportedLoginReview } from "@/features/repository-imports/login-review";
+import { resolveAppDatabaseState, type AppDatabaseState } from "@/features/publishing/setup/database-state";
+import { databaseIntegrationFramework, type DatabaseIntegrationFramework } from "@/features/publishing/setup/database-integration-guidance";
 
 export type PortalNextAction =
+  | "add_app_database"
+  | "refresh_app_status"
   | "get_app_import_status"
   | "review_imported_app_login"
   | "prepare_imported_app"
@@ -42,6 +46,8 @@ export type PortalPublishAttemptSummary = {
 };
 
 export type PortalAppSummary = {
+  integrationFramework?: DatabaseIntegrationFramework;
+  database: AppDatabaseState;
   mcp?: McpConnectionSummary | null;
   id: string;
   appName: string;
@@ -64,6 +70,10 @@ export type PortalAppSummary = {
 };
 
 type PortalAppReadRecord = {
+  azureDatabaseName?: string | null;
+  azurePostgresServer?: string | null;
+  azureResourceGroup?: string | null;
+  publishingSetupCheckedAt?: Date | null;
   mcpConfiguration?: McpIdentityRecord | null;
   submittedConfig?: unknown;
   lastPublishedAt?: Date | null;
@@ -158,7 +168,10 @@ function allowedNextActions(
 
   if (app.publishStatus !== "NOT_STARTED") {
     actions.push("get_publish_status");
+    actions.push("refresh_app_status");
   }
+
+  if (resolveAppDatabaseState(app).addDatabase.allowed) actions.push("add_app_database");
 
   actions.push("open_portal_for_advanced_management");
   return actions;
@@ -174,6 +187,8 @@ export function summarizePortalApp(
 
   return {
     id: app.id,
+    database: resolveAppDatabaseState(app),
+    integrationFramework: databaseIntegrationFramework(app),
     mcp: app.template.slug === "mcp-server" ? buildMcpConnectionSummary(app.mcpConfiguration, {published:app.publishStatus === "SUCCEEDED"}) : null,
     appName: app.appName,
     template: app.template,

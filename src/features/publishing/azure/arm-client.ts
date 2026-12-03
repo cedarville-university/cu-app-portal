@@ -219,6 +219,21 @@ export function createAzureArmClient({
   }
 
   return {
+    async getWebAppMetadata(input: { resourceGroup: string; name: string }) {
+      const response = await fetchImpl(resourceUrl(`/resourceGroups/${encodeURIComponent(input.resourceGroup)}/providers/Microsoft.Web/sites/${encodeURIComponent(input.name)}`, "2025-03-01"),
+        { method: "GET", headers: await headers(), redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      if (response.status === 404) { await response.body?.cancel(); return { exists: false as const, state: "UNKNOWN", tags: {} as Record<string, string> }; }
+      const result = await readJson<{ properties?: { state?: string; defaultHostName?: string }; tags?: Record<string, string> }>(response);
+      return { exists: true as const, state: result.properties?.state ?? "UNKNOWN", tags: result.tags ?? {}, defaultHostName: result.properties?.defaultHostName ?? null };
+    },
+    async restartWebApp(input: { resourceGroup: string; name: string; authorizeMutation: () => Promise<void> }) {
+      const authorization = await headers();
+      await input.authorizeMutation();
+      const response = await fetchImpl(resourceUrl(`/resourceGroups/${encodeURIComponent(input.resourceGroup)}/providers/Microsoft.Web/sites/${encodeURIComponent(input.name)}/restart`, "2025-03-01"),
+        { method: "POST", headers: authorization, redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      await requireAzureStatus(response, [200]);
+      await response.body?.cancel();
+    },
     appServicePlanId(resourceGroup: string, name: string) {
       return `/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.Web/serverfarms/${name}`;
     },
@@ -299,14 +314,17 @@ export function createAzureArmClient({
     async deleteUserAssignedIdentity(input: {
       resourceGroup: string;
       name: string;
+      authorizeMutation?: () => Promise<void>;
     }) {
+      const authorization = await headers();
+      await input.authorizeMutation?.();
       await requireAzureStatus(
         await fetchImpl(
           resourceUrl(
             userAssignedIdentityPath(input.resourceGroup, input.name),
             MANAGED_IDENTITY_API_VERSION,
           ),
-          { method: "DELETE", headers: await headers() },
+          { method: "DELETE", headers: authorization },
         ),
         [200, 202, 204, 404],
       );
@@ -432,7 +450,10 @@ export function createAzureArmClient({
     async deleteWebApp(input: {
       resourceGroup: string;
       name: string;
+      authorizeMutation?: () => Promise<void>;
     }) {
+      const authorization = await headers();
+      await input.authorizeMutation?.();
       await requireAzureStatus(
         await fetchImpl(
           resourceUrl(
@@ -441,7 +462,7 @@ export function createAzureArmClient({
           ),
           {
             method: "DELETE",
-            headers: await headers(),
+            headers: authorization,
           },
         ),
         [200, 202, 204, 404],
@@ -477,7 +498,10 @@ export function createAzureArmClient({
       resourceGroup: string;
       serverName: string;
       databaseName: string;
+      authorizeMutation?: () => Promise<void>;
     }) {
+      const authorization = await headers();
+      await input.authorizeMutation?.();
       await requireAzureStatus(
         await fetchImpl(
           resourceUrl(
@@ -486,7 +510,7 @@ export function createAzureArmClient({
           ),
           {
             method: "DELETE",
-            headers: await headers(),
+            headers: authorization,
           },
         ),
         [200, 202, 204, 404],
@@ -546,7 +570,9 @@ export function createAzureArmClient({
 
       return { vaultUri: vaultUri.replace(/\/+$/, "") };
     },
-    async deleteKeyVault(input: { resourceGroup: string; name: string }) {
+    async deleteKeyVault(input: { resourceGroup: string; name: string; authorizeMutation?: () => Promise<void> }) {
+      const authorization = await headers();
+      await input.authorizeMutation?.();
       await requireAzureStatus(
         await fetchImpl(
           resourceUrl(
@@ -555,7 +581,7 @@ export function createAzureArmClient({
           ),
           {
             method: "DELETE",
-            headers: await headers(),
+            headers: authorization,
           },
         ),
         [200, 202, 204, 404],

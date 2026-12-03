@@ -6,7 +6,7 @@ describe("cross-instance environment mutation lock", () => {
     const order: string[] = [];
     const queries: Array<{ text: string; values: unknown[] }> = [];
     const tx = {
-      appRequest: {}, appEnvironmentVariable: {},
+      appRequest: { findUnique: vi.fn().mockResolvedValue({ maintenanceLeaseToken: null }) }, appEnvironmentVariable: {},
       $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => { order.push("lock"); queries.push({ text: strings.join("?"), values }); }),
     };
     const transaction = vi.fn(async (execute: (database: unknown) => Promise<unknown>) => {
@@ -22,6 +22,14 @@ describe("cross-instance environment mutation lock", () => {
     const execute = vi.fn();
     const lock = createEnvironmentLock({ $transaction: async (fn: (db: unknown) => Promise<unknown>) => fn({ $executeRaw: async () => { throw new Error("lock unavailable"); } }) } as unknown as EnvironmentLockDatabase);
     await expect(lock("app-1", execute)).rejects.toThrow("lock unavailable");
+    expect(execute).not.toHaveBeenCalled();
+  });
+  it("rejects environment writes while maintenance owns the app", async () => {
+    const execute = vi.fn();
+    const lock = createEnvironmentLock({ $transaction: async (fn: (db: unknown) => Promise<unknown>) => fn({
+      $executeRaw: vi.fn(), appRequest: { findUnique: vi.fn().mockResolvedValue({ maintenanceLeaseToken: "live", maintenanceLeaseExpiresAt: new Date(Date.now() + 60_000) }) },
+    }) } as unknown as EnvironmentLockDatabase);
+    await expect(lock("app-1", execute)).rejects.toMatchObject({ code: "CONFLICT" });
     expect(execute).not.toHaveBeenCalled();
   });
 });

@@ -22,7 +22,7 @@ export async function getMcpIdentitySettings(appId: string) {
   if (!record) throw new Error("MCP resource setup is required.");
   return buildMcpRuntimeSettings(record);
 }
-export async function deleteDefaultMcpIdentity(appId: string) {
+export async function deleteDefaultMcpIdentity(appId: string, authorizeMutation?: () => Promise<void>) {
   const record=await prisma.appMcpConfiguration.findUnique({where:{appRequestId:appId}});
-  if (record) await deleteMcpIdentity(record,{store:createMcpIdentityStore(),graph:client()});
+  if (record) await deleteMcpIdentity(record,{store:createMcpIdentityStore(),graph:client(authorizeMutation)});
 }

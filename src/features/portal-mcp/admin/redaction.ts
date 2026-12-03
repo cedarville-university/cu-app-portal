@@ -1,6 +1,7 @@
 /** Pattern redaction is a safeguard, not a guarantee that arbitrary application logs contain no sensitive data. */
 export function redactDiagnosticText(value: string): string {
   return value
+    .replace(/(["']?x-cu-launch-capability["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)/gi, "$1[redacted]")
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[redacted private key]")
     .replace(/\b(Authorization\s*:\s*)(?:Bearer|Basic)\s+[^\r\n]+/gi, "$1[redacted]")
     .replace(/\b(AccountKey|SharedAccessSignature|Pwd|Password)\s*=\s*(?:"(?:[^"\r\n]|"")*"|'(?:[^'\r\n]|'')*'|[^;\r\n]*)(?:;|$)/gi, "$1=[redacted];")

@@ -247,6 +247,14 @@ describe("publishing setup service", () => {
     expect(deps.arm.putAppSettings).toHaveBeenCalledWith(expect.objectContaining({ name: "original-web", settings: expect.objectContaining({ AUTH_URL: "https://app-campus-dashboard.azurewebsites.net" }) }));
     expect(deps.github.setActionsSecret).toHaveBeenCalledWith(expect.objectContaining({ secretName: "AZURE_WEBAPP_NAME", secretValue: "original-web" }));
   });
+  it.each([[], "bad", 42])("rejects malformed legacy configuration %j before provider access", async submittedConfig => {
+    const deps = createDeps();
+    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...appRequest, submittedConfig } as never);
+    await expect(preflightPublishingSetup("req_123", deps)).rejects.toThrow(/selection|configuration/i);
+    expect(deps.arm.putPostgresDatabase).not.toHaveBeenCalled();
+    expect(deps.arm.putWebApp).not.toHaveBeenCalled();
+  });
+
   it("retains the new database target if later web app repair fails", async () => {
     vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...noFeatureAppRequest,
       submittedConfig: { ...noFeatureAppRequest.submittedConfig, databaseProvider: "postgresql" } } as never);
@@ -1367,6 +1375,7 @@ describe("publishing setup service", () => {
       name: "app-campus-api-req123",
       settings: {
         EXISTING_CUSTOM_SETTING: "keep-me",
+        CU_LAUNCH_APP_ID: "req_123",
         NODE_ENV: "production",
         SCM_DO_BUILD_DURING_DEPLOYMENT: "true",
         ENABLE_ORYX_BUILD: "true",
@@ -1435,6 +1444,7 @@ describe("publishing setup service", () => {
       name: "app-campus-static-site-req123",
       settings: {
         EXISTING_CUSTOM_SETTING: "keep-me",
+        CU_LAUNCH_APP_ID: "req_123",
         NODE_ENV: "production",
         SCM_DO_BUILD_DURING_DEPLOYMENT: "false",
         ENABLE_ORYX_BUILD: "false",
@@ -1514,6 +1524,7 @@ describe("publishing setup service", () => {
       name: "app-campus-dashboard-req123",
       settings: {
         EXISTING_CUSTOM_SETTING: "keep-me",
+        CU_LAUNCH_APP_ID: "req_123",
         NODE_ENV: "production",
         SCM_DO_BUILD_DURING_DEPLOYMENT: "false",
         ENABLE_ORYX_BUILD: "false",

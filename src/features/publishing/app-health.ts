@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { hasActiveMaintenance, maintenanceAvailableWhere } from "@/features/app-operations/state";
 import { recordAuditEvent } from "@/lib/audit";
 import { probeMcpDeployment } from "@/features/mcp-servers/deployment-probe";
 import { verifyPublishedUrl } from "./azure/verify-deployment";
@@ -41,7 +42,7 @@ export async function checkAppHealth(requestId: string, actorUserId?: string, ev
     where: { id: requestId },
     include: { template: true, mcpConfiguration: true, publishAttempts: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1 } },
   });
-  if (!app || !app.azureWebAppName || !["FAILED", "SUCCEEDED"].includes(app.publishStatus)) return "skipped";
+  if (!app || hasActiveMaintenance(app) || !app.azureWebAppName || !["FAILED", "SUCCEEDED"].includes(app.publishStatus)) return "skipped";
   const url = managedHealthUrl(app);
   const checkedAt = new Date();
   let verification: VerificationResult | undefined;
@@ -79,7 +80,7 @@ export async function checkAppHealth(requestId: string, actorUserId?: string, ev
       const latest = await tx.publishAttempt.findFirst({ where: { appRequestId: app.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true, status: true } });
       if ((latest?.id ?? null) !== (attempt?.id ?? null) || (latest?.status ?? null) !== (attempt?.status ?? null)) throw new HealthObservationSuperseded();
       const saved = await tx.appRequest.updateMany({
-        where: { id: app.id, updatedAt: app.updatedAt, publishStatus: app.publishStatus, healthCheckVersion: app.healthCheckVersion, azureWebAppName: app.azureWebAppName, azureDefaultHostName: app.azureDefaultHostName, primaryPublishUrl: app.primaryPublishUrl },
+        where: { id: app.id, ...maintenanceAvailableWhere(), updatedAt: app.updatedAt, publishStatus: app.publishStatus, healthCheckVersion: app.healthCheckVersion, azureWebAppName: app.azureWebAppName, azureDefaultHostName: app.azureDefaultHostName, primaryPublishUrl: app.primaryPublishUrl },
         data: {
           healthCheckVersion: { increment: 1 },
           healthStatus, healthCheckedAt: checkedAt, healthSummary: [healthSummary, reconciliationNote].filter(Boolean).join(" ").slice(0, 1500) || null,

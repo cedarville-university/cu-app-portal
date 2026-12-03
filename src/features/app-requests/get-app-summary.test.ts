@@ -25,6 +25,7 @@ vi.mock("@/lib/db", () => ({
     appRequest: { findFirst: mocks.appRequestFindFirst },
     publishAttempt: { findFirst: mocks.publishAttemptFindFirst },
     user: { findUnique: mocks.userFindUnique },
+    appDatabaseVerification: { findFirst: vi.fn().mockResolvedValue(null) },
   },
 }));
 
@@ -104,6 +105,29 @@ beforeEach(() => {
 });
 
 describe("getAccessibleAppSummary", () => {
+  it("offers scoped refresh when publishing may be stranded", async () => {
+    mocks.appRequestFindFirst.mockResolvedValue(managedApp({ publishStatus: "DEPLOYING", submittedConfig: { databaseProvider: "none" } }));
+    expect(await getAccessibleAppSummary(collaborator, "app-1")).toMatchObject({
+      allowedNextActions: expect.arrayContaining(["refresh_app_status"]),
+      database: { addDatabase: { allowed: false, reason: "PUBLISH_ACTIVE", nextAction: "refresh_app_status" } },
+    });
+  });
+
+  it("exposes safe recorded database readiness and exact addition eligibility", async () => {
+    mocks.appRequestFindFirst.mockResolvedValue(managedApp({
+      submittedConfig: { databaseProvider: "postgresql", privateValue: "never-return" },
+      azureDatabaseName: "campus_forms", publishingSetupStatus: "READY", publishStatus: "SUCCEEDED",
+      azurePostgresServer: "shared-postgres", azureResourceGroup: "rg-apps",
+      publishingSetupCheckedAt: new Date("2026-12-01T12:00:00Z"),
+    }));
+    const summary = await getAccessibleAppSummary(collaborator, "app-1");
+    expect(summary).toMatchObject({ database: { provider: "postgresql", provisioningStatus: "READY",
+      checkedAt: "2026-12-01T12:00:00.000Z", addDatabase: { allowed: true, operation: "NO_OP" } },
+      allowedNextActions: expect.arrayContaining(["add_app_database"]) });
+    expect(JSON.stringify(summary)).not.toContain("never-return");
+    expect(JSON.stringify(summary)).not.toContain("campus_forms");
+  });
+
   it("includes a safe health warning for a published app", async () => {
     const publishWarningSummary = "Published with a warning: the health check path /api/health is missing.";
     mocks.appRequestFindFirst.mockResolvedValue(managedApp({ publishStatus: "SUCCEEDED", publishWarningSummary }));
@@ -138,14 +162,18 @@ describe("getAccessibleAppSummary", () => {
         "repair_publishing_setup",
         "retry_publish",
         "get_publish_status",
+        "refresh_app_status",
+        "add_app_database",
         "open_portal_for_advanced_management",
       ],
     });
     expect(Object.keys(summary).sort()).toEqual([
       "allowedNextActions",
       "appName",
+      "database",
       "generationStatus",
       "id",
+      "integrationFramework",
       "latestAttempt",
       "liveUrl",
       "mcp",

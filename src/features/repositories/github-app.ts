@@ -50,6 +50,7 @@ type RemoveRepositoryCollaboratorInput = {
 type DeleteRepositoryInput = {
   owner: string;
   name: string;
+  authorizeMutation?: () => Promise<void>;
 };
 
 type SetActionsSecretInput = {
@@ -214,6 +215,9 @@ type GitHubWorkflowRunResponse = {
   html_url: string;
   status: string;
   conclusion: string | null;
+  head_sha?: string;
+  head_branch?: string;
+  path?: string;
 };
 
 type GitHubApiError = Error & {
@@ -1039,8 +1043,9 @@ export function createGitHubAppClient({
 
       await requireGitHubStatus(response, [204, 404]);
     },
-    async deleteRepository({ owner, name }: DeleteRepositoryInput) {
+    async deleteRepository({ owner, name, authorizeMutation }: DeleteRepositoryInput) {
       const headers = await withInstallationHeaders();
+      await authorizeMutation?.();
       const response = await fetchImpl(
         `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}`,
         {
@@ -1205,6 +1210,9 @@ export function createGitHubAppClient({
         url: run.html_url,
         status: run.status,
         conclusion: run.conclusion,
+        ...(run.head_sha ? { headSha: run.head_sha } : {}),
+        ...(run.head_branch ? { headBranch: run.head_branch } : {}),
+        ...(run.path ? { path: run.path } : {}),
       };
     },
   };

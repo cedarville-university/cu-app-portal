@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EnabledPortalApiConfig } from "@/features/portal-api/config";
 import { PortalApiError } from "@/features/portal-api/errors";
 import type { PortalActor } from "@/features/portal-api/principal";
+import { PORTAL_TOOL_NAMES } from "@/features/portal-mcp/tool-catalog";
 
 const mocks = vi.hoisted(() => ({
   authenticatePortalApiRequest: vi.fn(),
@@ -353,31 +354,7 @@ describe("portal MCP route authentication", () => {
     };
 
     expect(response.status).toBe(200);
-    expect(frame.result.tools.map(({ name }) => name)).toEqual([
-      "adopt_existing_app",
-      "get_app_import_status",
-      "review_imported_app_login",
-      "prepare_imported_app",
-      "verify_imported_app",
-      "get_my_profile",
-      "set_my_github_username",
-      "list_app_templates",
-      "list_my_apps",
-      "create_app",
-      "get_app",
-      "request_github_access",
-      "publish_app_to_azure",
-      "get_publish_status",
-      "repair_publishing_setup",
-      "add_app_database",
-      "retry_publish",
-      "get_app_environment",
-      "set_app_environment",
-      "admin_list_apps",
-      "admin_debug_app",
-      "admin_find_users",
-      "admin_get_app_logs",
-    ]);
+    expect(frame.result.tools.map(({ name }) => name)).toEqual([...PORTAL_TOOL_NAMES]);
     expect(
       frame.result.tools.find(({ name }) => name === "get_app")?.inputSchema
         .properties?.appId?.maxLength,

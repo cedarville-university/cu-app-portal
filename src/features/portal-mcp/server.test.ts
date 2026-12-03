@@ -12,6 +12,7 @@ import { publishAppToAzureToolInputSchema } from "./tools/publish-app-to-azure";
 import { repairPublishingSetupToolInputSchema } from "./tools/repair-publishing-setup";
 import { requestGitHubAccessToolInputSchema } from "./tools/request-github-access";
 import { retryPublishToolInputSchema } from "./tools/retry-publish";
+import { PORTAL_TOOL_NAMES } from "./tool-catalog";
 import {
   createPortalMcpHandler,
   registerPortalTools,
@@ -28,6 +29,8 @@ const actor: PortalActor = {
 };
 
 const managedApp: PortalAppSummary = {
+  database: { provider: "none", provisioningStatus: "NOT_SELECTED", evidenceSource: "recorded_setup", checkedAt: null,
+    addDatabase: { allowed: true, operation: "PROVISION", reason: null, nextAction: "add_app_database" } },
   id: "app-1",
   appName: "Example app",
   template: { slug: "web-app", name: "Custom Web App" },
@@ -79,6 +82,9 @@ function fakeServer() {
 
 function dependencies(): PortalMcpDependencies {
   return {
+    verifyAppDatabase: vi.fn() as PortalMcpDependencies["verifyAppDatabase"],
+    getAppDiagnostics: vi.fn() as PortalMcpDependencies["getAppDiagnostics"],
+    restartApp: vi.fn() as PortalMcpDependencies["restartApp"],
     getImportLoginGuidance: vi.fn().mockResolvedValue({ required: true, framework: "nextjs", requirements: ["Use a public /login page"], updatePrompt: "Inspect and update the app", reviewInstructions: "Review code and tests before first publish" }),
     reviewImportedAppLogin: vi.fn().mockResolvedValue({ appId: "app-1", status: "REVIEWED", commitSha: "a".repeat(40) }),
     adoptExistingApp: vi.fn(async () => ({ requestId: "app-1" })),
@@ -137,7 +143,9 @@ function dependencies(): PortalMcpDependencies {
     repairPublishingSetupForActor: vi.fn(async () => ({
       status: "READY" as const,
     })),
-    addAppDatabaseForActor: vi.fn(async () => ({ status: "READY" as const })),
+    addAppDatabaseForActor: vi.fn(async () => ({ status: "READY" as const, additionOutcome: "PROVISIONED" as const })),
+    refreshAppStatusForActor: vi.fn().mockResolvedValue({ outcome: "RECONCILED", observedAt: "2026-12-01T12:00:00Z", attemptId: "attempt-1", deploymentDispatched: false }),
+    claimAppStatusRefresh: vi.fn().mockResolvedValue(undefined),
     retryPublishForActor: vi.fn(async () => ({
       attemptId: "attempt-2",
       status: "QUEUED" as const,
@@ -147,6 +155,10 @@ function dependencies(): PortalMcpDependencies {
       await options.claimRateLimit();
       return options.execute();
     }) as PortalMcpDependencies["executeIdempotentMutation"],
+    executeIdempotentMutationWithMetadata: vi.fn(async (options) => {
+      await options.claimRateLimit();
+      return { value: await options.execute(), operation: { id: "op-1", execution: "EXECUTED", completedAt: "2026-12-01T12:00:00Z" } };
+    }) as PortalMcpDependencies["executeIdempotentMutationWithMetadata"],
     claimPortalRateLimit: vi.fn(async () => undefined),
   };
 }
@@ -199,31 +211,7 @@ describe("portal MCP server contract", () => {
   it("registers the approved tools in workflow order", () => {
     const { tools } = registeredPortalTools();
 
-    expect([...tools.keys()]).toEqual([
-      "adopt_existing_app",
-      "get_app_import_status",
-      "review_imported_app_login",
-      "prepare_imported_app",
-      "verify_imported_app",
-      "get_my_profile",
-      "set_my_github_username",
-      "list_app_templates",
-      "list_my_apps",
-      "create_app",
-      "get_app",
-      "request_github_access",
-      "publish_app_to_azure",
-      "get_publish_status",
-      "repair_publishing_setup",
-      "add_app_database",
-      "retry_publish",
-      "get_app_environment",
-      "set_app_environment",
-      "admin_list_apps",
-      "admin_debug_app",
-      "admin_find_users",
-      "admin_get_app_logs",
-    ]);
+    expect([...tools.keys()]).toEqual([...PORTAL_TOOL_NAMES]);
     expect(tools.has("delete_app")).toBe(false);
   });
 

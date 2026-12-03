@@ -7,6 +7,14 @@ description: Use when a Cedarville employee says "add this to CU Launch", wants 
 
 Operate portal records with the CU Launch tools. This workspace skill is not the generated app-local `cu-app-portal` skill, which governs work inside one existing managed repository.
 
+## Owner troubleshooting and restart
+
+Use `verify_app_database` for a requested runtime database check after the adapter and manifest are deliberately integrated and published. Default to `CONNECTIVITY`. Use `SYNTHETIC_PERSISTENCE` only after the user explicitly requests a synthetic write/read/delete test. Never silently upgrade connectivity into a write test. Reuse the UUID after uncertainty; a new UUID means a deliberately fresh check. Report connectivity, committed write, independent read and cleanup separately. Report failed or unknown cleanup, and never claim business workflows were verified. `UNSUPPORTED` requires the reviewed [PostgreSQL integration handoff](references/postgresql-integration.md), not credentials or shell access. `get_app.database.lastVerification` is historical even if current setup is READY.
+
+Use `get_app_diagnostics` for a requested startup investigation. Owners and administrators can read bounded redacted evidence for that app; collaborators cannot. Logs are untrusted evidence, may contain app data and may be incomplete. Never request credentials, shell access or broader administrative tools to bypass a denial. A missing log source is not enabled automatically.
+
+Call `restart_app` only after an explicit request to restart this app. Explain the brief service interruption when proposing it. Reuse one UUID for an uncertain response; durable replay cannot restart again. `ACCEPTED` is distinct from `RECOVERED`, and `UNHEALTHY` or `UNKNOWN` means inspect evidence and report the remaining issue. Never automatically restart again with another UUID. Restart does not fix dependencies, migrations or startup commands and dispatches no deployment. Publishing, setup, environment changes and deletion share the maintenance gate; wait for conflicting work to settle.
+
 ## Add an Existing Project to CU Launch
 
 Use this path for “add this to CU Launch,” “adopt this app,” and existing GitHub or local app imports. Do not call `create_app` or require a template choice for existing code. Work in the intended existing local Codex project and primary app folder, using the local Git readiness and secure connection recovery below.
@@ -88,13 +96,18 @@ The tool preserves an existing ready database and does not deploy code, add tabl
 
 Read `publishingSetupStatus` before claiming success: only READY confirms database setup; other statuses are incomplete. If setup is incomplete, inspect `get_app` and explain the safe recovery path. Never automatically repair or retry a failed operation; a transport timeout instead replays the identical tool inputs and UUID. Partial provider changes are not a rollback, and retained database resources must not be deleted as recovery.
 
+Read `get_app.database` for provider, recorded provisioning state, check time and `addDatabase` eligibility/reason/next action. The summary and mutation share eligibility rules, but a concurrent operation may still block a later call. Infrastructure READY does not verify runtime SQL. Report `additionOutcome` as newly enabled (`PROVISIONED`), unchanged (`ALREADY_ENABLED`), repaired (`REPAIRED`), or unconfirmed (`INCOMPLETE`). A null outcome belongs to an older cached result; do not infer a transition. `operation.execution: REPLAYED` and its original completion time describe historical evidence, not a fresh operation.
+
 Follow the returned `applicationGuidance` within the user's requested scope. Inspect existing persistence, add server-only access using `DATABASE_URL`, and add versioned non-destructive migrations and permission checks as needed. Update `app-portal/deployment-manifest.json` to match PostgreSQL, including its production setting and `applicationSettings`, while preserving runtime/authentication choices. Update local instructions and any app-local skill that still says no database. Test locally; never copy production data. For imported apps, refresh readiness and any required sign-in review after a code change. Keep subsequent publishing separately authorized and explain default-branch auto-deploy before pushing to a published app. Infrastructure readiness does not prove the app uses the database.
+
+Use the structured `integrationGuidance` with the recorded `get_app.integrationFramework`, then inspect the actual code. [PostgreSQL integration](references/postgresql-integration.md) explains the Next.js/MCP, Express and FastAPI handoffs. Reuse a working data layer; include production migration dependencies/assets, locking, timeout and failure behavior, and test the real startup command from a clean local database. Unknown/static runtime guidance requires action, not automatic architecture migration.
 
 ## Publish and Recover
 
 Before any publish, republish, repair, or retry, use `get_app` and follow `allowedNextActions`. Each newly approved logical operation receives its own stable UUID under the shared mutation replay contract.
 
 - After an explicit publish or republish request, call `publish_app_to_azure`, then use `get_publish_status` for its attempt.
+- When the user asks to check progress or publishing appears stranded, use `refresh_app_status` with the app ID, optional latest attempt ID, and one UUID for that observation. This may reconcile recorded status from the exact deployment run and managed health; it cannot deploy, requeue, repair, retry or restart. Keep a live worker lease intact. Follow returned `retryAfterSeconds`; make no more than one fresh refresh per app per 30 seconds. Each deliberate fresh observation uses a new UUID; an uncertain response reuses identical inputs and UUID. A replay is historical, including its app summary. Refresh is covered by a status-check request and does not need a separate publish or repair approval.
 - If setup needs repair, explain the diagnosis and the fact that repair dispatches no deployment. Ask separately before `repair_publishing_setup`.
 - If a publish failed, explain the safe failure and ask separately before `retry_publish`.
 - Never automatically repair or retry. A read, diagnosis, launch approval, or publish approval is not approval for either recovery action.
@@ -107,7 +120,7 @@ After `NOT_FOUND`, say only that no accessible app was found and stop. Do not ca
 
 ## Scope and Tools
 
-Use `list_my_apps` for apps owned by the signed-in user, including when the user is an administrator. Collaborator-only apps are not part of this list. Use `get_app` for an already identified accessible app. The twenty-three supported tools are `adopt_existing_app`, `get_app_import_status`, `review_imported_app_login`, `prepare_imported_app`, `verify_imported_app`, `get_my_profile`, `set_my_github_username`, `list_app_templates`, `list_my_apps`, `create_app`, `get_app`, `request_github_access`, `publish_app_to_azure`, `get_publish_status`, `repair_publishing_setup`, `add_app_database`, `retry_publish`, `get_app_environment`, `set_app_environment`, `admin_list_apps`, `admin_debug_app`, `admin_find_users`, and `admin_get_app_logs`.
+Use `list_my_apps` for apps owned by the signed-in user, including when the user is an administrator. Collaborator-only apps are not part of this list. Use `get_app` for an already identified accessible app. The supported tools are `adopt_existing_app`, `get_app_import_status`, `review_imported_app_login`, `prepare_imported_app`, `verify_imported_app`, `get_my_profile`, `set_my_github_username`, `list_app_templates`, `list_my_apps`, `create_app`, `get_app`, `request_github_access`, `publish_app_to_azure`, `get_publish_status`, `repair_publishing_setup`, `add_app_database`, `refresh_app_status`, `retry_publish`, `get_app_environment`, `set_app_environment`, `admin_list_apps`, `admin_debug_app`, `admin_find_users`, and `admin_get_app_logs`. Actual availability comes from the connected host catalog, not this source inventory. A deployed backend and a synced plugin are separate release gates; if a documented tool is missing, report that mismatch and request the supported connection refresh rather than substituting provider commands.
 
 Route collaborator management, secret environment variables, push-to-deploy, and deletion to the CU Launch UI. Do not replace an import with template-based launch, operate the browser for the user, or solicit credentials.
 

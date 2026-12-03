@@ -1,4 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
+import { hasActiveMaintenance } from "@/features/app-operations/state";
+import { PortalApiError } from "@/features/portal-api/errors";
 
 export type EnvironmentDatabase = Pick<PrismaClient, "appRequest" | "appEnvironmentVariable">;
 type EnvironmentLockTransaction = EnvironmentDatabase & {
@@ -20,6 +22,8 @@ export function createEnvironmentLock(db: EnvironmentLockDatabase): EnvironmentL
     await transaction.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtextextended(${`app-environment:${appId}`}, 0))
     `;
+    const app = await transaction.appRequest.findUnique({ where: { id: appId }, select: { maintenanceLeaseToken: true, maintenanceLeaseExpiresAt: true } });
+    if (app && hasActiveMaintenance(app)) throw new PortalApiError("CONFLICT", "App maintenance is active. Wait before changing settings.");
     return execute(transaction);
   }, { maxWait: 10_000, timeout: 120_000, isolationLevel: "ReadCommitted" });
 }

@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "plugin:verify-release": "node --import tsx scripts/plugins/verify-portal-release.mjs",
     "dev": "next dev",
     "build": "next build",
     "build:repository-import-worker": "tsup --config tsup.repository-import.config.ts",

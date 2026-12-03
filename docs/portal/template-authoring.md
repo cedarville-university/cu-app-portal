@@ -1,5 +1,7 @@
 # CU Launch Template Authoring
 
+PostgreSQL starters include a versioned runtime diagnostics adapter from `templates/shared/diagnostics`. Shared generation adds the route, framework adapter, optional table migration and `diagnostics.database` capability. Preserve one-use capability authorization before SQL and the exact machine route exception; neighbouring routes retain normal auth. Next.js/MCP use their existing Prisma startup migrations. FastAPI connectivity starts enabled, while synthetic persistence requires deliberately applying its supplied SQL migration and enabling the manifest flag. See [runtime verification](runtime-database-verification.md).
+
 The separate `templates/mcp-server/` engine is an advanced, Cedarville-only delegated-bearer starter, catalog ACTIVE after the approved live pilot. Explicit catalog `audience`, `applicationKind`, and `authenticationMode` metadata supersede legacy audience defaults for this engine; do not apply ordinary browser Auth.js overrides to it. See [MCP authoring](mcp-servers.md). Legacy templates retain both audience choices.
 
 Templates are metadata-driven starter packages used by the portal to generate managed GitHub repository contents from a rendered source snapshot.

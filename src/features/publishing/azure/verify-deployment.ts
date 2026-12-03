@@ -3,11 +3,12 @@ import type { VerificationResult } from "../run-publish-attempt";
 type VerifyOptions = {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  strictHealth?: boolean;
 };
 
 export async function verifyPublishedUrl(
   publishUrl: string,
-  { fetchImpl = fetch, timeoutMs = 30_000 }: VerifyOptions = {},
+  { fetchImpl = fetch, timeoutMs = 30_000, strictHealth = false }: VerifyOptions = {},
 ): Promise<VerificationResult> {
   const healthUrl = new URL("/api/health", publishUrl).toString();
   const probe = (url: string) => fetchImpl(url, {
@@ -23,6 +24,12 @@ export async function verifyPublishedUrl(
     if (healthStatus === 200) return { verifiedAt: new Date() };
   } catch {
     // Imported apps may serve their root even without a working health route.
+  }
+
+  // A refresh must not erase contradictory live health evidence with a cached
+  // homepage. Root-only fallback remains available for genuinely absent routes.
+  if (strictHealth && healthStatus !== 404 && healthStatus !== 410) {
+    throw new Error("The app did not pass its public health check.");
   }
 
   let rootStatus: number | undefined;
