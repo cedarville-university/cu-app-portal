@@ -127,6 +127,7 @@ model AppSecurityReview {
   repositoryUrl String
   checkedAt     DateTime
   results       Json
+  findingHistory Json?
   appRequest    AppRequest @relation(fields: [appRequestId], references: [id], onDelete: Cascade)
 }
 
@@ -179,6 +180,7 @@ model AppDependencyReview {
   repository   String
   checkedAt    DateTime
   dependency   Json
+  lastFindingAt DateTime?
   appRequest   AppRequest @relation(fields: [appRequestId], references: [id], onDelete: Cascade)
 
   @@id([appRequestId, repository])
@@ -193,6 +195,7 @@ model NightlyRepositoryScan {
   attempts      Int      @default(0)
   successfulSha String?
   source        Json?
+  lastFindingAt DateTime?
   lastError     String?
 }
 

@@ -31,13 +31,13 @@ export async function saveSecurityReviews(report: ReturnType<typeof inventory>, 
         ...results.checks.filter(c => c.outcome !== "coverage-gap").map(c => c.checkedAt)].filter((d): d is string => !!d);
       const checkedAt = new Date(Math.max(...dates.map(Date.parse)));
       // Bind the write to the current portal registration, including across retries and concurrent imports.
+      // The database preserves the latest receipt and merges older positive observations into its history.
       saved += await prisma.$executeRaw`
         INSERT INTO "AppSecurityReview" ("appRequestId", "repositoryUrl", "checkedAt", "results")
         SELECT "id", "repositoryUrl", ${checkedAt}, ${JSON.stringify(results)}::jsonb FROM "AppRequest"
-        WHERE "id" = ${app.requestId} AND "repositoryUrl" = ${repository} AND "userId" = ${owner}
+        WHERE "id" = ${app.requestId} AND "repositoryUrl" = ${repository} AND "userId" = ${owner} FOR SHARE
         ON CONFLICT ("appRequestId") DO UPDATE SET "repositoryUrl" = EXCLUDED."repositoryUrl",
-          "checkedAt" = EXCLUDED."checkedAt", "results" = EXCLUDED."results"
-        WHERE "AppSecurityReview"."checkedAt" <= EXCLUDED."checkedAt" OR "AppSecurityReview"."repositoryUrl" <> EXCLUDED."repositoryUrl"`;
+          "checkedAt" = EXCLUDED."checkedAt", "results" = EXCLUDED."results"`;
     }
     return saved;
   } finally {

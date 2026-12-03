@@ -1,16 +1,32 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import type { DependencyReview } from "./results";
+import type { DependencyObservation } from "./results";
+
+type RefreshState = {
+  request: { method: "GET" | "POST" } | null;
+  queued: boolean;
+  result: DependencyObservation | null;
+  unavailable: boolean;
+};
 
 export function useGitHubReviewRefresh(appId: string, repository: string | null, autoRefresh: boolean) {
-  const [result, setResult] = useState<DependencyReview | null>(null);
-  const [method, setMethod] = useState<"GET" | "POST" | null>(() => autoRefresh ? "GET" : null);
-  const [unavailable, setUnavailable] = useState(false);
+  const [state, setState] = useState<RefreshState>(() => ({
+    request: autoRefresh ? { method: "GET" } : null, queued: false, result: null, unavailable: false,
+  }));
+  const { request } = state;
 
   useEffect(() => {
-    if (!method || !repository) return;
+    if (!request || !repository) return;
     const controller = new AbortController();
+    function finish(dependency: DependencyObservation | null) {
+      if (controller.signal.aborted) return;
+      setState(previous => {
+        // An update can merge while a manual refresh is in flight. Read again after it finishes.
+        if (previous.queued) return { ...previous, request: { method: "POST" }, queued: false };
+        return { request: null, queued: false, result: dependency ?? previous.result, unavailable: !dependency };
+      });
+    }
     async function loadReview(method: "GET" | "POST") {
       try {
         const response = await fetch(`/api/apps/${encodeURIComponent(appId)}/security-review`, {
@@ -19,25 +35,24 @@ export function useGitHubReviewRefresh(appId: string, repository: string | null,
           signal: controller.signal,
         });
         if (!response.ok) throw new Error("GitHub review unavailable");
-        const current: { repository: string; dependency: DependencyReview } = await response.json();
+        const current: { repository: string; dependency: DependencyObservation } = await response.json();
         if (current.repository !== repository) throw new Error("App repository changed");
-        if (!controller.signal.aborted) setResult(current.dependency);
+        finish(current.dependency);
       } catch {
-        if (!controller.signal.aborted) setUnavailable(true);
-      } finally {
-        if (!controller.signal.aborted) setMethod(null);
+        finish(null);
       }
     }
-    void loadReview(method);
+    void loadReview(request.method);
     return () => controller.abort();
-  }, [appId, repository, method]);
+  }, [appId, repository, request]);
 
   function refresh() {
-    setUnavailable(false);
-    setMethod("POST");
+    setState(previous => previous.request
+      ? { ...previous, queued: true }
+      : { ...previous, request: { method: "POST" }, unavailable: false });
   }
 
-  return { result, loading: Boolean(method), unavailable, refresh };
+  return { result: state.result, loading: Boolean(request), unavailable: state.unavailable, refresh };
 }
 
 export function GitHubRefreshButton({ loading, unavailable, refresh }: {

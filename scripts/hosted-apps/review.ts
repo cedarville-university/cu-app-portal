@@ -1,4 +1,5 @@
 import { securityUpdate } from "../../src/features/security-review/update-types";
+import { expressLoginControl, ruleControls } from "../../src/features/security-review/controls";
 import { z } from "zod";
 import { advisoryMetadata } from "../../src/features/security-review/results";
 import { inventory, repository, timestamp } from "./report";
@@ -13,15 +14,6 @@ const deployment = z.object({
 const receipt = z.object({
   deploymentId: key, resourceId: key, repositoryUrl: repository, revision, evidenceRef: key,
 });
-const ruleControls = {
-  dependency: ["advisory"],
-  secret: ["secret-scan"],
-  access: ["protected-pages", "protected-apis"],
-  data: ["classification", "access-policy", "encryption", "retention"],
-  login: ["branded-login", "server-initiation", "safe-return", "callback", "protected-pages", "protected-apis"],
-  "entra-sign-in": ["live-entra"],
-  "chrome-login": ["live-chrome"],
-} as const;
 const rules = z.enum(["dependency", "secret", "access", "data", "login", "entra-sign-in", "chrome-login"]);
 type Rule = z.infer<typeof rules>;
 const observation = z.object({
@@ -75,7 +67,7 @@ function evaluate(rule: Rule, observations: z.infer<typeof observation>[], appPr
     if (appProfile?.audience !== "entra" || !["nextjs", "express"].includes(appProfile.framework)) return "coverage-gap";
   }
   const controls: string[] = [...ruleControls[rule]];
-  if (rule === "login" && appProfile?.framework === "express") controls.push("csrf-protected-initiation");
+  if (rule === "login" && appProfile?.framework === "express") controls.push(expressLoginControl);
   const verdicts = controls.map(control => observations.map(o => o.controls[control]));
   if (verdicts.some(results => results.includes("fail"))) return "finding";
   return verdicts.every(results => results.includes("pass")) ? "pass" : "coverage-gap";

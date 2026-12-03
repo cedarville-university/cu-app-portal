@@ -40,7 +40,8 @@ function parseUrl(value: string, message: string) {
   return url;
 }
 
-function requirePortalOrigin(value: string) {
+export function getPortalApiOrigin(env: Record<string, string | undefined> = process.env) {
+  const value = requireSetting(env, "PORTAL_APP_URL");
   const message =
     "PORTAL_APP_URL must be the canonical HTTPS portal origin.";
   const url = parseUrl(value, message);
@@ -120,9 +121,7 @@ export function loadPortalApiConfig(
     return { enabled: false };
   }
 
-  const portalOrigin = requirePortalOrigin(
-    requireSetting(env, "PORTAL_APP_URL"),
-  );
+  const portalOrigin = getPortalApiOrigin(env);
   const resourceUrl = requireSetting(env, "PORTAL_MCP_RESOURCE_URL");
   const tenantId = requireSetting(env, "PORTAL_MCP_ENTRA_TENANT_ID");
   const issuer = requireSetting(env, "PORTAL_MCP_ENTRA_ISSUER");

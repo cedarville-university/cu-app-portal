@@ -1,5 +1,7 @@
 # CU Launch
 
+With CU Launch connected, an owner can ask in any Codex chat, “What did the security review find for Campus Planner?” Codex can explain the saved findings by app name or ID and help test requested fixes in the app's local project. [Security findings in the plugin](docs/portal/codex-workspace-plugin.md#read-saved-security-findings)
+
 `verify_app_database` checks an opted-in deployed app's PostgreSQL connection without credentials or shell access. Explicit synthetic persistence commits a diagnostic row, reads it on a separate connection, and reports cleanup separately. Application workflows remain unverified. See [runtime diagnostics integration](docs/portal/runtime-database-verification.md).
 
 Database verification recognizes successful default-branch auto-deployments without an additional portal publish. It inspects the latest managed workflow run's exact commit; an unfinished, failed or unavailable deployment returns an inconclusive result without sending a database probe.

@@ -1,21 +1,19 @@
 import { prisma } from "@/lib/db";
-import { isFreshDependencyReview, reviewResults, type DependencyReview } from "./results";
+import { isFreshDependencyReview, savedDependencyObservation, type DependencyObservation } from "./results";
 import { readDependencyReview } from "./update-service";
 
 type Repository = { owner: string; name: string };
-const refreshing = new Map<string, Promise<DependencyReview>>();
+const refreshing = new Map<string, Promise<DependencyObservation>>();
 
 function dependencyReviewKey(appRequestId: string, repository: string) {
   return { appRequestId, repository: repository.toLowerCase() };
 }
 
-export async function getCachedDependencyReview(appRequestId: string, repository: string) {
-  const saved = await prisma.appDependencyReview.findUnique({
+export function getDependencyReviewRecord(appRequestId: string, repository: string) {
+  return prisma.appDependencyReview.findUnique({
     where: { appRequestId_repository: dependencyReviewKey(appRequestId, repository) },
-    select: { dependency: true },
+    select: { dependency: true, lastFindingAt: true },
   });
-  const parsed = reviewResults.shape.dependency.unwrap().safeParse(saved?.dependency);
-  return parsed.success ? parsed.data : null;
 }
 
 export async function getDependencyReviewTime(appRequestId: string, repository: string) {
@@ -35,7 +33,7 @@ export async function refreshDependencyReview(
   force: boolean,
 ) {
   if (!force) {
-    const saved = await getCachedDependencyReview(appRequestId, repositoryUrl);
+    const saved = savedDependencyObservation(await getDependencyReviewRecord(appRequestId, repositoryUrl));
     if (saved && isFreshDependencyReview(saved, Date.now())) return saved;
   }
 
@@ -51,12 +49,16 @@ export async function refreshDependencyReview(
       const dependency = await readDependencyReview(repository, AbortSignal.any([deadline, controller.signal]));
       deadline.throwIfAborted();
       const checkedAt = new Date(dependency.checkedAt);
-      await prisma.appDependencyReview.upsert({
+      const saved = await prisma.appDependencyReview.upsert({
         where: { appRequestId_repository: identity },
         create: { ...identity, checkedAt, dependency },
         update: { checkedAt, dependency },
+        select: { dependency: true, lastFindingAt: true },
       });
-      return dependency;
+      // Another process may already have stored a later GitHub check.
+      const accepted = savedDependencyObservation(saved);
+      if (!accepted) throw new Error("The saved GitHub review could not be read.");
+      return accepted;
     } catch (error) {
       if (deadline.aborted) throw new DependencyRefreshTimedOut("GitHub review timed out");
       throw error;

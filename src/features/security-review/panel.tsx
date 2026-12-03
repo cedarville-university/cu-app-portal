@@ -1,65 +1,94 @@
 import React from "react";
+import { securityReviewDisposition } from "./disposition";
+import type { SavedSecurityReview } from "./owner-results";
 import { UpdateReview, type UpdateControls } from "./update-review";
 import { CopyFixInstructions } from "./copy-instructions";
 import { ReviewFindings } from "./review-findings";
 import { ReviewFreshness } from "./review-freshness";
-import { fixInstructions, needsAttention, type ReviewResults } from "./results";
+import { fixInstructions, needsAttention } from "./results";
 
-function DependabotHandoff({ appName, repository }: { appName: string; repository: string }) {
+function codexHref(prompt: string) {
+  return `codex://threads/new?${new URLSearchParams({ prompt })}`;
+}
+
+const mergeReviewedHead = [
+  "Immediately before each approved merge, recheck the open PR, its base and head SHA, and the required checks for that exact head.",
+  "Use a merge operation that requires the reviewed SHA, such as gh pr merge --match-head-commit <reviewed SHA>.",
+  "If the head or base has changed, review the new diff, rerun checks and get fresh approval.",
+  "Leave the PR open if the merge cannot enforce that SHA or any required check is pending, failed or unavailable.",
+].join(" ");
+
+function DependabotHandoff({ appName, repository, savedRead }: { appName: string; repository: string; savedRead?: string }) {
   const prompt = [
-    `Handle all open Dependabot pull requests for ${appName} in ${repository} together. Verify the attached project and its Git remote match this repository. Use a separate clean worktree to preserve my existing work.`,
-    "Read every page of open GitHub pull requests in this repository. Verify the Dependabot bot identity, repository, base branch, current head and diff for each. Include version updates and security updates, even those missing from CU Launch. If none are open, report that and stop.",
-    "Group compatible changes by target branch. Reconcile overlapping package and lockfile changes with the project's package manager, including transitive dependencies. Account for every PR and alert. Leave conflicting or unverified fixes open and explain why. Keep unrelated work out of the batch.",
-    "Test the combined result on the current base with the project's tests and build. Report failures or missing coverage. Present one plain-language summary of fixes, blockers, and the exact merge and cleanup plan. Ask once for approval before committing, pushing, merging or closing PRs. Explain any automatic publishing triggered by a merge. Ask before using the CU Launch connector.",
-    "After approval, carry out the agreed plan, respect branch protections and required checks, and verify the merged result on each target branch. Before closing a superseded PR, re-read its current head and confirm every change is covered by the merged code and resolved dependency versions. Link the merged fix when closing it. Leave newly changed, uncovered or blocked PRs open. Only remove clean temporary worktrees and branches created for this task after verifying their work is safely merged.",
+    savedRead,
+    `Handle all open Dependabot pull requests for ${appName} in ${repository} together. Read every page of open GitHub pull requests in this repository. Include version updates and security updates, even those missing from CU Launch. Report any pages you could not read. Only report that none are open after checking the last page.`,
+    "Verify each PR’s Dependabot author, repository, target branch, base and head SHAs, diff and checks. Before local work, verify the project’s Git remote and use a separate clean worktree. Group compatible updates by target branch. Reconcile overlapping changes using the project’s dependency files and package manager. Verify resolved versions, including transitive dependencies. Account for every PR and alert. Leave conflicting or unverified fixes open.",
+    "Test the combined result on the current base using the project’s tests and any applicable build or startup check. Report failures and gaps. Present the exact merge and cleanup plan, including each PR and its reviewed head SHA. Explain whether a push or merge could automatically publish the app. Get my approval before committing, pushing, opening, merging or closing PRs, or publishing. If you create a combined PR, review its final head and checks before asking me to approve its merge.",
+    mergeReviewedHead,
+    "Respect branch protections and verify the merged result on each target branch. Before closing a superseded PR, re-read its current head and confirm every change is covered by the merged code and resolved dependency versions. Link the merged fix when closing it. Leave newly changed, uncovered or blocked PRs open. Only remove clean temporary worktrees and branches created for this task after verifying their work is safely merged.",
     "Refresh GitHub and give me one final summary of merged fixes, closed PRs, completed cleanup and anything still open. Distinguish alerts still awaiting GitHub rechecking from confirmed resolutions.",
-  ].join("\n\n");
+    savedRead && "Read the saved CU Launch review again. Report its resolution message and what still needs verification.",
+  ].filter(Boolean).join("\n\n");
   return <>
     <h4>Handle all updates together</h4>
-    <p>Codex can test the updates together and ask you to approve one plan. After the fixes are merged, it can close the requests they cover.</p>
-    <a className="btn btn--primary-solid" href={`codex://threads/new?${new URLSearchParams({ prompt })}`}>Open in Codex</a>
+    <p>Codex can test the updates together and show you which ones are ready to merge. You approve changes to GitHub. A merge can automatically publish your app.</p>
+    <a className="btn btn--primary-solid" href={codexHref(prompt)}>Open in Codex</a>
     <CopyFixInstructions confirmed={false} instructions={prompt} label="update instructions" secondary />
   </>;
 }
 
-export function SecurityReviewPanel({ appName, repository, review, controls, showDate = true }: {
+export function SecurityReviewPanel({ appName, repository, review, controls, showDate = true, ownerAppId }: {
   controls?: UpdateControls;
   showDate?: boolean;
-  appName: string; repository: string | null; review: { checkedAt: Date; results: ReviewResults } | null;
+  ownerAppId?: string;
+  appName: string; repository: string | null; review: SavedSecurityReview | null;
 }) {
-  if (!review || !repository) return <p className="card">No security scan results are available for this app yet.</p>;
+  const savedRead = ownerAppId
+    ? `Use CU Launch’s get_app_security_review to read the saved security findings for ${appName} (app ID ${ownerAppId}). Follow nextCursor through the last page. If the tool is unavailable, use the findings I supplied or ask me to copy them from App details → Security review.`
+    : undefined;
+  const reviewLink = savedRead && <a className="btn btn--secondary" href={codexHref(
+    `${savedRead} Tell me the saved resolution message, when the checks ran, what needs attention first, and what they could have missed. If no review is saved, say so. Keep this review read-only. Get my approval before editing files, committing or pushing changes, merging updates, or publishing.`
+  )}>Review in Codex</a>;
+  const resolution = securityReviewDisposition(repository ? review : null);
+  if (!review || !repository) return <div className="card"><p>{resolution.message}</p><p>{resolution.detail}</p>{reviewLink}</div>;
   const { results } = review;
-  const action = needsAttention(results);
   const alerts = results.dependency?.alerts ?? [];
-  const hasIssues = alerts.length > 0 || results.checks.some(c => c.outcome === "finding");
   const updates = (results.dependency?.updates ?? []).filter(u => alerts.some(a => u.alerts.includes(a.number)));
   const covered = new Set(updates.flatMap(u => u.alerts));
   const remaining = { ...results, dependency: results.dependency && { ...results.dependency, alerts: alerts.filter(a => !covered.has(a.number)) } };
-  const remainingIssues = Boolean(remaining.dependency?.alerts.length || remaining.checks.some(c => c.outcome === "finding"));
+  const prepareFixes = resolution.state === "OPEN" && Boolean(remaining.dependency?.alerts.length || remaining.checks.some(c => c.outcome === "finding"));
   const partial = results.source?.complete === false;
   return <div className="security-review">
-    {showDate && <ReviewFreshness asOf={Date.now()} scanCheckedAt={results.source?.checkedAt ?? review.checkedAt.toISOString()} />}
+    {showDate && <ReviewFreshness asOf={Date.now()} scanCheckedAt={review.scanCheckedAt ?? results.source?.checkedAt} />}
     <section className="card">
-      <h3>{hasIssues ? "We found security issues in your app" : action ? "A security check needs a closer look" : partial ? "No issues found in the checks that ran" : "The completed checks found no issues"}</h3>
+      <div aria-live="polite" aria-atomic="true">
+        <h3>{resolution.message}</h3>
+        <p>{resolution.detail}</p>
+      </div>
       {partial && <p>Some files could not be checked.</p>}
+      {reviewLink}
       {updates.length > 0 ? <>
-        <DependabotHandoff appName={appName} repository={repository} />
+        <DependabotHandoff appName={appName} repository={repository} savedRead={savedRead} />
         <details>
           <summary>Review individual security updates ({updates.length})</summary>
           {updates.map(update => <UpdateReview key={update.number + update.head} appName={appName} repository={repository} update={update} alerts={alerts} {...controls} />)}
         </details>
       </> : results.dependency && <details>
         <summary>Check for other Dependabot updates</summary>
-        <DependabotHandoff appName={appName} repository={repository} />
+        <DependabotHandoff appName={appName} repository={repository} savedRead={savedRead} />
       </details>}
       {needsAttention(remaining) ? <>
         <p>{updates.length ? "Some findings still need a closer look. Codex can help you with those separately." : alerts.length ? "Some software in your app’s project has known security issues. Ask Codex to check which updates your app needs." :
           "Ask Codex to check the findings against your app’s code."}</p>
         {results.dependency?.updates?.length === 0 && alerts.length > 0 && <p>Dependabot hasn’t linked an open update to these findings yet.</p>}
-        <h4>{updates.length ? "Findings that need your help" : hasIssues ? "How to fix this" : "How to review this"}</h4>
-        <p>Copy the instructions, open the <strong>{appName}</strong> project in Codex, and paste them into a new chat. Codex will explain what it finds and test any changes. You decide whether to publish.</p>
-        <CopyFixInstructions confirmed={remainingIssues} instructions={fixInstructions(appName, repository, remaining)} />
-      </> : !updates.length && <p>You can review what was checked below.</p>}
+        <h4>{updates.length ? "Findings that need your help" : prepareFixes ? "How to fix this" : "How to review this"}</h4>
+        <p>Paste the instructions into the <strong>{appName}</strong> project in Codex. {prepareFixes
+          ? "Codex can prepare and test fixes locally. You decide whether to apply them."
+          : "Codex can check the warnings against the code and explain which ones need a fix."}</p>
+        <CopyFixInstructions confirmed={prepareFixes} instructions={[
+          savedRead, fixInstructions(appName, repository, remaining, prepareFixes), prepareFixes && mergeReviewedHead,
+        ].filter(Boolean).join("\n\n")} />
+      </> : null}
     </section>
     <ReviewFindings results={results} repository={repository} />
   </div>;

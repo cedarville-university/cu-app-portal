@@ -216,10 +216,52 @@ describe("DownloadPage navigation", () => {
   });
   const liveReview = () => Response.json({ repository: review.repositoryUrl, dependency: dependency() });
 
+  it("shows the verified resolution when an owner returns after a GitHub-only finding was cleared", async () => {
+    const checkedAt = new Date().toISOString();
+    vi.mocked(prisma.appDependencyReview.findUnique).mockResolvedValue({
+      appRequestId: "request-123", repository: review.repositoryUrl, checkedAt: new Date(checkedAt), lastFindingAt: new Date(date),
+      dependency: { checkedAt, alerts: [], updates: [] },
+    });
+    await renderPage({}, "security");
+    expect(prisma.appDependencyReview.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      select: { dependency: true, lastFindingAt: true },
+    }));
+    expect(screen.getByRole("heading", { name: "All findings have been addressed" })).toBeVisible();
+    expect(screen.getByText(/future scans are likely to find new security/i)).toBeVisible();
+    expect(screen.queryByText("Last security scan")).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps a paused repository's saved warnings and GitHub timestamp visible without a live request", async () => {
+    vi.stubEnv("DEPENDABOT_REVIEW_REPOSITORIES", "");
+    try {
+      vi.mocked(prisma.appDependencyReview.findUnique).mockResolvedValue({
+        appRequestId: "request-123", repository: review.repositoryUrl, checkedAt: new Date(date), dependency: dependency(date), lastFindingAt: null,
+      });
+      await renderPage({}, "security");
+      expect(screen.getByText("Last GitHub refresh")).toBeVisible();
+      expect(screen.queryByText("Last security scan")).not.toBeInTheDocument();
+      expect(screen.getByText("Review individual security updates (1)")).toBeVisible();
+      const href = screen.getByRole("link", { name: "Review in Codex" }).getAttribute("href");
+      expect(new URL(href!).searchParams.get("prompt")).toContain("Campus Dashboard (app ID request-123)");
+      expect(screen.queryByRole("button", { name: "Refresh from GitHub" })).not.toBeInTheDocument();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([false, true])("reserves the owner-only Codex review link for the app owner (admin=%s)", async isAdmin => {
+    if (isAdmin) vi.mocked(prisma.userRole.findFirst).mockResolvedValue({ role: "ADMIN" } as never);
+    await renderPage({ userId: "another-owner", securityReview: review }, "security");
+    expect(screen.getByRole("heading", { name: "Security review", level: 2 })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Review in Codex" })).not.toBeInTheDocument();
+  });
+
   it("shows cached GitHub results with the refresh timestamp and age without fetching on either section", async () => {
     const checkedAt = new Date(Date.now() - 3 * 60_000).toISOString();
     vi.mocked(prisma.appDependencyReview.findUnique).mockResolvedValue({
-      appRequestId: "request-123", repository: review.repositoryUrl, checkedAt: new Date(checkedAt), dependency: dependency(checkedAt),
+      appRequestId: "request-123", repository: review.repositoryUrl, checkedAt: new Date(checkedAt), dependency: dependency(checkedAt), lastFindingAt: null,
     });
     await renderPage({}, "overview");
     expect(screen.getByRole("link", { name: "Review security details" })).toBeVisible();
@@ -302,6 +344,7 @@ describe("DownloadPage navigation", () => {
 
   it("links to the saved results even when a completed check found no issues", async () => {
     await renderPage({ securityReview: review }, "overview");
+    expect(screen.getByRole("heading", { name: "Security review results are available" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Review security details" })).toHaveAttribute("href", "?section=security");
     expect(readDependencyReview).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
@@ -317,7 +360,7 @@ describe("DownloadPage navigation", () => {
     { ...review, results: { ...emptyResults, checks: [{ rule: "login", component: "app", checkedAt: null, outcome: "coverage-gap" }] } },
   ])("suppresses a mismatched, invalid or gap-only review", async (securityReview) => {
     await renderPage({ securityReview }, "overview");
-    expect(screen.queryByText("You have security details to review")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Security review results are available" })).not.toBeInTheDocument();
     cleanup();
     await renderPage({ securityReview }, "security");
     expect(screen.getByText("No security scan results are available for this app yet.")).toBeVisible();

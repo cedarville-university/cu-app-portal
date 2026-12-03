@@ -85,6 +85,75 @@ describe("CU Launch workspace plugin package", () => {
     }
   });
 
+  describe("packaged security remediation guidance", () => {
+    const workspace = readFileSync(resolve(skillRoot, "SKILL.md"), "utf8");
+    const skillPath = "../cu-launch-security-remediation/SKILL.md";
+    const skill = readFileSync(resolve(skillRoot, skillPath), "utf8");
+
+    it("routes a named or identified app to the owner's saved review from any chat", () => {
+      expect(workspace).toContain(`(${skillPath})`);
+      expect(skill).toContain("name: cu-launch-security-remediation");
+      expect(skill).toMatch(/any Codex chat/i);
+      expect(skill).toMatch(/app ID[^.]*`get_app_security_review` directly/i);
+      expect(skill).toMatch(/app name[^.]*`list_my_apps`/i);
+      expect(skill).toMatch(/more than one[^.]*ask/i);
+      for (const guide of [workspace, skill]) {
+        expect(guide).toMatch(/digest[^.]*several app IDs[^.]*ask which app/i);
+      }
+      expect(skill).toMatch(/NOT_FOUND[^\n]*stop/);
+      expect(skill).toMatch(/CONFLICT[^\n]*first page/);
+      for (const anchor of ["customize-safely", "local-project-and-git-readiness", "github-connection-recovery"]) {
+        expect(skill).toContain(`../cedarville-app-portal-workspace/SKILL.md#${anchor}`);
+      }
+    });
+
+    it("gives separate recovery steps for missing dependency and source observations", () => {
+      expect(skill).toContain("NO_SAVED_REVIEW");
+      expect(skill).toContain("`securityReviewUrl`");
+      expect(skill).toMatch(/canRefreshDependencies[^.]*true[^.]*Refresh from GitHub/i);
+      expect(skill).toMatch(/refresh[^.]*read `get_app_security_review` again/i);
+      expect(skill).toMatch(/nightly Semgrep[^.]*ready managed repositories/i);
+      expect(skill).toContain("`dependency.checkedAt`");
+      expect(skill).toMatch(/totalEntries[^.]*passing checks/i);
+    });
+
+    it("ships the verified resolution handoff in both security review entry points", () => {
+      for (const guide of [workspace, skill]) {
+        expect(guide).toContain("`resolution.state`");
+        expect(guide).toContain("`ADDRESSED`");
+        expect(guide).toContain("`AWAITING_VERIFICATION`");
+        expect(guide).toMatch(/all findings have been addressed/i);
+      }
+    });
+
+    it("checks all open Dependabot PRs including version updates and accounts for combined fixes", () => {
+      expect(skill).toContain("`dependency.updateCount === null`");
+      expect(skill).toMatch(/zero[^.]*linked/i);
+      expect(skill).toContain("gh api --paginate");
+      expect(skill).toContain("version-only");
+      expect(skill).toMatch(/combined[^.]*each original PR/i);
+      expect(skill).toMatch(/pagination fails[^.]*inventory incomplete/i);
+    });
+
+    it("uses the starter's Python manifest and local health check alongside configured checks", () => {
+      expect(skill).toContain("python -m venv");
+      expect(skill).toContain("python -m pip install -r requirements.txt");
+      expect(skill).toContain("python -m pip check");
+      expect(skill).toContain("python -m uvicorn main:app");
+      expect(skill).toContain("http://127.0.0.1:8000/api/health");
+      expect(skill).toMatch(/test and build scripts only when[^.]*configured/i);
+    });
+
+    it("ties authorized merges to a reviewed head and rechecks rebased updates", () => {
+      expect(skill).toContain('gh pr merge "$number" --repo "$repo" --match-head-commit "$reviewed_head"');
+      expect(skill).toMatch(/rebase[^.]*refetch[^.]*review[^.]*retest/i);
+      expect(skill).toContain("branch protections");
+      expect(skill).toMatch(/no CI checks configured[^.]*local checks/i);
+      expect(skill).toContain("deploymentTriggerMode");
+      expect(skill).toMatch(/explicit authorization[^.]*merg/i);
+    });
+  });
+
   it("teaches the approved creation, customization, and recovery boundaries", () => {
     const skill = readFileSync(resolve(skillRoot, "SKILL.md"), "utf8");
 

@@ -19,7 +19,7 @@ vi.mock("@/features/security-review/update-service", async (importOriginal) => (
 }));
 
 const repository = "https://github.com/example/fixture";
-const app = { repositoryUrl: repository, repositoryStatus: "READY", repositoryOwner: "example", repositoryName: "fixture" };
+const app = { userId: "owner", publishStatus: "SUCCEEDED", repositoryUrl: repository, repositoryStatus: "READY", repositoryOwner: "example", repositoryName: "fixture" };
 const dependency = { checkedAt: "2026-11-24T12:00:00Z", alerts: [], updates: [] };
 const requestContext = { params: Promise.resolve({ requestId: "app-123" }) };
 const url = "https://launch.example.org/api/apps/app-123/security-review";
@@ -29,6 +29,9 @@ beforeEach(() => {
   vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("actor");
   vi.mocked(prisma.userRole.findFirst).mockResolvedValue(null);
   vi.mocked(prisma.appDependencyReview.findUnique).mockResolvedValue(null);
+  vi.mocked(prisma.appDependencyReview.upsert).mockResolvedValue({
+    appRequestId: "app-123", repository, checkedAt: new Date(dependency.checkedAt), dependency, lastFindingAt: null,
+  });
 });
 
 afterEach(() => {
@@ -51,10 +54,22 @@ it("uses the details page access rules and does not query GitHub for an inaccess
     where: {
       id: "app-123",
       OR: [{ userId: "actor" }, { collaborators: { some: { userId: "actor" } } }],
-      publishStatus: { in: ["SUCCEEDED", "FAILED"] },
     },
   }));
   expect(readDependencyReview).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["owner", "NOT_STARTED", 200],
+  ["collaborator", "NOT_STARTED", 404],
+  ["collaborator", "SUCCEEDED", 200],
+] as const)("enforces Security review access for a %s on a %s app", async (actor, publishStatus, status) => {
+  vi.mocked(getCurrentUserIdOrNull).mockResolvedValue(actor);
+  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({ ...app, publishStatus } as never);
+  vi.mocked(readDependencyReview).mockResolvedValue(dependency);
+  expect((await POST(new Request(url, { method: "POST" }), requestContext)).status).toBe(status);
+  expect(readDependencyReview).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+  expect(prisma.appDependencyReview.upsert).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
 });
 
 it("returns a private review only for the app's enrolled repository", async () => {
@@ -80,7 +95,7 @@ it("reuses fresh data across requests and lets a manual refresh bypass it", asyn
   vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(app as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
   const recentlyChecked = { ...dependency, checkedAt: new Date().toISOString() };
   vi.mocked(prisma.appDependencyReview.findUnique).mockResolvedValue({
-    appRequestId: "app-123", repository, checkedAt: new Date(recentlyChecked.checkedAt), dependency: recentlyChecked,
+    appRequestId: "app-123", repository, checkedAt: new Date(recentlyChecked.checkedAt), dependency: recentlyChecked, lastFindingAt: null,
   });
   const result = await GET(new Request(url), requestContext);
   expect(await result.json()).toEqual({ repository, dependency: recentlyChecked });
@@ -93,13 +108,27 @@ it("reuses fresh data across requests and lets a manual refresh bypass it", asyn
   expect(prisma.appDependencyReview.upsert).toHaveBeenCalledOnce();
 });
 
+it("returns the database's newer GitHub alert set and last positive time after overlapping refreshes", async () => {
+  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(app as never);
+  const observed = {
+    ...dependency, alerts: [{ number: 3, severity: "high", advisory: "GHSA-example", package: "example", manifest: "package.json" }],
+  };
+  vi.mocked(readDependencyReview).mockResolvedValue(observed);
+  const newer = { ...dependency, checkedAt: "2026-11-25T13:00:00Z" };
+  vi.mocked(prisma.appDependencyReview.upsert).mockResolvedValue({
+    appRequestId: "app-123", repository, dependency: newer, checkedAt: new Date(newer.checkedAt), lastFindingAt: new Date(observed.checkedAt),
+  });
+  const response = await POST(new Request(url, { method: "POST" }), requestContext);
+  expect(await response.json()).toEqual({ repository, dependency: { ...newer, lastFindingAt: new Date(observed.checkedAt).toISOString() } });
+});
+
 it("bounds the whole GitHub lookup and returns a retryable error on timeout", async () => {
   vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(app as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
   const deadline = new AbortController();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
   try {
     vi.mocked(prisma.appDependencyReview.findUnique).mockResolvedValue({
-      appRequestId: "app-123", repository, checkedAt: new Date(dependency.checkedAt), dependency,
+      appRequestId: "app-123", repository, checkedAt: new Date(dependency.checkedAt), dependency, lastFindingAt: null,
     });
     vi.mocked(readDependencyReview).mockImplementationOnce(async (_repo, signal) => {
       deadline.abort(new DOMException("Timed out", "TimeoutError"));

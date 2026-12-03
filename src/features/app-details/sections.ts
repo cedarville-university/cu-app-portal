@@ -1,3 +1,5 @@
+import type { PublishStatus } from "@prisma/client";
+
 export const appDetailsSections = {
   overview: { title: "Overview" },
   security: { title: "Security review" },
@@ -11,6 +13,17 @@ export const appDetailsSections = {
 } satisfies Record<string, { title: string; description?: string }>;
 
 export type AppDetailsSection = keyof typeof appDetailsSections;
+
+// The caller has already established that this actor can access the app.
+export function canOpenAppDetailsSection(
+  section: AppDetailsSection,
+  app: { userId: string; publishStatus: PublishStatus },
+  userId: string,
+  isAdmin: boolean,
+) {
+  return isAdmin || app.publishStatus === "SUCCEEDED" || app.publishStatus === "FAILED"
+    || (section === "security" && app.userId === userId);
+}
 
 export const appDetailsGroups: Array<{ title: string; open: boolean; sections: AppDetailsSection[] }> = [
   { title: "Publishing", open: true, sections: ["deployment", "health"] },

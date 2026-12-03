@@ -1,7 +1,8 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SecurityReviewPanel } from "./panel";
+import { LiveSecurityReview } from "./live-review";
 import type { SecurityUpdate } from "./update-types";
 import type { UpdateControls } from "./update-review";
 
@@ -17,7 +18,7 @@ function show(controls: UpdateControls, overrides?: Partial<SecurityUpdate>) {
   fireEvent.click(screen.getByRole("button", { name: "Review update" }));
   return within(screen.getByRole("article", { name: "Security update 12" }));
 }
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it("reviews one group, applies its pinned revision on explicit click and separates the remaining instructions", async () => {
   const apply = vi.fn().mockResolvedValue({ applied: true, message: "Update applied." });
   const card = show({ apply, automaticPublishing: true, live: true });
@@ -28,6 +29,7 @@ it("reviews one group, applies its pinned revision on explicit click and separat
   expect(prompt).toContain("https://github.com/example/demo");
   expect(prompt).toContain("every page");
   expect(prompt).toContain("Before closing a superseded PR");
+  expect(prompt).not.toContain("get_app_security_review");
   fireEvent.click(screen.getByText("Read the fix instructions"));
   const remaining = screen.getByRole("textbox", { name: "Instructions for Codex" });
   expect((remaining as HTMLTextAreaElement).value).toContain("GHSA-3");
@@ -47,8 +49,66 @@ it("keeps saved checks viewable without offering a live apply", () => {
   expect(card.queryByRole("button", { name: "Apply update" })).toBeNull();
 });
 
-it("offers one identical handoff for multiple updates and keeps individual reviews optional", () => {
-  render(<SecurityReviewPanel appName="Demo" repository="https://github.com/example/demo"
+it("rechecks alerts after applying an update and keeps the prior finding until GitHub confirms it", async () => {
+  const repository = "https://github.com/example/demo";
+  const apply = vi.fn().mockResolvedValue({ applied: true, message: "Update applied." });
+  let finishRefresh!: (value: Response) => void;
+  const fetchReview = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finishRefresh = resolve; }));
+  vi.stubGlobal("fetch", fetchReview);
+  render(<LiveSecurityReview appId="app-1" appName="Demo" repository={repository}
+    applyAction={apply} automaticPublishing={false} asOf={Date.parse(checkedAt)}
+    savedReview={null} cachedDependency={{ checkedAt, alerts: [alert(1)], updates: [update] }} />);
+
+  fireEvent.click(screen.getByText("Review individual security updates (1)"));
+  fireEvent.click(screen.getByRole("button", { name: "Review update" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply update" }));
+  expect(await screen.findByText(/Checking GitHub for current dependency alerts and updates/)).toBeVisible();
+  expect(fetchReview).toHaveBeenCalledWith("/api/apps/app-1/security-review", expect.objectContaining({ method: "POST" }));
+  expect(screen.getByRole("heading", { name: "We found security issues in your app" })).toBeVisible();
+
+  await act(async () => { finishRefresh(new Response(null, { status: 503 })); });
+  expect(screen.getByText(/Live update information from GitHub is unavailable/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "We found security issues in your app" })).toBeVisible();
+  expect(screen.queryByText(/all findings have been addressed/i)).not.toBeInTheDocument();
+
+  fetchReview.mockResolvedValueOnce(Response.json({ repository, dependency: {
+    checkedAt: "2026-11-24T14:05:00Z", lastFindingAt: checkedAt, alerts: [], updates: [],
+  } }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh from GitHub" }));
+  expect(await screen.findByRole("heading", { name: /all findings have been addressed/i })).toBeVisible();
+});
+
+it("starts a new GitHub read when the update completes during a manual refresh", async () => {
+  const repository = "https://github.com/example/demo";
+  let finishApply!: (value: { applied: boolean; message: string }) => void;
+  const apply = () => new Promise<{ applied: boolean; message: string }>(resolve => { finishApply = resolve; });
+  let finishFirstRefresh!: (value: Response) => void;
+  const fetchReview = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finishFirstRefresh = resolve; }))
+    .mockResolvedValueOnce(Response.json({ repository, dependency: {
+      checkedAt: "2026-11-24T14:05:00Z", lastFindingAt: checkedAt, alerts: [alert(3)], updates: [],
+    } }));
+  vi.stubGlobal("fetch", fetchReview);
+  render(<LiveSecurityReview appId="app-1" appName="Demo" repository={repository}
+    applyAction={apply} automaticPublishing={false} asOf={Date.parse(checkedAt)}
+    savedReview={null} cachedDependency={{ checkedAt, alerts: [alert(1)], updates: [update] }} />);
+  fireEvent.click(screen.getByText("Review individual security updates (1)"));
+  fireEvent.click(screen.getByRole("button", { name: "Review update" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply update" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh from GitHub" }));
+  await act(async () => { finishApply({ applied: true, message: "Update applied." }); });
+  await act(async () => { finishFirstRefresh(Response.json({ repository, dependency: {
+    checkedAt: "2026-11-24T14:02:00Z", lastFindingAt: checkedAt, alerts: [], updates: [],
+  } })); });
+
+  expect(fetchReview).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("heading", { name: "We found security issues in your app" })).toBeVisible();
+  expect(screen.queryByText(/all findings have been addressed/i)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Review the findings"));
+  expect(screen.getByText("pkg-3")).toBeVisible();
+});
+
+it("opens and copies the same owner request to check every live update and merge only its approved head", () => {
+  render(<SecurityReviewPanel appName="Demo" repository="https://github.com/example/demo" ownerAppId="app-17"
     review={{ checkedAt: new Date(checkedAt), results: { revision: null, source: null, checks: [], dependency: {
       checkedAt, alerts: [alert(1), alert(2)], updates: [update, { ...update, number: 13 }],
     } } }} />);
@@ -56,5 +116,14 @@ it("offers one identical handoff for multiple updates and keeps individual revie
   const open = screen.getByRole("link", { name: "Open in Codex" });
   fireEvent.click(screen.getByText("Read the update instructions"));
   const instructions = screen.getByRole("textbox", { name: "Update instructions for Codex" });
-  expect(instructions).toHaveValue(new URL(open.getAttribute("href")!).searchParams.get("prompt"));
+  const prompt = new URL(open.getAttribute("href")!).searchParams.get("prompt");
+  expect(instructions).toHaveValue(prompt);
+  expect(prompt).toMatch(/get_app_security_review.*app-17/);
+  expect(prompt).toMatch(/every page of open GitHub pull requests/i);
+  expect(prompt).toMatch(/version updates and security updates/i);
+  expect(prompt).toMatch(/required checks.*for (?:that|the) exact (?:head|SHA)/i);
+  expect(prompt).toMatch(/--match-head-commit|expectedHeadOid|expected.head SHA/i);
+  expect(prompt).toMatch(/head.*chang.*review.*approval/i);
+  expect(prompt).toMatch(/automatically publish|automatic publishing/i);
+  expect(prompt).not.toMatch(/ask before using the CU Launch connector/i);
 });

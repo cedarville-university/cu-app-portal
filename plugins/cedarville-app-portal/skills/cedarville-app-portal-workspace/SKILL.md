@@ -1,11 +1,19 @@
 ---
 name: cedarville-app-portal-workspace
-description: Use when a Cedarville employee says "add this to CU Launch", wants to adopt or import an existing local or GitHub app, launch or operate a CU Launch app, or host an MCP server for a user-owned Plugin Creator plugin.
+description: Use when a Cedarville employee says "add this to CU Launch", wants to adopt or import an existing local or GitHub app, launch or operate a CU Launch app, review its security findings, or host an MCP server for a user-owned Plugin Creator plugin.
 ---
 
 # CU Launch Workspace
 
 Operate portal records with the CU Launch tools. This workspace skill is not the generated app-local `cu-app-portal` skill, which governs work inside one existing managed repository.
+
+## Security review
+
+An owner can ask “What did the security review find for Campus Planner?” from any Codex chat. With an app name, match it in `list_my_apps` and ask which app they mean if several match. With an app ID, read `get_app_security_review` directly. Follow `nextCursor` and explain the dated findings and coverage in plain language. The saved review uses the CU Launch connection alone. If a pasted digest contains several app IDs and the owner hasn’t selected one, ask which app to review before reading any findings. If they explicitly request all the listed apps, read each separately.
+
+Use `resolution.state` when the owner asks whether they have finished. For `ADDRESSED`, tell them “All findings have been addressed,” give the verification time and share the explanation that future reviews are likely to find new issues as the app and its dependencies change. For `AWAITING_VERIFICATION`, give the next check from `resolution.detail`. Describe a local fix or a merged PR as progress until CU Launch verifies the findings.
+
+For missing results, Dependabot updates, Semgrep warnings, or requested fixes, follow the [CU Launch security remediation skill](../cu-launch-security-remediation/SKILL.md). Use the local project and GitHub access steps below when the owner wants to work on the code.
 
 ## Owner troubleshooting and restart
 
@@ -69,7 +77,7 @@ Once actor access is ready, use ordinary local Git over HTTPS. Authentication mu
 
 ### Local project and Git readiness
 
-Confirm this is the intended local Codex project and its primary folder is the app folder; do not work from Quick chat or a standalone task. Do not search unrelated folders. For a new app use a user-approved empty primary folder, clone directly into it, and verify the exact returned managed repository URL and expected branch. For an existing checkout inspect status, history, and remotes first; preserve unfinished work and existing remotes, never force-push or discard changes to synchronize. Stop on a folder or remote mismatch instead of replacing it. Fetch and use fast-forward-only pulls when updating a clean checkout.
+For work that changes project files, confirm this is the intended local Codex project and its primary folder is the app folder. Do not search unrelated folders. For a new app use a user-approved empty primary folder, clone directly into it, and verify the exact returned managed repository URL and expected branch. For an existing checkout inspect status, history, and remotes first. Preserve unfinished work and existing remotes. Use a separate branch or worktree for requested security fixes. Stop on a folder or remote mismatch instead of replacing it. Fetch and use fast-forward-only pulls when updating a clean checkout. Never force-push or discard changes to synchronize.
 
 Run `git --version` before Git or file-changing commands. If Git is missing, do not install or download it yourself. Ask whether they use Windows or macOS: Windows users install Git from **Company Portal**; macOS Git should be installed by Cedarville login scripts, so contact Cedarville IT if it is missing. Have them completely quit and reopen Codex, reopen this local project, and wait until `git --version` succeeds.
 
@@ -120,7 +128,7 @@ After `NOT_FOUND`, say only that no accessible app was found and stop. Do not ca
 
 ## Scope and Tools
 
-Use `list_my_apps` for apps owned by the signed-in user, including when the user is an administrator. Collaborator-only apps are not part of this list. Use `get_app` for an already identified accessible app. The supported tools are `adopt_existing_app`, `get_app_import_status`, `review_imported_app_login`, `prepare_imported_app`, `verify_imported_app`, `get_my_profile`, `set_my_github_username`, `list_app_templates`, `list_my_apps`, `create_app`, `get_app`, `request_github_access`, `publish_app_to_azure`, `get_publish_status`, `repair_publishing_setup`, `add_app_database`, `refresh_app_status`, `retry_publish`, `get_app_environment`, `set_app_environment`, `admin_list_apps`, `admin_debug_app`, `admin_find_users`, and `admin_get_app_logs`. Actual availability comes from the connected host catalog, not this source inventory. A deployed backend and a synced plugin are separate release gates; if a documented tool is missing, report that mismatch and request the supported connection refresh rather than substituting provider commands.
+Use `list_my_apps` for apps owned by the signed-in user, including when the user is an administrator. Collaborator-only apps are not part of this list. Use `get_app` for an already identified accessible app. The supported tools are `adopt_existing_app`, `get_app_import_status`, `review_imported_app_login`, `prepare_imported_app`, `verify_imported_app`, `get_my_profile`, `set_my_github_username`, `list_app_templates`, `list_my_apps`, `create_app`, `get_app`, `get_app_security_review`, `request_github_access`, `publish_app_to_azure`, `get_publish_status`, `repair_publishing_setup`, `add_app_database`, `refresh_app_status`, `get_app_diagnostics`, `restart_app`, `verify_app_database`, `retry_publish`, `get_app_environment`, `set_app_environment`, `admin_list_apps`, `admin_debug_app`, `admin_find_users`, and `admin_get_app_logs`. Use the connected host catalog to determine actual availability. A deployed backend and a synced plugin are separate release gates. If a documented tool is missing, report that mismatch and request the supported connection refresh.
 
 Route collaborator management, secret environment variables, push-to-deploy, and deletion to the CU Launch UI. Do not replace an import with template-based launch, operate the browser for the user, or solicit credentials.
 

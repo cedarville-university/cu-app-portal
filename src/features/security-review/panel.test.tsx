@@ -6,8 +6,8 @@ import type { ReviewResults } from "./results";
 
 const checkedAt = "2026-11-24T11:00:00Z";
 const repository = "https://github.com/example/demo";
-function show(results: Partial<ReviewResults>) {
-  render(<SecurityReviewPanel appName="Demo" repository={repository} review={{
+function show(results: Partial<ReviewResults>, ownerAppId?: string) {
+  render(<SecurityReviewPanel appName="Demo" repository={repository} ownerAppId={ownerAppId} review={{
     checkedAt: new Date(checkedAt),
     results: { revision: "abc123", dependency: null, source: null, checks: [], ...results },
   }} />);
@@ -15,21 +15,75 @@ function show(results: Partial<ReviewResults>) {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("owner security review", () => {
+  it("shows a verified all-clear and sets expectations about future findings", () => {
+    const recheckedAt = "2026-11-25T11:00:00Z";
+    render(<SecurityReviewPanel appName="Demo" repository={repository} review={{
+      checkedAt: new Date(recheckedAt), history: { dependency: checkedAt },
+      results: { revision: null, source: null, checks: [], dependency: { checkedAt: recheckedAt, alerts: [] } },
+    }} />);
+    expect(screen.getByRole("heading", { name: /all findings have been addressed/i })).toBeVisible();
+    expect(screen.getByText(/(future|later|new).*findings|findings.*(future|later)/i)).toBeVisible();
+  });
+
+  it("shows a pending source check when a previously flagged file could not be rechecked", () => {
+    const recheckedAt = "2026-11-25T11:00:00Z";
+    render(<SecurityReviewPanel appName="Demo" repository={repository} review={{
+      checkedAt: new Date(recheckedAt), history: { source: checkedAt }, sourceRecheckPending: true,
+      results: { revision: null, dependency: null, checks: [], source: {
+        mainRevision: "b".repeat(40), checkedAt: recheckedAt, complete: false, scannedFiles: 2, findings: [],
+        coverageWarnings: [{ file: "example.ts", line: 7, kind: "parse" }],
+      } },
+    }} />);
+    expect(screen.getByRole("heading", { name: /awaiting|waiting|verification|recheck|confirm|verif/i })).toBeVisible();
+    expect(screen.queryByText(/all findings have been addressed/i)).not.toBeInTheDocument();
+  });
+
+  it("offers review of the last deployment's finding while the new deployment awaits verification", () => {
+    render(<SecurityReviewPanel appName="Demo" repository={repository} review={{
+      checkedAt: new Date(checkedAt), lastPublishedAt: "2026-11-25T11:00:00Z",
+      results: { revision: "a".repeat(40), dependency: null, source: null, checks: [
+        { rule: "login", component: "application", checkedAt, outcome: "finding", failedControls: ["branded-login"] },
+      ] },
+    }} />);
+    expect(screen.getByRole("heading", { name: "Waiting for a security recheck" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Copy fix instructions" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy review instructions" })).toBeVisible();
+  });
+
+  it.each([true, false])("opens a read-only saved review in Codex even before a checkout (saved = %s)", (hasReview) => {
+    if (hasReview) show({ dependency: { checkedAt, alerts: [] } }, "app-17");
+    else render(<SecurityReviewPanel appName="Demo" repository={null} review={null} ownerAppId="app-17" />);
+    const link = screen.getByRole("link", { name: "Review in Codex" });
+    const prompt = new URL(link.getAttribute("href")!).searchParams.get("prompt");
+    expect(link).toBeVisible();
+    expect(prompt).toContain("get_app_security_review");
+    expect(prompt).toContain("Demo");
+    expect(prompt).toContain("app-17");
+    expect(prompt).toContain("nextCursor");
+    expect(prompt).toMatch(/read.only.*approval.*edit.*commit.*push.*merg.*publish/i);
+    expect(prompt).not.toMatch(/verify the open project|check out the repository/i);
+  });
+
   it("copies project-specific instructions and keeps technical findings collapsed", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    show({ dependency: { checkedAt, alerts: [{ package: "sample", number: 4, advisory: "GHSA-sample", manifest: "app/package.json", severity: "high" }] } });
+    show({ dependency: { checkedAt, alerts: [{ package: "sample", number: 4, advisory: "GHSA-sample", manifest: "app/requirements.txt", severity: "high" }] } }, "app-17");
     expect(screen.getByRole("heading", { name: "We found security issues in your app" })).toBeVisible();
     expect(screen.getByText("Review the findings").closest("details")).not.toHaveAttribute("open");
     fireEvent.click(screen.getByRole("button", { name: "Copy fix instructions" }));
     expect(await screen.findByText(/Copied\. Paste/)).toBeVisible();
     const prompt = writeText.mock.calls[0][0];
-    for (const detail of [repository, "Demo", "abc123", "GHSA-sample", "app/package.json", "Stop for my review"]) expect(prompt).toContain(detail);
+    for (const detail of [repository, "Demo", "app-17", "get_app_security_review", "abc123", "GHSA-sample", "app/requirements.txt", "Stop for my review"]) expect(prompt).toContain(detail);
+    expect(prompt).toMatch(/installed versions/i);
+    expect(prompt).toMatch(/lockfile.*if the project uses one/i);
+    expect(prompt).toMatch(/Python.*import|import.*Python/i);
+    expect(prompt).not.toMatch(/check the lockfile|build the app and repeat/i);
   });
 
   it("distinguishes a source warning and allows manual copying", async () => {
     vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error()) } });
     show({ source: { checkedAt, complete: false, scannedFiles: 3, findings: [{ file: "app.ts", line: 7, rule: "sample-rule", severity: "WARNING" }] } });
+    expect(screen.queryByRole("link", { name: "Review in Codex" })).toBeNull();
     expect(screen.getByRole("heading", { name: "A security check needs a closer look" })).toBeVisible();
     expect(screen.getByText("Some files could not be checked.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Copy review instructions" }));
@@ -37,6 +91,8 @@ describe("owner security review", () => {
     const field = screen.getByRole("textbox", { name: "Instructions for Codex" }) as HTMLTextAreaElement;
     expect(field).toHaveFocus();
     expect(field.value).toContain("sample-rule · app.ts line 7");
+    expect(field.value).not.toContain("get_app_security_review");
+    expect(field.value).toMatch(/approval.*edit/i);
     expect(field.selectionEnd - field.selectionStart).toBe(field.value.length);
   });
   it("groups dependency alerts by advisory, filters severity, and shows the affected files and recorded patch", () => {

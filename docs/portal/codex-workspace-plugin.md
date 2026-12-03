@@ -1,5 +1,28 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## Read saved security findings
+
+With CU Launch connected, an owner can ask in any Codex chat, “What did CU Launch find for Campus Planner, and what should I fix first?” Codex matches the name in `list_my_apps` and asks the owner to choose if several apps match. An app ID can go directly to `get_app_security_review`. Reading the saved review requires only the CU Launch connection. Collaborators, administrators who do not own the app, and callers with an unknown ID receive the same `NOT_FOUND` response.
+
+The tool takes `appId` and an optional `cursor`. Its read returns the registered repository, the relative `securityReviewPath` and absolute `securityReviewUrl`, `canRefreshDependencies`, `deploymentTriggerMode`, and pages of `findings`. Follow `nextCursor` to the end. On `CONFLICT`, discard the earlier pages and restart without a cursor. `totalEntries` includes alerts, linked update PRs, source warnings, coverage gaps and recorded checks, including passing checks.
+
+| Field | How to interpret it |
+| --- | --- |
+| `resolution` | The portal and Codex use the same `message` and `detail`. `state` is `OPEN` while findings are present, `AWAITING_VERIFICATION` while a recheck or adequate coverage is missing, and `ADDRESSED` when later checks have cleared every previously reported finding. `verifiedAt` gives the verification time for `ADDRESSED`. `NO_FINDINGS` describes a clean review without a recorded finding to resolve. `NO_REVIEW` means there is no saved review. |
+| `checkedAt` | Overall saved review timestamp. Each component has its own observation time. Reading the tool leaves those dates intact. |
+| `dependency` | CU Launch selects the newer observation by `dependency.checkedAt` and uses the GitHub cache when times match. Its `evidence` identifies the cache (`cached_github`) or saved scan (`saved_scan`). Saved data for the same app and repository remains readable if live refresh is disabled. A null component means dependency observations are unavailable. |
+| `dependency.updateCount` | Null means the selected observation contains no PR lookup. Zero means it recorded no PRs linked to its open alerts. Each linked PR includes up to 100 `alertNumbers` and its full `alertCount`. An inventory of all open Dependabot PRs requires a paginated live GitHub read that includes version-only PRs. |
+| `source`, `deployedSource`, `reviewedDeploymentRevision` | Use the source scan's own `checkedAt` and coverage. Nightly results identify the scanned commit in `source.mainRevision` and can have incomplete coverage. `reviewedDeploymentRevision` identifies the deployment at the time of the saved review. Its warnings can appear separately in `deployedSource`. |
+| `other_check` entries | Read each check's `checkedAt`, outcome, gap reason, and any recognized `failedControls` identifiers. For example, `branded-login` identifies a failed check for a custom sign-in page. A missing timestamp or a coverage gap leaves that check unverified. |
+
+`NO_SAVED_REVIEW` means no qualifying evidence has been saved. A `SAVED_REVIEW` with zero warnings describes the checks that ran on the recorded scope and revision. For an empty review or missing dependency results, give the owner the returned `securityReviewUrl`. When `canRefreshDependencies` is true, they can select **Refresh from GitHub** there. Reread `get_app_security_review` for the same app after the refresh completes. The button refreshes dependency evidence. The nightly Semgrep job checks ready managed repositories in configured organizations. Check the saved review after the next cycle for missing source results. Unchanged source can keep an earlier scan date. [Nightly repository source scans](hosted-app-scanning-pilot.md#nightly-repository-source-scans)
+
+After a successful **Apply update**, the portal requests current dependency alerts from GitHub. GitHub may take time to process a merge. For a source fix, wait for the nightly scan of `main`. A finding tied to a deployed version also needs a recheck of that deployment. When `resolution.state` reaches `ADDRESSED`, the owner sees “All findings have been addressed,” the verification time and an explanation that future reviews are likely to find new issues.
+
+The remediation skill guides local verification and proposed fixes once requested. It covers secure repository access, checking the app's existing toolchain, and binding an authorized PR merge to the reviewed head. A default-branch push or merge can deploy a published app when push-to-deploy is enabled. [CU Launch security remediation skill](../../plugins/cedarville-app-portal/skills/cu-launch-security-remediation/SKILL.md)
+
+The source package is `1.0.10+codex.20261203`, with MCP server `1.7.0` and catalog revision `2026-12-03.security-review`. At rollout, apply migration `20261203150000_security_finding_history` before deploying the portal and the publishing/recovery worker. The worker uses the shared review logic and email template to send scheduled security digests. Verify authenticated discovery, sync the package and refresh the host. Then verify the tool and both skills in a fresh Codex chat with an owner read and a separate non-owner `NOT_FOUND` check.
+
 ## Owner diagnostics and restart
 
 `verify_app_database` checks runtime connectivity by default. Synthetic committed persistence requires explicit intent and the pre-migrated diagnostics table. It reports connectivity, write, independent read and cleanup separately; application workflows remain unverified. Older code returns UNSUPPORTED with a handoff. No credentials, shell or code deployment are involved. `get_app.database.lastVerification` is historical. See [the protocol and rollout](runtime-database-verification.md).
@@ -122,6 +145,10 @@ The supported tool list is deliberately narrow:
 22. `review_imported_app_login`
 23. `add_app_database`
 24. `refresh_app_status`
+25. `get_app_diagnostics`
+26. `restart_app`
+27. `verify_app_database`
+28. `get_app_security_review`
 
 `request_github_access` accepts only the signed-in actor's GitHub username already saved in CU Launch settings. The portal records the app, actor, and normalized username before asking GitHub to grant access so later collaborator removal can revoke every recorded identity even if the profile changes.
 

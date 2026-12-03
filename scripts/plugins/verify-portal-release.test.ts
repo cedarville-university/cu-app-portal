@@ -81,7 +81,8 @@ describe("portal release catalog verification", () => {
   it("reads the actual local protocol catalog and checks packaged/operator tool coverage", async () => {
     const snapshot = await readLocalReleaseSnapshot();
     expect(snapshot.tools.some((item: { name: string }) => item.name === "refresh_app_status")).toBe(true);
-    expect(snapshot).toMatchObject({ serverInfo: { name: "cedarville-app-portal", version: "1.6.0" }, catalogRevision: "2026-12-01.database-p1" });
+    expect(snapshot.tools.some((item: { name: string }) => item.name === "get_app_security_review")).toBe(true);
+    expect(snapshot).toMatchObject({ serverInfo: { name: "cedarville-app-portal", version: "1.7.0" }, catalogRevision: "2026-12-03.security-review" });
     expect(catalogDigest(snapshot.tools)).toMatch(/^[a-f0-9]{64}$/);
   });
 });

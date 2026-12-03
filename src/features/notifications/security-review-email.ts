@@ -1,6 +1,6 @@
 import { appDetailsSectionHref } from "@/features/app-details/sections";
 import { parseGitHubRepositoryUrl } from "@/features/repository-imports/repo-url";
-import { checkNames, type ReviewResults } from "@/features/security-review/results";
+import { checkNames, hasSecurityFindings, type ReviewResults } from "@/features/security-review/results";
 import { renderNotificationEmail } from "./templates";
 
 export type SecurityReviewDigestApp = {
@@ -8,7 +8,9 @@ export type SecurityReviewDigestApp = {
   name: string;
   repository: string;
   checkedAt: Date;
+  lastPublishedAt?: string;
   results: ReviewResults;
+  dependencyRecheck?: "unavailable" | "failed" | "pending";
 };
 
 export function isCritical(finding: { severity: string }) {
@@ -26,6 +28,18 @@ const checkActions: Record<string, string> = {
 };
 
 const reviewDate = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
+const githubNextStep = {
+  unavailable: "Automatic rechecks are unavailable for this app. Check the repository’s GitHub security alerts to see which updates are still needed.",
+  failed: "CU Launch could not recheck GitHub for this email. Open Security review and select Refresh from GitHub to see which updates are still needed.",
+  pending: "Open Security review and select Refresh from GitHub to see the current software alerts.",
+};
+
+function deploymentRecheck(observed: string | null, lastPublishedAt?: string) {
+  const next = "Ask CU Launch to rerun the deployment review on the published fix.";
+  if (!lastPublishedAt || (observed && Date.parse(observed) >= Date.parse(lastPublishedAt))) return next;
+  const published = reviewDate.format(new Date(lastPublishedAt));
+  return `CU Launch recorded ${observed ? "a newer" : "a"} publish on ${published}. ${next}`;
+}
 
 function countFindings(findings: { severity: string }[], singular: string, plural: string) {
   const count = findings.length;
@@ -50,8 +64,13 @@ export function renderSecurityReviewEmail(
     [results.dependency?.alerts, results.source?.findings, results.deployedSource?.findings]
       .some((findings) => findings?.some(isCritical)),
   );
+  const onlyHistoricalAlerts = apps.every(({ dependencyRecheck, results }) =>
+    dependencyRecheck && !hasSecurityFindings({ ...results, dependency: null }));
+  const findingSummary = onlyHistoricalAlerts
+    ? "A previous security check flagged software concerns. A fresh GitHub check is needed to confirm which are still open."
+    : "A routine security check found potential vulnerabilities" + (critical ? "." : " to review.");
   const base = portalUrl.replace(/\/$/, "");
-  const rows = apps.flatMap(({ id, name, repository, checkedAt, results }) => {
+  const rows = apps.flatMap(({ id, name, repository, checkedAt, lastPublishedAt, results, dependencyRecheck }) => {
     const reviewHref = `${base}/download/${encodeURIComponent(id)}${appDetailsSectionHref("security")}`;
     const repositoryHref = githubRepositoryUrl(repository);
     const findings = [{
@@ -66,54 +85,69 @@ export function renderSecurityReviewEmail(
       value: repositoryHref,
       href: repositoryHref,
     }] : []), {
-      label: "Last checked",
+      label: "Most recent saved check",
       value: reviewDate.format(checkedAt),
     }];
-    const alerts = results.dependency?.alerts ?? [];
-    if (alerts.length) {
+    const dependency = results.dependency;
+    if (dependencyRecheck === "pending") {
+      findings.push({ label: "GitHub check pending", value: githubNextStep.pending });
+    } else if (dependency?.alerts.length) {
+      const alerts = dependency.alerts;
       const packages = [...new Set([...alerts.filter(isCritical), ...alerts]
         .map(({ package: name, patchedVersion }) => patchedVersion ? `${name} (update to ${patchedVersion})` : name))].slice(0, 3);
+      const observed = reviewDate.format(new Date(dependency.checkedAt));
+      const nextStep = dependencyRecheck ? githubNextStep[dependencyRecheck] : "Open Security review for update details.";
       findings.push({
-        label: countFindings(alerts, "software concern", "software concerns"),
-        value: `Start with ${packages.join(", ")}. Open Security review to see which updates are still needed and get help applying them.`,
+        label: `${dependencyRecheck ? "Previously reported · " : ""}${countFindings(alerts, "software concern", "software concerns")}`,
+        value: `GitHub reported ${packages.join(", ")} on ${observed}. ${nextStep}`,
       });
     }
-    for (const [label, source] of [["App code", results.source], ["Live app code", results.deployedSource]] as const) {
+    const sourceLabel = !results.source?.mainRevision && results.revision ? "Last reviewed deployment" : "App code";
+    for (const [label, source] of [[sourceLabel, results.source], ["Last reviewed deployment", results.deployedSource]] as const) {
       if (!source?.findings.length) continue;
+      const observed = reviewDate.format(new Date(source.checkedAt));
+      const revision = source.mainRevision ?? results.revision;
+      const version = revision ? ` at commit ${revision.slice(0, 8)}` : "";
+      const nextStep = label === "Last reviewed deployment"
+        ? deploymentRecheck(source.checkedAt, lastPublishedAt)
+        : "After your fix reaches GitHub, compare its commit with the next complete scan in Security review.";
       findings.push({
         label: `${label} · ${countFindings(source.findings, "concern", "concerns")}`,
-        value: "Check whether this applies to the version of your app that people use, then follow the suggested fix in Security review.",
+        value: `The ${source.complete ? "scan" : "partial scan"} reported this on ${observed}${version}. ${nextStep}`,
       });
     }
-    const checks = new Set(results.checks.filter((check) => check.outcome === "finding").map((check) => check.rule));
-    for (const rule of checks) {
+    const shown = new Set<string>();
+    for (const { rule, outcome, checkedAt: observed } of results.checks) {
+      if (outcome !== "finding") continue;
+      const evidence = observed ? `The deployment review recorded this on ${reviewDate.format(new Date(observed))}.`
+        : "The date of the original deployment check is unknown.";
+      if (shown.has(rule + evidence)) continue;
+      shown.add(rule + evidence);
       findings.push({
         label: checkNames[rule] ?? "Other security concern",
-        value: checkActions[rule] ?? "Open Security review to see what the check found and how to fix it.",
+        value: `${evidence} ${checkActions[rule] ?? "Open Security review for details."} ${deploymentRecheck(observed, lastPublishedAt)}`,
       });
     }
     return findings;
   });
   return renderNotificationEmail({ portalUrl, recipientDisplayName }, {
     subject: "Please review your CU Launch security check",
-    headline: critical
-      ? "A routine security check found potential vulnerabilities. Please start with anything marked critical."
-      : "A routine security check found potential vulnerabilities to review.",
-    detail: "We’re sharing this early to help keep your apps and CU Launch secure. Most fixes are small and straightforward, like updating software your app uses.",
+    headline: findingSummary + (critical ? " Please start with anything marked critical." : ""),
+    detail: onlyHistoricalAlerts ? undefined : "We’re sharing this early to help keep your apps and CU Launch secure. Most fixes are small and straightforward, like updating software your app uses.",
     sections: [
       {
         heading: "What to do",
         paragraphs: [
-          "Open the Security review link for your app to see the suggested fixes. Sign in with your Cedarville account if prompted.",
-          "To get help, open your app’s project in Codex and paste this entire email into a new chat. If you see more than one app below, tell Codex which app to start with.",
+          apps.length > 1
+            ? "Choose one app and paste its request below into a new Codex chat. If you paste this entire email, tell Codex which app to review. You can start before opening an app project."
+            : "Paste the request below into a new Codex chat. You can start before opening your app’s project.",
+          "If Codex cannot read the saved review or you prefer to review it yourself, open your app’s Security review link. Sign in with your Cedarville account if prompted. You can copy findings from that page into the chat.",
         ],
       },
       {
         heading: "Instructions for Codex",
-        paragraphs: [
-          "Check that the open project matches the GitHub repository listed for my app before editing. Open its Security review link in my signed-in browser. Read the latest findings and use the available copyable review, fix, or update instructions. If the review is unavailable, check what you can from the email summary and repository, then ask me for any missing review details. Ask for my permission and wait for approval before using the CU Launch connector.",
-          "Confirm what still applies, make the suggested fixes locally, and run the relevant tests while preserving my existing work. Tell me what you changed, what you tested, and what still needs attention. Ask for my approval before committing, pushing, merging, or publishing.",
-        ],
+        paragraphs: apps.map(({ id, name }) =>
+          `Use CU Launch to read the saved security review for my app ${name} (app ID ${id}). Tell me when the checks ran, what I should address first, and what the checks could have missed. Keep this review read-only. Get my approval before editing files, committing or pushing changes, merging updates, or publishing.`),
       },
     ],
     rows,

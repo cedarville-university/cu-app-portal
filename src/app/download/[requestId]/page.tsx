@@ -1,5 +1,7 @@
 import { AppHealthPanel } from "@/features/app-details/app-health-panel";
-import { getAppDetailsFields, getAppDetailsHeader, getAppSecurityData, securityReviewFields } from "@/features/app-details/data";
+import { getAppDetailsFields, getAppDetailsHeader } from "@/features/app-details/data";
+import { getAppSecurityData, securityReviewFields } from "@/features/security-review/saved-data";
+import { withDependencyReview } from "@/features/security-review/owner-results";
 import { savedImportedFeatures } from "@/features/repository-imports/features";
 import React from "react";
 import Link from "next/link";
@@ -41,11 +43,12 @@ import { CollaborationInvitePanel } from "@/features/collaboration-invites/invit
 import { EnvVarsPanel } from "@/features/env-vars/env-vars-panel";
 import { AppReadinessChecklist } from "@/features/app-details/app-readiness-checklist";
 import { AppDetailsSectionLayout } from "@/features/app-details/section-layout";
-import { appDetailsSectionHref, getAppDetailsSection } from "@/features/app-details/sections";
+import { appDetailsSectionHref, canOpenAppDetailsSection, getAppDetailsSection } from "@/features/app-details/sections";
 import { McpConnectionCard } from "@/features/app-details/mcp-connection-card";
 import { buildMcpConnectionSummary } from "@/features/mcp-servers/connection-summary";
 import { SecurityReviewPanel } from "@/features/security-review/panel";
 import { LiveSecurityReview } from "@/features/security-review/live-review";
+import { ReviewFreshness } from "@/features/security-review/review-freshness";
 import { applySecurityUpdate } from "@/features/security-review/update-action";
 import { OverviewSecurityNotice } from "@/features/security-review/overview-notice";
 import { LoginUpdateNotice } from "@/features/app-details/login-update-notice";
@@ -982,8 +985,7 @@ export default async function DownloadPage({
   const { app, where, userId, isAdmin } = details;
   const publishFailed = app.publishStatus === "FAILED";
   const section = getAppDetailsSection(query?.section, publishFailed);
-  const ownerSecurityReview = section === "security" && app.userId === userId;
-  if (app.publishStatus !== "SUCCEEDED" && !publishFailed && !isAdmin && !ownerSecurityReview) {
+  if (!canOpenAppDetailsSection(section, app, userId, isAdmin)) {
     redirect(`/onboarding/${app.id}`);
   }
 
@@ -1518,10 +1520,12 @@ export default async function DownloadPage({
     case "security": {
       const appRequest = await readSection({ ...securityReviewFields, deploymentTriggerMode: true });
       const { canRefresh, dependency, savedReview } = await getAppSecurityData(appRequest, "security");
+      const ownerAppId = app.userId === userId ? app.id : undefined;
       content = appRequest.repositoryUrl && canRefresh ? (
         <LiveSecurityReview
           key={`${app.id}:${appRequest.repositoryUrl}`}
           appId={app.id}
+          ownerAppId={ownerAppId}
           appName={app.appName}
           repository={appRequest.repositoryUrl}
           savedReview={savedReview}
@@ -1531,7 +1535,12 @@ export default async function DownloadPage({
           applyAction={canDeleteAppRequest ? applySecurityUpdate.bind(null, app.id) : undefined}
         />
       ) : (
-        <SecurityReviewPanel appName={app.appName} repository={appRequest.repositoryUrl} review={savedReview} />
+        <>
+          <ReviewFreshness asOf={Date.now()} githubCheckedAt={dependency?.checkedAt}
+            scanCheckedAt={savedReview?.scanCheckedAt} />
+          <SecurityReviewPanel ownerAppId={ownerAppId} appName={app.appName} repository={appRequest.repositoryUrl}
+            review={withDependencyReview(savedReview, dependency)} showDate={false} />
+        </>
       );
       break;
     }
@@ -1572,7 +1581,7 @@ export default async function DownloadPage({
               repository={canRefresh ? appRequest.repositoryUrl : null}
               asOf={Date.now()}
               githubCheckedAt={githubCheckedAt}
-              scanCheckedAt={savedReview?.results.source?.checkedAt ?? savedReview?.checkedAt.toISOString()}
+              scanCheckedAt={savedReview?.scanCheckedAt}
             />
           )}
           <AppReadinessChecklist

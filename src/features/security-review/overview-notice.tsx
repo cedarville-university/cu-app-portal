@@ -18,10 +18,10 @@ export function OverviewSecurityNotice({ appId, repository, githubCheckedAt, sca
   const hasResults = Boolean(lastRefresh || scanCheckedAt);
   return (
     <section className="card security-review__notice" aria-labelledby="security-notice">
-      <h3 id="security-notice">{hasResults ? "You have security details to review" : "Security review is available"}</h3>
+      <h3 id="security-notice">{hasResults ? "Security review results are available" : "Security review is available"}</h3>
       <ReviewFreshness
         asOf={Math.max(asOf, lastRefresh ? Date.parse(lastRefresh) : 0)}
-        githubCheckedAt={repository ? lastRefresh : undefined}
+        githubCheckedAt={lastRefresh ?? (repository ? null : undefined)}
         scanCheckedAt={scanCheckedAt}
       />
       <div className="security-review__actions">
