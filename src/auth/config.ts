@@ -2,7 +2,7 @@ import type { NextAuthConfig } from "next-auth";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import { isE2EAuthBypassEnabled } from "@/auth/e2e-bypass";
 import { recordAuditEvent } from "@/lib/audit";
-import { z } from "zod";
+import { z } from "zod/v3";
 
 const authEnvSchema = z.object({
   AUTH_MICROSOFT_ENTRA_ID_ID: z.string().min(1),

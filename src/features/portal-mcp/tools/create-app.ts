@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { createAppSchema } from "@/features/create-app/validation";
 import { getTemplatePolicy } from "@/features/templates/policy";
 import { PortalApiError } from "@/features/portal-api/errors";

@@ -1,4 +1,4 @@
-import { z, type ZodTypeAny } from "zod";
+import { z, type ZodTypeAny } from "zod/v3";
 import { PortalApiError } from "@/features/portal-api/errors";
 const id = z.string().trim().min(1).max(128);
 const page = {

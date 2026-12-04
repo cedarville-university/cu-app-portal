@@ -1,3 +1,4 @@
+import type { AppRequest, Prisma, PublishAttempt } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { prisma } from "@/lib/db";
@@ -5,6 +6,12 @@ import { recordAuditEvent } from "@/lib/audit";
 import { loadAzurePublishConfig } from "./azure/config";
 import { runPublishAttempt } from "./run-publish-attempt";
 import { persistPublishProgress } from "./worker-lease";
+
+type PublishAttemptFixture = Pick<PublishAttempt, "id" | "appRequestId"> &
+  Partial<PublishAttempt> & { appRequest: Pick<AppRequest, "id"> & Partial<AppRequest> };
+const findPublishAttempt = vi.hoisted(() =>
+  vi.fn<(args: Prisma.PublishAttemptFindUniqueArgs) => Promise<PublishAttemptFixture | null>>(),
+);
 
 vi.mock("./worker-lease", () => ({
   persistPublishProgress: vi.fn().mockResolvedValue(undefined),
@@ -22,7 +29,7 @@ vi.mock("@/features/notifications/safe-notify", () => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     publishAttempt: {
-      findUnique: vi.fn(),
+      findUnique: findPublishAttempt,
       update: vi.fn(),
     },
     appRequest: {
@@ -46,7 +53,7 @@ describe("runPublishAttempt", () => {
   beforeEach(() => {
     consoleInfo.mockClear();
     consoleError.mockClear();
-    vi.mocked(prisma.publishAttempt.findUnique).mockReset();
+    findPublishAttempt.mockReset();
     vi.mocked(prisma.publishAttempt.update).mockReset();
     vi.mocked(prisma.appRequest.update).mockReset();
     vi.mocked(recordAuditEvent).mockReset();
@@ -56,7 +63,7 @@ describe("runPublishAttempt", () => {
   });
 
   it("leaves an uncertain dispatch active for recovery instead of making it retryable", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({ id: "attempt-123", appRequestId: "request-123", appRequest: { id: "request-123" } } as never);
+    findPublishAttempt.mockResolvedValue({ id: "attempt-123", appRequestId: "request-123", appRequest: { id: "request-123" } });
     const claim = { attemptId: "attempt-123", token: "worker" };
     await expect(runPublishAttempt("attempt-123", {
       provisionInfrastructure: vi.fn().mockResolvedValue({}),
@@ -71,7 +78,7 @@ describe("runPublishAttempt", () => {
   });
 
   it("saves an identified workflow before the runtime can be interrupted", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({ id: "attempt-123", appRequestId: "request-123", appRequest: { id: "request-123" } } as never);
+    findPublishAttempt.mockResolvedValue({ id: "attempt-123", appRequestId: "request-123", appRequest: { id: "request-123" } });
     const claim = { attemptId: "attempt-123", token: "worker" };
     await expect(runPublishAttempt("attempt-123", {
       provisionInfrastructure: vi.fn().mockResolvedValue({}),
@@ -86,13 +93,13 @@ describe("runPublishAttempt", () => {
   });
 
   it("moves a queued publish attempt through provisioning, deploy, and success", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-123",
       appRequestId: "request-123",
       appRequest: {
         id: "request-123",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
 
     await runPublishAttempt("attempt-123", {
       provisionInfrastructure: vi.fn().mockResolvedValue({
@@ -146,9 +153,9 @@ describe("runPublishAttempt", () => {
   });
 
   it("persists a verification warning while marking the app published", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-123", appRequestId: "request-123", appRequest: { id: "request-123" },
-    } as never);
+    });
     const warningSummary = "Published with a warning: /api/health is missing. The root path returned HTTP 200.";
     await runPublishAttempt("attempt-123", {
       provisionInfrastructure: vi.fn().mockResolvedValue({}),
@@ -162,14 +169,14 @@ describe("runPublishAttempt", () => {
   });
 
   it("stores durable azure target and workflow metadata when publishing succeeds", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-123",
       appRequestId: "request-123",
       appRequest: {
         id: "request-123",
         azureWebAppName: "app-campus-dashboard-clx9abc1",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
 
     await runPublishAttempt("attempt-123", {
       provisionInfrastructure: vi.fn().mockResolvedValue({
@@ -230,13 +237,13 @@ describe("runPublishAttempt", () => {
   });
 
   it("logs publish worker task lifecycle details", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-123",
       appRequestId: "request-123",
       appRequest: {
         id: "request-123",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
 
     await runPublishAttempt("attempt-123", {
       provisionInfrastructure: vi.fn().mockResolvedValue({
@@ -326,13 +333,13 @@ describe("runPublishAttempt", () => {
   });
 
   it("classifies setup failures before deployment dispatch", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-456",
       appRequestId: "request-456",
       appRequest: {
         id: "request-456",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
     const deployRepository = vi.fn();
 
     await expect(
@@ -387,13 +394,13 @@ describe("runPublishAttempt", () => {
     const graph403 = new Error(
       'Microsoft Graph request failed: 403 {"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges to complete the operation.","innerError":{"request-id":"graph-request-123"}}}',
     );
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-blocked",
       appRequestId: "request-blocked",
       appRequest: {
         id: "request-blocked",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
 
     await expect(
       runPublishAttempt("attempt-blocked", {
@@ -427,13 +434,13 @@ describe("runPublishAttempt", () => {
   });
 
   it("classifies deployRepository failures before the dispatch hook runs", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-654",
       appRequestId: "request-654",
       appRequest: {
         id: "request-654",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
 
     await expect(
       runPublishAttempt("attempt-654", {
@@ -472,13 +479,13 @@ describe("runPublishAttempt", () => {
   });
 
   it("uses deploy setup step context when classifying pre-dispatch Graph failures", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-655",
       appRequestId: "request-655",
       appRequest: {
         id: "request-655",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
     const graph403 = new Error(
       'Microsoft Graph request failed: 403 {"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges to complete the operation.","innerError":{"request-id":"graph-request-456"}}}',
     );
@@ -524,13 +531,13 @@ describe("runPublishAttempt", () => {
   });
 
   it("does not classify failures after deployment dispatch", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-789",
       appRequestId: "request-789",
       appRequest: {
         id: "request-789",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
 
     await expect(
       runPublishAttempt("attempt-789", {
@@ -579,13 +586,13 @@ describe("runPublishAttempt", () => {
   });
 
   it("does not classify deployRepository failures after the dispatch hook runs", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-987",
       appRequestId: "request-987",
       appRequest: {
         id: "request-987",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
 
     await expect(
       runPublishAttempt("attempt-987", {
@@ -625,13 +632,13 @@ describe("runPublishAttempt", () => {
   });
 
   it("marks the attempt and request failed when default runtime construction throws", async () => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-123",
       appRequestId: "request-123",
       appRequest: {
         id: "request-123",
       },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
     vi.mocked(loadAzurePublishConfig).mockImplementation(() => {
       throw new Error("missing azure config");
     });
@@ -684,11 +691,11 @@ describe("runPublishAttempt", () => {
     ["access denial", new Error("App request not found.")],
     ["access read error", new Error("database access sentinel")],
   ])("settles a queued attempt when final %s prevents provider work", async (_label, accessError) => {
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-auth",
       appRequestId: "request-auth",
       appRequest: { id: "request-auth" },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
     const provisionInfrastructure = vi.fn();
 
     const result = await runPublishAttempt(
@@ -727,11 +734,11 @@ describe("runPublishAttempt", () => {
 
   it("never exposes raw provider details in logs, persistence, audit, or returned errors", async () => {
     const sentinel = "SENTINEL_PROVIDER_SECRET";
-    vi.mocked(prisma.publishAttempt.findUnique).mockResolvedValue({
+    findPublishAttempt.mockResolvedValue({
       id: "attempt-safe",
       appRequestId: "request-safe",
       appRequest: { id: "request-safe" },
-    } as Awaited<ReturnType<typeof prisma.publishAttempt.findUnique>>);
+    });
 
     const result = await runPublishAttempt("attempt-safe", {
       provisionInfrastructure: vi

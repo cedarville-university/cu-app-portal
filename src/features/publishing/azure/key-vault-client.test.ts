@@ -106,7 +106,7 @@ describe("createKeyVaultClient", () => {
 
   it("sets a secret value", async () => {
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValue(json({ value: "s3cret" }));
     const client = createKeyVaultClient({
       vaultUri: "https://kv-campus-dashb-clx9abc1.vault.azure.net/",
@@ -128,7 +128,7 @@ describe("createKeyVaultClient", () => {
 
   it("does not expose provider response bodies on failure", async () => {
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValue(text("credential-from-provider", { status: 403 }));
     const client = createKeyVaultClient({
       vaultUri: "https://kv-campus-dashb-clx9abc1.vault.azure.net",
@@ -143,7 +143,7 @@ describe("createKeyVaultClient", () => {
 
   it("deletes a secret and tolerates a missing secret", async () => {
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(json({ deletedDate: 1 }))
       .mockResolvedValueOnce(text("not found", { status: 404 }));
     const client = createKeyVaultClient({

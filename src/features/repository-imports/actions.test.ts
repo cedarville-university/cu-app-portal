@@ -1,3 +1,4 @@
+import type { AppRequest, RepositoryImport } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
 import { resolveCurrentUserId } from "@/features/app-requests/current-user";
@@ -27,6 +28,9 @@ import {
   finalizeRepositoryImportEnqueueFailure,
   queueExternalRepositoryImport,
 } from "./queue-import";
+
+// These queries select different projections of the app and import rows.
+type ImportAppFixture = Partial<AppRequest> & { repositoryImport?: Partial<RepositoryImport> | null };
 
 const readyPackageJson = JSON.stringify({
   scripts: {
@@ -206,8 +210,8 @@ describe("repository import actions", () => {
       defaultRepoVisibility: "private",
       installationIdsByOrg: { "cedarville-it": "111" },
     });
-    vi.mocked(createGitHubAppClient).mockReset();
-    vi.mocked(createGitHubAppClient).mockReturnValue({
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReset();
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue({
       createInstallationTokenForGit: vi.fn(),
       createRepository: vi.fn(),
       updateRepositoryDefaultBranch: vi.fn(),
@@ -221,7 +225,7 @@ describe("repository import actions", () => {
     vi.mocked(safeNotifyAppEvent).mockReset();
     vi.mocked(prisma.template.upsert).mockReset();
     vi.mocked(prisma.appRequest.create).mockReset();
-    vi.mocked(prisma.appRequest.findFirst).mockReset();
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockReset();
     vi.mocked(prisma.appRequest.update).mockReset();
     vi.mocked(prisma.appRequest.updateMany).mockReset();
     vi.mocked(prisma.appRequest.updateMany).mockResolvedValue({ count: 1 });
@@ -390,7 +394,7 @@ describe("repository import actions", () => {
     vi.mocked(prisma.userRole.findFirst).mockResolvedValue(
       isAdmin ? ({ id: "role-123" } as never) : null,
     );
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_failed",
       userId: "owner-123",
       sourceOfTruth: "IMPORTED_REPOSITORY",
@@ -404,7 +408,7 @@ describe("repository import actions", () => {
         targetRepositoryOwner: "cedarville-it",
         targetRepositoryName: "campus-dashboard",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const queue = { send: vi.fn().mockResolvedValue(undefined) };
 
     await expect(
@@ -420,7 +424,7 @@ describe("repository import actions", () => {
 
   it("rejects retry while an import attempt is active", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("owner-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_failed",
       userId: "owner-123",
       sourceOfTruth: "IMPORTED_REPOSITORY",
@@ -430,7 +434,7 @@ describe("repository import actions", () => {
         activeAttemptId: "attempt-active",
         importStatus: "FAILED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
 
     await expect(
       retryRepositoryImport("req_failed", {
@@ -442,7 +446,7 @@ describe("repository import actions", () => {
 
   it("rejects retry for a collaborator", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("collaborator-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue(null);
 
     await expect(
       retryRepositoryImport("req_failed", {
@@ -463,7 +467,7 @@ describe("repository import actions", () => {
       url: "https://github.com/cedarville-it/campus-dashboard",
       defaultBranch: "main",
     });
-    vi.mocked(createGitHubAppClient).mockReturnValue({
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue({
       createInstallationTokenForGit: vi.fn(),
       createRepository,
       updateRepositoryDefaultBranch: vi.fn(),
@@ -653,7 +657,7 @@ describe("repository import actions", () => {
       url: "https://github.com/cedarville-it/campus-dashboard",
       defaultBranch: "trunk",
     });
-    const publicRepositoryFetch = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+    const publicRepositoryFetch = vi.fn<typeof fetch>()
       .mockResolvedValue(
         createJsonResponse({
           html_url: "https://github.com/external-org/Campus-Dashboard",
@@ -740,7 +744,7 @@ describe("repository import actions", () => {
       commitFiles: vi.fn(),
       createPullRequestWithFiles: vi.fn(),
     };
-    vi.mocked(createGitHubAppClient)
+    vi.mocked(createGitHubAppClient, { partial: true })
       .mockReturnValueOnce(sourceGithub)
       .mockReturnValueOnce(targetGithub);
 
@@ -1042,7 +1046,7 @@ describe("repository import actions", () => {
       commitFiles: vi.fn(),
       createPullRequestWithFiles: vi.fn(),
     };
-    vi.mocked(createGitHubAppClient).mockReturnValue(github);
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue(github);
 
     const formData = new FormData();
     formData.set("repositoryUrl", "https://github.com/Cedarville-IT/Campus-Dashboard");
@@ -1098,7 +1102,7 @@ describe("repository import actions", () => {
       commitFiles: vi.fn(),
       createPullRequestWithFiles: vi.fn(),
     };
-    vi.mocked(createGitHubAppClient).mockReturnValue(github);
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue(github);
 
     const formData = new FormData();
     formData.set("repositoryUrl", "https://github.com/cedarville-it/campus-dashboard");
@@ -1118,7 +1122,7 @@ describe("repository import actions", () => {
     it("returns a helpful inline error when the repository is missing or not public", async () => {
       vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
       const publicRepositoryFetch = vi
-        .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+        .fn<typeof fetch>()
         .mockResolvedValue(
           createJsonResponse(
             { message: "Not Found" },
@@ -1221,13 +1225,13 @@ describe("repository import actions", () => {
 
   it("can refresh publishing support through review for an already prepared never-published sign-in app", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_login_refresh", userId: "user-123", appName: "Campus Dashboard", sourceOfTruth: "IMPORTED_REPOSITORY",
       repositoryOwner: "cedarville-it", repositoryName: "campus-dashboard", repositoryDefaultBranch: "main",
       repositoryAccessStatus: "GRANTED", repositoryAccessNote: "GitHub access is ready for @owner-name.",
       submittedConfig: { entraLogin: true },
       repositoryImport: { id: "import_login_refresh", preparationStatus: "COMMITTED" },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prisma.user.findUnique).mockResolvedValue({ githubUsername: "owner-name" } as never);
     vi.mocked(prepareImportedRepository).mockResolvedValue({ status: "PULL_REQUEST_OPENED", commitSha: "commit-sha", pullRequestUrl: "https://github.com/cu/app/pull/1", runtime: IMPORTED_NEXT_RUNTIME, databaseProvider: "none", entraLogin: true });
     const form = new FormData(); form.set("preparationMode", "PULL_REQUEST");
@@ -1236,7 +1240,7 @@ describe("repository import actions", () => {
   });
   it("does not refresh preparation for a legacy previously published app", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_published", sourceOfTruth: "IMPORTED_REPOSITORY", appName: "Published", publishStatus: "FAILED",
       repositoryOwner: "cu", repositoryName: "app", repositoryDefaultBranch: "main", submittedConfig: { entraLogin: true },
       publishAttempts: [{ status: "SUCCEEDED" }], repositoryImport: { id: "import", preparationStatus: "COMMITTED" },
@@ -1247,7 +1251,7 @@ describe("repository import actions", () => {
   });
   it("rejects pull-request mode while preparation is awaiting its initial choice", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_initial_mode",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -1259,7 +1263,7 @@ describe("repository import actions", () => {
         preparationMode: null,
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "PULL_REQUEST_OPENED",
       commitSha: "commit-sha",
@@ -1282,7 +1286,7 @@ describe("repository import actions", () => {
 
   it("rejects a failed-preparation retry that changes the stored mode", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_retry_wrong_mode",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -1294,7 +1298,7 @@ describe("repository import actions", () => {
         preparationMode: "PULL_REQUEST",
         preparationStatus: "FAILED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -1319,7 +1323,7 @@ describe("repository import actions", () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       githubUsername: "collaborator-name",
     } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_conflict_wrong_actor",
       userId: "owner-123",
       appName: "Campus Dashboard",
@@ -1333,7 +1337,7 @@ describe("repository import actions", () => {
         compatibilityStatus: "CONFLICTED",
         preparationStatus: "BLOCKED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "PULL_REQUEST_OPENED",
       commitSha: "commit-sha",
@@ -1362,6 +1366,7 @@ describe("repository import actions", () => {
       githubUsername: "collaborator-name",
     } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
     vi.mocked(prisma.auditLog.findFirst).mockResolvedValue({
+      id: "audit-123", createdAt: new Date("2026-12-04T14:00:00Z"),
       event: "REPOSITORY_ACCESS_SUCCEEDED",
       details: {
         requestId: "req_conflict_concurrent_actor",
@@ -1370,7 +1375,7 @@ describe("repository import actions", () => {
         accessStatus: "GRANTED",
       },
     } as Awaited<ReturnType<typeof prisma.auditLog.findFirst>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_conflict_concurrent_actor",
       userId: "owner-123",
       appName: "Campus Dashboard",
@@ -1386,7 +1391,7 @@ describe("repository import actions", () => {
         compatibilityStatus: "CONFLICTED",
         preparationStatus: "BLOCKED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "PULL_REQUEST_OPENED",
       commitSha: "commit-sha",
@@ -1426,7 +1431,7 @@ describe("repository import actions", () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       githubUsername: "collaborator-name",
     } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_local_wrong_actor",
       userId: "owner-123",
       appName: "Campus Dashboard",
@@ -1441,7 +1446,7 @@ describe("repository import actions", () => {
         preparationMode: null,
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -1468,7 +1473,7 @@ describe("repository import actions", () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       githubUsername: "collaborator-name",
     } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_pr_retry_wrong_actor",
       userId: "owner-123",
       appName: "Campus Dashboard",
@@ -1482,7 +1487,7 @@ describe("repository import actions", () => {
         preparationMode: "PULL_REQUEST",
         preparationStatus: "FAILED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "PULL_REQUEST_OPENED",
       commitSha: "commit-sha",
@@ -1510,7 +1515,7 @@ describe("repository import actions", () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       githubUsername: null,
     } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_local_retry_no_access",
       userId: "owner-123",
       appName: "Campus Dashboard",
@@ -1525,7 +1530,7 @@ describe("repository import actions", () => {
         preparationMode: "DIRECT_COMMIT",
         preparationStatus: "FAILED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -1549,7 +1554,7 @@ describe("repository import actions", () => {
 
   it("prepares an imported app by direct commit", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_123",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -1560,7 +1565,7 @@ describe("repository import actions", () => {
         id: "import_123",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -1629,7 +1634,7 @@ describe("repository import actions", () => {
   it("allows a collaborator with app access to prepare an imported app", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("collaborator-123");
     vi.mocked(prisma.userRole.findFirst).mockResolvedValue(null);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_123",
       userId: "owner-123",
       appName: "Campus Dashboard",
@@ -1641,7 +1646,7 @@ describe("repository import actions", () => {
         id: "import_123",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -1682,7 +1687,7 @@ describe("repository import actions", () => {
 
   it("persists detected FastAPI config before automatic publishing setup", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_fastapi_prepare",
       userId: "user-123",
       appName: "Reports API",
@@ -1698,7 +1703,7 @@ describe("repository import actions", () => {
         id: "import_fastapi_prepare",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -1748,7 +1753,7 @@ describe("repository import actions", () => {
 
   it("persists detected http.server config before automatic publishing setup", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_http_prepare",
       userId: "user-123",
       appName: "Static Site",
@@ -1764,7 +1769,7 @@ describe("repository import actions", () => {
         id: "import_http_prepare",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -1814,7 +1819,7 @@ describe("repository import actions", () => {
 
   it("retries a failed imported app preparation", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_retry_preparation",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -1829,7 +1834,7 @@ describe("repository import actions", () => {
         preparationStatus: "FAILED",
         preparationErrorSummary: "GitHub API rate limit exceeded.",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "PULL_REQUEST_OPENED",
       commitSha: "commit-sha",
@@ -1890,7 +1895,7 @@ describe("repository import actions", () => {
 
   it("lets the same actor retry local preparation after a transient failure", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_local_retry",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -1905,7 +1910,7 @@ describe("repository import actions", () => {
         preparationMode: "DIRECT_COMMIT",
         preparationStatus: "FAILED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -1930,7 +1935,7 @@ describe("repository import actions", () => {
 
   it("returns an incompatible local app to repair and upload guidance", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_local_incompatible",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -1946,7 +1951,7 @@ describe("repository import actions", () => {
         preparationMode: null,
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockRejectedValue(
       Object.assign(
         new Error(
@@ -1979,7 +1984,7 @@ describe("repository import actions", () => {
 
   it("returns an incompatible GitHub import to the onboarding page without throwing", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_github_incompatible",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -1995,7 +2000,7 @@ describe("repository import actions", () => {
         preparationMode: null,
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockRejectedValue(
       Object.assign(
         new Error(
@@ -2028,7 +2033,7 @@ describe("repository import actions", () => {
 
   it("re-confirms repaired local code and clears the incompatible state", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_local_repaired",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2044,7 +2049,7 @@ describe("repository import actions", () => {
         preparationMode: "DIRECT_COMMIT",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -2072,7 +2077,7 @@ describe("repository import actions", () => {
 
   it("keeps committed preparation intact when automatic setup cannot be started", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_preflight_failed",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2083,7 +2088,7 @@ describe("repository import actions", () => {
         id: "import_preflight_failed",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -2130,7 +2135,7 @@ describe("repository import actions", () => {
 
   it("records publishing-file conflicts as blocked feedback without throwing", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_456",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2141,7 +2146,7 @@ describe("repository import actions", () => {
         id: "import_456",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockRejectedValue(
       new Error(
         "Repository has publishing file conflicts. app-portal/deployment-manifest.json already exists.",
@@ -2195,7 +2200,7 @@ describe("repository import actions", () => {
 
   it("opens a preparation PR from a conflict-blocked imported app", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_conflict_pr",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2211,7 +2216,7 @@ describe("repository import actions", () => {
         preparationErrorSummary:
           "Repository has publishing file conflicts. app-portal/deployment-manifest.json already exists.",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "PULL_REQUEST_OPENED",
       commitSha: "commit-sha",
@@ -2267,7 +2272,7 @@ describe("repository import actions", () => {
 
   it("still raises unexpected preparation failures after recording them", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_unexpected",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2278,7 +2283,7 @@ describe("repository import actions", () => {
         id: "import_unexpected",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockRejectedValue(
       new Error("GitHub API rate limit exceeded."),
     );
@@ -2309,7 +2314,7 @@ describe("repository import actions", () => {
 
   it("keeps GitHub authentication preparation failures on the page after recording them", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_github_auth",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2320,7 +2325,7 @@ describe("repository import actions", () => {
         id: "import_github_auth",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockRejectedValue(
       Object.assign(
         new Error(
@@ -2359,7 +2364,7 @@ describe("repository import actions", () => {
 
   it("keeps GitHub integration permission preparation failures on the page after recording them", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_github_forbidden",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2370,7 +2375,7 @@ describe("repository import actions", () => {
         id: "import_github_forbidden",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockRejectedValue(
       Object.assign(
         new Error(
@@ -2411,7 +2416,7 @@ describe("repository import actions", () => {
 
   it("rejects preparation unless the import is awaiting a user choice", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_stale",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2422,7 +2427,7 @@ describe("repository import actions", () => {
         id: "import_stale",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prisma.repositoryImport.updateMany).mockResolvedValueOnce({
       count: 0,
     });
@@ -2447,7 +2452,7 @@ describe("repository import actions", () => {
 
   it("prepares with a case-insensitive installation lookup", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_789",
       userId: "user-123",
       appName: "Campus Dashboard",
@@ -2458,7 +2463,7 @@ describe("repository import actions", () => {
         id: "import_789",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prepareImportedRepository).mockResolvedValue({
       status: "COMMITTED",
       commitSha: "commit-sha",
@@ -2488,7 +2493,7 @@ describe("repository import actions", () => {
 
   it("marks opened preparation PRs committed when publishing files reach the default branch", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_verify",
       userId: "user-123",
       repositoryOwner: "cedarville-it",
@@ -2498,7 +2503,7 @@ describe("repository import actions", () => {
         id: "import_verify",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const github = {
       readRepositoryTextFiles: vi.fn().mockResolvedValue({
         "package.json": readyPackageJson,
@@ -2571,7 +2576,7 @@ describe("repository import actions", () => {
   it("allows a collaborator with app access to verify imported app preparation", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("collaborator-123");
     vi.mocked(prisma.userRole.findFirst).mockResolvedValue(null);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_verify",
       userId: "owner-123",
       submittedConfig: {},
@@ -2582,7 +2587,7 @@ describe("repository import actions", () => {
         id: "import_verify",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const github = {
       readRepositoryTextFiles: vi.fn().mockResolvedValue({
         "package.json": readyPackageJson,
@@ -2622,7 +2627,7 @@ describe("repository import actions", () => {
 
   it("persists verified FastAPI config before automatic publishing setup after review", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_verify_fastapi",
       userId: "user-123",
       submittedConfig: {
@@ -2637,7 +2642,7 @@ describe("repository import actions", () => {
         id: "import_verify_fastapi",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const github = {
       readRepositoryTextFiles: vi.fn().mockResolvedValue(fastApiReadyFiles),
     };
@@ -2682,7 +2687,7 @@ describe("repository import actions", () => {
 
   it("persists verified http.server config before automatic publishing setup after review", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_verify_http",
       userId: "user-123",
       submittedConfig: {
@@ -2697,7 +2702,7 @@ describe("repository import actions", () => {
         id: "import_verify_http",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const github = {
       readRepositoryTextFiles: vi.fn().mockResolvedValue(httpServerReadyFiles),
     };
@@ -2742,7 +2747,7 @@ describe("repository import actions", () => {
 
   it("keeps verified preparation intact when automatic setup cannot be started", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_verify_preflight_failed",
       userId: "user-123",
       repositoryOwner: "cedarville-it",
@@ -2752,7 +2757,7 @@ describe("repository import actions", () => {
         id: "import_verify_preflight_failed",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(repairPublishingSetupForActor).mockRejectedValue(
       new Error("Workflow dispatch is not configured."),
     );
@@ -2803,7 +2808,7 @@ describe("repository import actions", () => {
 
   it("rejects verification until a conflict review has been opened", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_verify_blocked",
       userId: "user-123",
       repositoryOwner: "cedarville-it",
@@ -2814,7 +2819,7 @@ describe("repository import actions", () => {
         compatibilityStatus: "CONFLICTED",
         preparationStatus: "BLOCKED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
 
     await expect(
       verifyExistingAppPreparationAction("req_verify_blocked", {
@@ -2834,7 +2839,7 @@ describe("repository import actions", () => {
 
   it("marks an opened conflict review committed when required publishing files reach the default branch", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_verify_conflict",
       userId: "user-123",
       repositoryOwner: "cedarville-it",
@@ -2845,7 +2850,7 @@ describe("repository import actions", () => {
         compatibilityStatus: "CONFLICTED",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const github = {
       readRepositoryTextFiles: vi.fn().mockResolvedValue({
         "package.json": readyPackageJson,
@@ -2871,7 +2876,7 @@ describe("repository import actions", () => {
 
   it("rejects preparation verification unless the import is awaiting PR merge verification", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_pending",
       userId: "user-123",
       repositoryOwner: "cedarville-it",
@@ -2881,7 +2886,7 @@ describe("repository import actions", () => {
         id: "import_pending",
         preparationStatus: "PENDING_USER_CHOICE",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const github = {
       readRepositoryTextFiles: vi.fn().mockResolvedValue({
         "package.json": readyPackageJson,
@@ -2907,7 +2912,7 @@ describe("repository import actions", () => {
 
   it("keeps preparation in PR-opened state when publishing files are still missing", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_missing",
       userId: "user-123",
       repositoryOwner: "cedarville-it",
@@ -2917,7 +2922,7 @@ describe("repository import actions", () => {
         id: "import_missing",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const [missingPath, ...presentPaths] = PUBLISHING_BUNDLE_PATHS;
     const github = {
       readRepositoryTextFiles: vi.fn().mockResolvedValue({
@@ -2945,7 +2950,7 @@ describe("repository import actions", () => {
 
   it("does not overwrite a concurrent committed transition with stale not-ready feedback", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_verify_concurrent",
       userId: "user-123",
       repositoryOwner: "cedarville-it",
@@ -2957,7 +2962,7 @@ describe("repository import actions", () => {
         preparationPullRequestUrl:
           "https://github.com/cedarville-it/campus-dashboard/pull/15",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     vi.mocked(prisma.repositoryImport.updateMany).mockResolvedValueOnce({
       count: 0,
     });
@@ -2993,7 +2998,7 @@ describe("repository import actions", () => {
 
   it("keeps preparation in PR-opened state when package.json readiness is incomplete", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({
       id: "req_incomplete_package",
       userId: "user-123",
       repositoryOwner: "cedarville-it",
@@ -3003,7 +3008,7 @@ describe("repository import actions", () => {
         id: "import_incomplete_package",
         preparationStatus: "PULL_REQUEST_OPENED",
       },
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    } as ImportAppFixture);
     const github = {
       readRepositoryTextFiles: vi.fn().mockResolvedValue({
         "package.json": JSON.stringify({

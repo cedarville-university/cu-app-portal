@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { z } from "zod";
+import { z } from "zod/v3";
 import { prisma } from "@/lib/db";
 import { authorizeOwnerApp, type OwnerApp } from "./authorization";
 import { maintenanceTargetFingerprint } from "./lease";

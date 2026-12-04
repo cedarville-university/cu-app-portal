@@ -163,11 +163,11 @@ describe("collaboration invite actions", () => {
       tlsMode: "starttls",
       from: "portal@example.edu",
     });
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
-      ownerAppRequest as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>,
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue(
+      ownerAppRequest,
     );
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      ownerAppRequest as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>,
+    vi.mocked(prisma.appRequest.findUnique, { partial: true }).mockResolvedValue(
+      ownerAppRequest,
     );
     mocks.directoryClient.findEligibleUserByEmail.mockResolvedValue(
       eligibleDirectoryUser,
@@ -359,7 +359,7 @@ describe("collaboration invite actions", () => {
   it("rejects collaborators who are not owners or admins", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("collaborator-123");
     vi.mocked(userHasAdminRole).mockResolvedValue(false);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue(null);
 
     await expect(
       sendCollaborationInviteAction("request-123", inviteForm()),
@@ -374,7 +374,7 @@ describe("collaboration invite actions", () => {
     it("allows the app owner and revalidates", async () => {
       vi.mocked(resolveCurrentUserId).mockResolvedValue("owner-1");
       vi.mocked(userHasAdminRole).mockResolvedValue(false);
-      vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({ id: "app-1" });
+      vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({ id: "app-1" });
       vi.mocked(removeAppCollaborator).mockResolvedValue({
         removed: true,
         github: "skipped",
@@ -394,7 +394,7 @@ describe("collaboration invite actions", () => {
     it("allows portal admins", async () => {
       vi.mocked(resolveCurrentUserId).mockResolvedValue("admin-1");
       vi.mocked(userHasAdminRole).mockResolvedValue(true);
-      vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({ id: "app-1" });
+      vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue({ id: "app-1" });
       vi.mocked(removeAppCollaborator).mockResolvedValue({
         removed: true,
         github: "revoked",
@@ -412,7 +412,7 @@ describe("collaboration invite actions", () => {
     it("rejects collaborators who are not owners or admins", async () => {
       vi.mocked(resolveCurrentUserId).mockResolvedValue("collab-2");
       vi.mocked(userHasAdminRole).mockResolvedValue(false);
-      vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockResolvedValue(null);
 
       await expect(
         removeAppCollaboratorAction("app-1", "collab-1"),

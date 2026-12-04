@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { z } from "zod/v3";
 import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
 import { APP_NAME_CONFLICT_MESSAGE, isAppNameAvailable } from "@/features/app-requests/app-name";
 import { prisma } from "@/lib/db";

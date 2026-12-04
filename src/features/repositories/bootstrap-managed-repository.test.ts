@@ -8,7 +8,7 @@ vi.mock("./github-app", () => ({
 
 describe("bootstrapManagedRepository", () => {
   beforeEach(() => {
-    vi.mocked(createGitHubAppClient).mockReset();
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReset();
   });
 
   it("uses a stable request-unique repository name and ownership marker", async () => {
@@ -18,7 +18,7 @@ describe("bootstrapManagedRepository", () => {
       url: "https://github.com/cedarville-it/campus-dashboard",
       defaultBranch: "main",
     });
-    vi.mocked(createGitHubAppClient).mockReturnValue({
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue({
       createRepository,
     });
 
@@ -29,6 +29,8 @@ describe("bootstrapManagedRepository", () => {
         appName: "Campus Dashboard",
         description: "Shows campus metrics.",
         hostingTarget: "Azure App Service",
+        databaseProvider: "none" as const,
+        entraLogin: false,
       },
       files: {
         "README.md": "# Campus Dashboard\n",
@@ -71,12 +73,14 @@ describe("bootstrapManagedRepository", () => {
       url: "https://github.com/cedarville-it/campus-dashboard-request-456",
       defaultBranch: "main",
     });
-    vi.mocked(createGitHubAppClient).mockReturnValue({ createRepository });
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue({ createRepository });
     const input = {
       templateSlug: "web-app",
       appName: "Campus Dashboard",
       description: "Shows campus metrics.",
       hostingTarget: "Azure App Service" as const,
+      databaseProvider: "none" as const,
+      entraLogin: false,
     };
     const config = {
       appId: "123",
@@ -117,13 +121,15 @@ describe("bootstrapManagedRepository", () => {
         defaultBranch: "main",
       }),
     );
-    vi.mocked(createGitHubAppClient).mockReturnValue({ createRepository });
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue({ createRepository });
     const shared = {
       input: {
         templateSlug: "web-app",
         appName: "Campus Dashboard",
         description: "Shows campus metrics.",
         hostingTarget: "Azure App Service" as const,
+        databaseProvider: "none" as const,
+        entraLogin: false,
       },
       files: {},
       config: {
@@ -160,7 +166,7 @@ describe("bootstrapManagedRepository", () => {
       url: "https://github.com/cedarville-it/campus-dashboard",
       defaultBranch: "main",
     });
-    vi.mocked(createGitHubAppClient).mockReturnValue({
+    vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue({
       createRepository,
     });
 
@@ -171,6 +177,8 @@ describe("bootstrapManagedRepository", () => {
         appName: "Campus Dashboard",
         description: "Shows campus metrics.",
         hostingTarget: "Azure App Service",
+        databaseProvider: "none" as const,
+        entraLogin: false,
       },
       files: {
         "README.md": "# Campus Dashboard\n",

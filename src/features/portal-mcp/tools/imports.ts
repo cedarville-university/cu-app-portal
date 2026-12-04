@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { adoptionInputSchema } from "@/features/repository-imports/adoption";
 import { loginReviewInputSchema } from "@/features/repository-imports/login-review";
 import { portalMcpInputSchema, portalToolFailure, portalToolSuccess } from "../result";

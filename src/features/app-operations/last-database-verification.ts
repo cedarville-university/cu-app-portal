@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { prisma } from "@/lib/db";
 const status = z.enum(["PASSED", "FAILED", "UNKNOWN", "NOT_REQUESTED", "MIGRATION_REQUIRED", "WRITE_DENIED", "NOT_CONFIGURED"]);
 const safeObservation = z.object({ outcome: z.string().max(30), mode: z.enum(["CONNECTIVITY", "SYNTHETIC_PERSISTENCE"]), observedAt: z.string().datetime(),

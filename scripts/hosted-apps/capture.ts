@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { z } from "zod";
+import { z } from "zod/v3";
 import { azureSnapshot, portalSnapshot } from "./report";
 
 const page = z.object({ nextOffset: z.number().int().nonnegative().nullable(), apps: z.array(z.object({

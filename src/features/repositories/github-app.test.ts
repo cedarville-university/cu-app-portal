@@ -59,7 +59,7 @@ describe("createGitHubAppClient", () => {
   it("returns an installation token for authenticated git remotes", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }));
 
     const client = createGitHubAppClient({
@@ -77,7 +77,7 @@ describe("createGitHubAppClient", () => {
   it("creates empty repositories without initializing a default branch", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -127,7 +127,7 @@ describe("createGitHubAppClient", () => {
 
   it("initializes an empty repository through the contents API without adding a GitHub README", async () => {
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -208,7 +208,7 @@ describe("createGitHubAppClient", () => {
       },
     ];
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse(
@@ -253,7 +253,7 @@ describe("createGitHubAppClient", () => {
       },
     ];
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse(
@@ -298,7 +298,7 @@ describe("createGitHubAppClient", () => {
   it("refuses to reuse an unmarked repository", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse(
@@ -351,7 +351,7 @@ describe("createGitHubAppClient", () => {
   it("updates repository default branches after a mirror import", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -397,7 +397,7 @@ describe("createGitHubAppClient", () => {
       modulusLength: 2048,
     });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -433,7 +433,7 @@ describe("createGitHubAppClient", () => {
 
   it("deletes an actions secret and treats missing secrets as already removed", async () => {
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(json({ token: "installation-token" }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(json({ token: "installation-token" }))
@@ -464,7 +464,7 @@ describe("createGitHubAppClient", () => {
 
   it("checks whether an actions secret exists by name", async () => {
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(json({ token: "installation-token" }))
       .mockResolvedValueOnce(json({ name: "AZURE_CLIENT_ID" }))
       .mockResolvedValueOnce(json({ token: "installation-token" }))
@@ -499,7 +499,7 @@ describe("createGitHubAppClient", () => {
       modulusLength: 2048,
     });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -560,7 +560,7 @@ describe("createGitHubAppClient", () => {
       modulusLength: 2048,
     });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
@@ -623,7 +623,7 @@ describe("createGitHubAppClient", () => {
 
   it("retains the event and source repository when discovering the latest deployment", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    const fetchImpl = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+    const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(createJsonResponse({ workflow_runs: [{
         id: 456, html_url: "https://github.com/org/app/actions/runs/456", status: "completed", conclusion: "success",
@@ -639,7 +639,7 @@ describe("createGitHubAppClient", () => {
   it("reads a workflow run by id", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -691,7 +691,7 @@ describe("createGitHubAppClient", () => {
   it("deletes a repository and treats a missing repository as already deleted", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
@@ -730,7 +730,7 @@ describe("createGitHubAppClient", () => {
   it("removes a repository collaborator and treats missing collaborators as already removed", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
@@ -773,7 +773,7 @@ describe("createGitHubAppClient", () => {
       modulusLength: 2048,
     });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
@@ -829,7 +829,7 @@ describe("createGitHubAppClient", () => {
       modulusLength: 2048,
     });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(createJsonResponse({ accepted: true }, { status: 202 }));
 
@@ -856,7 +856,7 @@ describe("createGitHubAppClient", () => {
     });
     const sleepImpl = vi.fn().mockResolvedValue(undefined);
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -921,7 +921,7 @@ describe("createGitHubAppClient", () => {
   it("reads repository metadata and ignores missing optional text files", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -967,7 +967,7 @@ describe("createGitHubAppClient", () => {
   it("reads an immutable OIDC repository identity", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -1018,7 +1018,7 @@ describe("createGitHubAppClient", () => {
   it("keeps an older repository on its explicit legacy OIDC subject", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse({
@@ -1054,7 +1054,7 @@ describe("createGitHubAppClient", () => {
   it("reads the current branch head sha", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(createJsonResponse({ object: { sha: "head-sha" } }));
 
@@ -1077,7 +1077,7 @@ describe("createGitHubAppClient", () => {
   it("rejects direct commits when the expected head is stale", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(createJsonResponse({ object: { sha: "new-head-sha" } }));
 
@@ -1106,7 +1106,7 @@ describe("createGitHubAppClient", () => {
   it("rejects pull request preparation when the expected base head is stale", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(createJsonResponse({ object: { sha: "new-head-sha" } }));
 
@@ -1138,7 +1138,7 @@ describe("createGitHubAppClient", () => {
   it("commits files directly and opens pull requests", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValue(createJsonResponse({ token: "installation-token" }));
 
     fetchImpl
@@ -1207,7 +1207,7 @@ describe("createGitHubAppClient", () => {
   it("reuses an existing pull request preparation branch on retry", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(createJsonResponse({ object: { sha: "base-sha" } }))
       .mockResolvedValueOnce(

@@ -39,7 +39,7 @@ describe("AdminNav", () => {
   it("marks the current section active", () => {
     usePathnameMock.mockReturnValue("/admin/users/user-123");
     const { container } = render(<AdminNav />);
-    const nav = container.querySelector('nav[aria-label="Admin sections"]');
+    const nav = container.querySelector<HTMLElement>('nav[aria-label="Admin sections"]');
 
     expect(
       within(nav!).getByRole("link", { name: "Users" }).getAttribute("aria-current"),

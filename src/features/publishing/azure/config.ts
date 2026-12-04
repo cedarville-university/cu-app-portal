@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 const nonBlankString = z.string().min(1).refine(
   (value) => value.trim().length > 0,

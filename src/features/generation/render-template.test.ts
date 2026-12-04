@@ -1,3 +1,4 @@
+import type { CreateAppRequestInput } from "@/features/app-requests/types";
 import { describe, expect, it } from "vitest";
 import { buildTokenMap } from "./token-replacements";
 import { renderTemplateString } from "./render-template";
@@ -14,6 +15,7 @@ describe("renderTemplateString", () => {
 
 describe("buildTokenMap", () => {
   it("builds template token replacements from app input", () => {
+    // Exercise token rendering with an unsupported hosting target.
     const tokens = buildTokenMap({
       templateSlug: "web-app",
       appName: "Campus <Beta>",
@@ -21,7 +23,7 @@ describe("buildTokenMap", () => {
       hostingTarget: "Vercel",
       databaseProvider: "postgresql",
       entraLogin: true,
-    });
+    } as unknown as CreateAppRequestInput);
 
     expect(tokens).toEqual({
       APP_NAME: "Campus <Beta>",

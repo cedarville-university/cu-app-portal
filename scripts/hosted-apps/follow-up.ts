@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { timestamp } from "./report";
 
 const check = z.object({ rule: z.string(), ruleVersion: z.string(), component: z.string(),

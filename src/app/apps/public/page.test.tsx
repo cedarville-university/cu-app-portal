@@ -15,6 +15,17 @@ vi.mock("@/lib/db", () => ({
 import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
 import { prisma } from "@/lib/db";
 
+const findPublicApps = vi.mocked(prisma.appRequest.findMany<{
+  select: {
+    id: true;
+    appName: true;
+    submittedConfig: true;
+    publishUrl: true;
+    primaryPublishUrl: true;
+    user: { select: { displayName: true; email: true } };
+  };
+}>);
+
 beforeEach(() => {
   vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
 });
@@ -26,7 +37,7 @@ afterEach(() => {
 
 describe("PublicAppsPage", () => {
   it("lists public apps with name, description, app button, and owner email", async () => {
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findPublicApps.mockResolvedValue([
       {
         id: "req-1",
         appName: "Campus Dashboard",
@@ -35,7 +46,7 @@ describe("PublicAppsPage", () => {
         primaryPublishUrl: null,
         user: { displayName: "Jordan Lee", email: "jlee@example.edu" },
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
 
     render(await PublicAppsPage());
 
@@ -64,7 +75,7 @@ describe("PublicAppsPage", () => {
   });
 
   it("renders apps without a description or link gracefully", async () => {
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findPublicApps.mockResolvedValue([
       {
         id: "req-2",
         appName: "Intramural Scores",
@@ -73,7 +84,7 @@ describe("PublicAppsPage", () => {
         primaryPublishUrl: null,
         user: { displayName: "Taylor Reed", email: "treed@example.edu" },
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
 
     render(await PublicAppsPage());
 
@@ -87,8 +98,8 @@ describe("PublicAppsPage", () => {
   });
 
   it("shows an empty state when no apps are listed publicly", async () => {
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue(
-      [] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>,
+    findPublicApps.mockResolvedValue(
+      [],
     );
 
     render(await PublicAppsPage());

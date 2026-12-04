@@ -1,13 +1,27 @@
+import type { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { prisma } from "@/lib/db";
+import { listPublicApps } from "./queries";
+
+type PublicAppRow = Prisma.AppRequestGetPayload<{
+  select: {
+    id: true;
+    appName: true;
+    submittedConfig: true;
+    publishUrl: true;
+    primaryPublishUrl: true;
+    user: { select: { displayName: true; email: true } };
+  };
+}>;
+const findPublicApps = vi.hoisted(() =>
+  vi.fn<(args: Prisma.AppRequestFindManyArgs) => Promise<PublicAppRow[]>>(),
+);
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    appRequest: { findMany: vi.fn() },
+    appRequest: { findMany: findPublicApps },
   },
 }));
-
-import { prisma } from "@/lib/db";
-import { listPublicApps } from "./queries";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -15,7 +29,7 @@ beforeEach(() => {
 
 describe("listPublicApps", () => {
   it("returns only publicly listed apps with name, description, and link", async () => {
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findPublicApps.mockResolvedValue([
       {
         id: "req-1",
         appName: "Campus Dashboard",
@@ -24,7 +38,7 @@ describe("listPublicApps", () => {
         primaryPublishUrl: "https://app-dashboard.azurewebsites.net",
         user: { displayName: "Ada Admin", email: "ada@cedarville.edu" },
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
 
     const apps = await listPublicApps();
 
@@ -46,7 +60,7 @@ describe("listPublicApps", () => {
   });
 
   it("falls back to the primary publish URL when no custom publish URL is set", async () => {
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findPublicApps.mockResolvedValue([
       {
         id: "req-2",
         appName: "Chapel Signup",
@@ -55,7 +69,7 @@ describe("listPublicApps", () => {
         primaryPublishUrl: "https://app-chapel.azurewebsites.net",
         user: { displayName: "Taylor Reed", email: "taylor@cedarville.edu" },
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
 
     const apps = await listPublicApps();
 
@@ -63,7 +77,7 @@ describe("listPublicApps", () => {
   });
 
   it("handles apps without a description or link", async () => {
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findPublicApps.mockResolvedValue([
       {
         id: "req-3",
         appName: "Intramural Scores",
@@ -80,7 +94,7 @@ describe("listPublicApps", () => {
         primaryPublishUrl: null,
         user: { displayName: "Morgan Smith", email: "morgan@cedarville.edu" },
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
 
     const apps = await listPublicApps();
 

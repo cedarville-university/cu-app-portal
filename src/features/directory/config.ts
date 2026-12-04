@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 const directoryConfigSchema = z.object({
   ENTRA_DIRECTORY_TENANT_ID: z.string().min(1),

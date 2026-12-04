@@ -1,3 +1,11 @@
+import type {
+  AppRequest,
+  AuditLog,
+  Prisma,
+  PublishAttempt,
+  PublishSetupCheck,
+  RepositoryImport,
+} from "@prisma/client";
 import React from "react";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,6 +13,44 @@ import AppOnboardingPage from "./page";
 vi.mock("@/features/repository-imports/login-review", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/repository-imports/login-review")>(),
   getImportedLoginReview: vi.fn().mockResolvedValue({ status: "REVIEWED", commitSha: "a".repeat(40), sourcePaths: ["src/auth.ts"], findings: [], evidence: "Code review confirmed" }),
+}));
+
+type ImportFixture = Pick<RepositoryImport,
+  "id" | "importStatus" | "compatibilityStatus" | "preparationStatus" | "preparationMode"
+> & Partial<RepositoryImport>;
+
+type AppFixture = Pick<AppRequest,
+  "id"
+  | "userId"
+  | "appName"
+  | "sourceOfTruth"
+  | "submittedConfig"
+  | "supportReference"
+  | "repositoryStatus"
+  | "repositoryUrl"
+  | "repositoryDefaultBranch"
+  | "repositoryAccessStatus"
+  | "repositoryAccessNote"
+  | "publishingSetupStatus"
+  | "publishingSetupErrorSummary"
+  | "publishStatus"
+  | "publishErrorSummary"
+  | "primaryPublishUrl"
+  | "publishUrl"
+> & Partial<AppRequest> & {
+  repositoryImport: ImportFixture | null;
+  user: { githubUsername: string | null };
+  publishAttempts: PublishAttempt[];
+  publishSetupChecks: PublishSetupCheck[];
+};
+
+type ImportedAppFixture = Omit<AppFixture, "repositoryImport"> & { repositoryImport: ImportFixture };
+
+// Prisma's generic ReturnType omits selected relations; model this page's fixtures directly.
+const pageDb = vi.hoisted(() => ({
+  findApp: vi.fn<(args: Prisma.AppRequestFindFirstArgs) => Promise<AppFixture | null>>(),
+  findActor: vi.fn<(args: Prisma.UserFindUniqueArgs) => Promise<{ githubUsername: string | null } | null>>(),
+  findAccess: vi.fn<(args: Prisma.AuditLogFindFirstArgs) => Promise<Pick<AuditLog, "event" | "details"> | null>>(),
 }));
 
 const mockUseFormStatus = vi.hoisted(() => vi.fn());
@@ -52,16 +98,16 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     user: {
-      findUnique: vi.fn(),
+      findUnique: pageDb.findActor,
     },
     userRole: {
       findFirst: vi.fn(),
     },
     appRequest: {
-      findFirst: vi.fn(),
+      findFirst: pageDb.findApp,
     },
     auditLog: {
-      findFirst: vi.fn(),
+      findFirst: pageDb.findAccess,
     },
   },
 }));
@@ -71,8 +117,8 @@ import { prisma } from "@/lib/db";
 import { getImportedLoginReview } from "@/features/repository-imports/login-review";
 
 function generatedApp(
-  overrides: Record<string, unknown> = {},
-): Awaited<ReturnType<typeof prisma.appRequest.findFirst>> {
+  overrides: Partial<AppFixture> = {},
+): AppFixture {
   return {
     id: "req_123",
     userId: "owner-123",
@@ -96,13 +142,14 @@ function generatedApp(
     repositoryImport: null,
     user: { githubUsername: "owner-name" },
     ...overrides,
-  } as unknown as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>;
+  };
 }
 
 function importedApp(
-  overrides: Record<string, unknown> = {},
-): Awaited<ReturnType<typeof prisma.appRequest.findFirst>> {
-  return generatedApp({
+  overrides: Partial<ImportedAppFixture> = {},
+): ImportedAppFixture {
+  return {
+    ...generatedApp(),
     sourceOfTruth: "IMPORTED_REPOSITORY",
     repositoryImport: {
       id: "import_123",
@@ -117,7 +164,7 @@ function importedApp(
       preparationErrorSummary: null,
     },
     ...overrides,
-  });
+  };
 }
 
 // Publishing/preparation controls are distinct from the newly visible Codex
@@ -142,11 +189,11 @@ beforeEach(() => {
   mockUseFormStatus.mockReturnValue({ pending: false });
   vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("collaborator-123");
   vi.mocked(prisma.userRole.findFirst).mockResolvedValue(null);
-  vi.mocked(prisma.user.findUnique).mockResolvedValue({
+  pageDb.findActor.mockResolvedValue({
     githubUsername: "collaborator-name",
-  } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(generatedApp());
-  vi.mocked(prisma.auditLog.findFirst).mockResolvedValue(null);
+  });
+  pageDb.findApp.mockResolvedValue(generatedApp());
+  pageDb.findAccess.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -156,12 +203,12 @@ afterEach(() => {
 
 describe("AppOnboardingPage generated apps", () => {
   it("offers Check Health after a publish failure without requiring another deployment", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(generatedApp({ azureWebAppName: "arkanoid", publishStatus: "FAILED", publishingSetupStatus: "READY" }));
+    pageDb.findApp.mockResolvedValue(generatedApp({ azureWebAppName: "arkanoid", publishStatus: "FAILED", publishingSetupStatus: "READY" }));
     await renderPage();
     expect(screen.getByRole("button", { name: "Check Health" })).toBeInTheDocument();
   });
   it("shows automatic Develop-stage progress while the repository is pending", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryStatus: "PENDING",
         repositoryUrl: null,
@@ -194,7 +241,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("offers only a safe repository retry after repository setup fails", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryStatus: "FAILED",
         repositoryUrl: null,
@@ -281,9 +328,9 @@ describe("AppOnboardingPage generated apps", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: "admin-name",
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
+    });
 
     await renderPage({ path: "customize", account: "existing" });
 
@@ -306,7 +353,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("does not treat the owner's granted GitHub status as collaborator access", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote: "GitHub access is ready for @owner-name.",
@@ -325,7 +372,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("does not show the owner's failed GitHub access or retry to a collaborator", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryAccessStatus: "FAILED",
         repositoryAccessNote:
@@ -348,14 +395,14 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("uses the collaborator's durable outcome after another actor overwrites the shared columns", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryAccessStatus: "FAILED",
         repositoryAccessNote:
           "GitHub access failed for @owner-name: secret=owner-provider-detail",
       }),
     );
-    vi.mocked(prisma.auditLog.findFirst).mockResolvedValue({
+    pageDb.findAccess.mockResolvedValue({
       event: "REPOSITORY_ACCESS_SUCCEEDED",
       details: {
         requestId: "req_123",
@@ -363,7 +410,7 @@ describe("AppOnboardingPage generated apps", () => {
         githubUsername: "collaborator-name",
         accessStatus: "GRANTED",
       },
-    } as Awaited<ReturnType<typeof prisma.auditLog.findFirst>>);
+    });
 
     await renderPage({ path: "customize" });
 
@@ -374,13 +421,13 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("renders only the actor-safe failure summary from a durable failed outcome", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote: "GitHub access is ready for @owner-name.",
       }),
     );
-    vi.mocked(prisma.auditLog.findFirst).mockResolvedValue({
+    pageDb.findAccess.mockResolvedValue({
       event: "REPOSITORY_ACCESS_FAILED",
       details: {
         requestId: "req_123",
@@ -389,7 +436,7 @@ describe("AppOnboardingPage generated apps", () => {
         accessStatus: "FAILED",
         safeSummary: "secret=provider-detail&token=raw-token",
       },
-    } as Awaited<ReturnType<typeof prisma.auditLog.findFirst>>);
+    });
 
     await renderPage({ path: "customize" });
 
@@ -420,7 +467,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("shows the path choice before using a legacy granted-access status", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote:
@@ -442,10 +489,10 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("publishes the starter without requiring GitHub access", async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: null,
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    });
+    pageDb.findApp.mockResolvedValue(
       generatedApp({ repositoryAccessStatus: "INVITED" }),
     );
 
@@ -461,7 +508,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("guides a published starter through GitHub access before showing app details", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         publishStatus: "SUCCEEDED",
         primaryPublishUrl: "https://campus-dashboard.azurewebsites.net",
@@ -480,7 +527,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("shows the Codex handoff after GitHub access without offering another publish", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         publishStatus: "SUCCEEDED",
         repositoryAccessStatus: "GRANTED",
@@ -521,9 +568,9 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("gives distinct account paths while preserving the customize choice", async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: null,
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
+    });
 
     await renderPage({ path: "customize" });
 
@@ -552,9 +599,9 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("explains how to create an account and return to the username form", async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: null,
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
+    });
 
     await renderPage({ path: "customize", account: "new" });
 
@@ -574,7 +621,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("lets an invited actor ask GitHub to confirm accepted access", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryAccessStatus: "INVITED",
         repositoryAccessNote:
@@ -599,7 +646,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("shows the saved access failure and lets the actor retry", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryAccessStatus: "FAILED",
         repositoryAccessNote:
@@ -620,7 +667,7 @@ describe("AppOnboardingPage generated apps", () => {
   });
 
   it("gives an actor with access the beginner Codex prompt and publish action", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       generatedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote:
@@ -675,8 +722,8 @@ describe("AppOnboardingPage imported and local preparation", () => {
   it.each([
     ["PENDING", /your app is queued to be copied/i, /waiting for a protected worker/i],
     ["RUNNING", /your app is being copied/i, /copying the repository history/i],
-  ])("shows %s import progress without a retry", async (importStatus, heading, copy) => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+  ] as const)("shows %s import progress without a retry", async (importStatus, heading, copy) => {
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryStatus: "PENDING",
         repositoryUrl: null,
@@ -697,10 +744,10 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("asks a local-app user about GitHub before showing the username field", async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: null,
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    });
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         submittedConfig: { localOnlySource: true },
         repositoryAccessStatus: "NOT_REQUESTED",
@@ -722,10 +769,10 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("walks a new local-app user through choosing and finding a GitHub username", async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: null,
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    });
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         submittedConfig: { localOnlySource: true },
         repositoryAccessStatus: "NOT_REQUESTED",
@@ -752,10 +799,10 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("explains exactly which GitHub account name belongs in the username field", async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: null,
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    });
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         submittedConfig: { localOnlySource: true },
         repositoryAccessStatus: "NOT_REQUESTED",
@@ -774,7 +821,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("offers only direct preparation while an imported app awaits a choice", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(importedApp());
+    pageDb.findApp.mockResolvedValue(importedApp());
 
     await renderPage();
 
@@ -788,7 +835,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("checks preparation progress automatically without offering a stale action", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryImport: {
           ...importedApp().repositoryImport,
@@ -807,7 +854,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("retries a failed preparation with its stored prior mode only", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote:
@@ -834,7 +881,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("highlights an unsupported GitHub repository as a blocking compatibility issue", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote: "GitHub access is ready for @collaborator-name.",
@@ -880,7 +927,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("does not offer a pull-request retry using another actor's GitHub access", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote: "GitHub access is ready for @owner-name.",
@@ -904,7 +951,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("requires current-actor GitHub access before offering conflict review", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote: "GitHub access is ready for @owner-name.",
@@ -929,7 +976,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("offers only a safe GitHub review for an accessible conflict", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryAccessStatus: "GRANTED",
         repositoryAccessNote:
@@ -956,7 +1003,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("shows the opened review and only verifies after the user approves it", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryImport: {
           ...importedApp().repositoryImport,
@@ -983,7 +1030,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("gives a local app the beginner upload prompt before direct preparation", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         submittedConfig: { localOnlySource: true },
         repositoryAccessStatus: "GRANTED",
@@ -1033,7 +1080,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("returns an incompatible local app to Codex repair and upload guidance", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         submittedConfig: { localOnlySource: true },
         repositoryAccessStatus: "GRANTED",
@@ -1082,7 +1129,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
   });
 
   it("does not offer failed-import retry to a collaborator", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryStatus: "FAILED",
         repositoryUrl: null,
@@ -1106,10 +1153,10 @@ describe("AppOnboardingPage imported and local preparation", () => {
 
   it("offers append-only retry to the failed import owner", async () => {
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("owner-123");
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: "owner-name",
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    });
+    pageDb.findApp.mockResolvedValue(
       importedApp({
         repositoryStatus: "FAILED",
         repositoryUrl: null,
@@ -1132,7 +1179,7 @@ describe("AppOnboardingPage imported and local preparation", () => {
 });
 
 describe("AppOnboardingPage publishing setup and recovery", () => {
-  function preparedImportedApp(overrides: Record<string, unknown> = {}) {
+  function preparedImportedApp(overrides: Partial<ImportedAppFixture> = {}) {
     return importedApp({
       repositoryImport: {
         ...importedApp().repositoryImport,
@@ -1144,7 +1191,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   }
 
   it("finishes imported publishing setup before offering publish", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({ publishingSetupStatus: "NOT_CHECKED" }),
     );
 
@@ -1159,10 +1206,10 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
     expect(workflowButtons()).toHaveLength(1);
   });
 
-  it.each(["CHECKING", "REPAIRING"])(
+  it.each(["CHECKING", "REPAIRING"] as const)(
     "checks %s publishing setup automatically without a stale action",
     async (publishingSetupStatus) => {
-      vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+      pageDb.findApp.mockResolvedValue(
         preparedImportedApp({ publishingSetupStatus }),
       );
 
@@ -1175,10 +1222,10 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
     },
   );
 
-  it.each(["NEEDS_REPAIR", "BLOCKED"])(
+  it.each(["NEEDS_REPAIR", "BLOCKED"] as const)(
     "uses neutral first-time setup language when publishing setup is %s",
     async (publishingSetupStatus) => {
-      vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+      pageDb.findApp.mockResolvedValue(
         preparedImportedApp({
           publishingSetupStatus,
           publishingSetupErrorSummary:
@@ -1239,10 +1286,10 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
       createdAt: new Date("2026-08-18T12:00:00Z"),
       updatedAt: new Date("2026-08-18T12:00:00Z"),
     });
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: "admin-name",
-    } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    });
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         publishingSetupStatus: "NEEDS_REPAIR",
         publishingSetupErrorSummary:
@@ -1271,7 +1318,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("requires current sign-in review before offering the initial publish", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(importedApp({
+    pageDb.findApp.mockResolvedValue(importedApp({
       publishingSetupStatus: "READY",
       repositoryImport: { ...importedApp().repositoryImport, preparationStatus: "COMMITTED" },
     }));
@@ -1281,7 +1328,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
     expect(screen.queryByRole("button", { name: "Publish to Azure" })).not.toBeInTheDocument();
   });
   it("offers initial publish only after imported setup is ready", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({ publishingSetupStatus: "READY" }),
     );
 
@@ -1299,10 +1346,10 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
     expect(workflowButtons()).toHaveLength(1);
   });
 
-  it.each(["QUEUED", "PROVISIONING", "DEPLOYING"])(
+  it.each(["QUEUED", "PROVISIONING", "DEPLOYING"] as const)(
     "shows automatic progress and a deployment log while publish is %s",
     async (publishStatus) => {
-      vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+      pageDb.findApp.mockResolvedValue(
         preparedImportedApp({
           publishingSetupStatus: "READY",
           publishStatus,
@@ -1310,13 +1357,18 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
             {
               id: "attempt-123",
               appRequestId: "req_123",
-              status: publishStatus,
+              status: publishStatus === "QUEUED" ? "QUEUED" : "RUNNING",
               stage: publishStatus,
               errorSummary: null,
               startedAt: new Date("2026-08-18T18:00:00Z"),
               githubWorkflowRunId: "456",
               githubWorkflowRunUrl:
                 "https://github.com/cedarville-it/campus-dashboard/actions/runs/456",
+              actorUserId: null,
+              workerToken: null,
+              workerLeaseExpiresAt: null,
+              workerHeartbeatAt: null,
+              dispatchStartedAt: null,
               deploymentStartedAt: null,
               verifiedAt: null,
               finishedAt: null,
@@ -1347,8 +1399,8 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
     { publishingSetupStatus: "REPAIRING" },
     { repositoryStatus: "PENDING" },
     { repositoryStatus: "FAILED" },
-  ])("offers app details after a failed publish with %j", async (overrides) => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+  ] as const)("offers app details after a failed publish with %j", async (overrides) => {
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({ ...overrides, publishStatus: "FAILED" }),
     );
 
@@ -1361,7 +1413,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("offers valid publish recovery with user-safe error details", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         publishingSetupStatus: "NEEDS_REPAIR",
         publishingSetupErrorSummary:
@@ -1400,7 +1452,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("offers publish retry and setup repair when failed setup was previously ready", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         publishingSetupStatus: "READY",
         publishStatus: "FAILED",
@@ -1419,7 +1471,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("does not offer an invalid retry while setup repair is still running", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         publishingSetupStatus: "REPAIRING",
         publishStatus: "FAILED",
@@ -1439,7 +1491,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("waits without mutations when a failed publish has a pending repository", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         repositoryStatus: "PENDING",
         publishingSetupStatus: "READY",
@@ -1465,7 +1517,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("offers support without mutations when a failed publish has a failed repository", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         repositoryStatus: "FAILED",
         publishingSetupStatus: "NEEDS_REPAIR",
@@ -1487,7 +1539,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("returns an uncommitted imported app to its stored preparation recovery", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         publishStatus: "FAILED",
         publishingSetupStatus: "READY",
@@ -1515,7 +1567,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("links directly to the live app and its full details after publishing", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         publishingSetupStatus: "READY",
         publishStatus: "SUCCEEDED",
@@ -1541,7 +1593,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
   });
 
   it("offers no mutation after a deployment has been removed", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+    pageDb.findApp.mockResolvedValue(
       preparedImportedApp({
         publishingSetupStatus: "READY",
         publishStatus: "DELETED",
@@ -1563,8 +1615,8 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
 });
 
 
-it.each(["PENDING_USER_CHOICE", "COMMITTED"])("shows service connection instructions before publishing (%s)", async (preparationStatus) => {
-  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(importedApp({
+it.each(["PENDING_USER_CHOICE", "COMMITTED"] as const)("shows service connection instructions before publishing (%s)", async (preparationStatus) => {
+  pageDb.findApp.mockResolvedValue(importedApp({
     submittedConfig: { importFeatures: { databaseProvider: "postgresql", entraLogin: true } },
     publishingSetupStatus: "READY",
     repositoryAccessStatus: "GRANTED",
@@ -1578,8 +1630,8 @@ it.each(["PENDING_USER_CHOICE", "COMMITTED"])("shows service connection instruct
 });
 
 
-it.each(["NOT_REQUESTED", "INVITED"])("provides GitHub access before the service prompt (%s)", async (repositoryAccessStatus) => {
-  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(importedApp({
+it.each(["NOT_REQUESTED", "INVITED"] as const)("provides GitHub access before the service prompt (%s)", async (repositoryAccessStatus) => {
+  pageDb.findApp.mockResolvedValue(importedApp({
     submittedConfig: { importFeatures: { databaseProvider: "postgresql", entraLogin: true } },
     repositoryAccessStatus,
     repositoryAccessNote: repositoryAccessStatus === "INVITED"
@@ -1600,7 +1652,7 @@ it.each([
   { importFeatures: { databaseProvider: "none", entraLogin: false } },
   {},
 ])("surfaces the import handoff before preparation, including legacy and no-service imports", async (submittedConfig) => {
-  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(importedApp({
+  pageDb.findApp.mockResolvedValue(importedApp({
     submittedConfig,
     repositoryAccessStatus: "GRANTED",
     repositoryAccessNote: "GitHub access is ready for @collaborator-name.",
@@ -1616,7 +1668,7 @@ it.each([
 
 
 it("uses the existing imported checkout and a separate portal remote in the visible handoff", async () => {
-  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(importedApp({
+  pageDb.findApp.mockResolvedValue(importedApp({
     repositoryAccessStatus: "GRANTED",
     repositoryAccessNote: "GitHub access is ready for @collaborator-name.",
   }));

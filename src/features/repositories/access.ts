@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { createGitHubAppClient } from "./github-app";
 import { loadGitHubAppConfig, type GitHubAppConfig } from "./config";
 

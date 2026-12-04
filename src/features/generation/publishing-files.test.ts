@@ -12,6 +12,7 @@ const input = {
   entraLogin: true,
 } satisfies CreateAppRequestInput;
 
+// Exercise an unsupported hosting target to retain runtime fallback coverage.
 const vercelInput = {
   templateSlug: "web-app",
   appName: "Campus Hub",
@@ -19,7 +20,7 @@ const vercelInput = {
   hostingTarget: "Vercel",
   databaseProvider: "none",
   entraLogin: false,
-} satisfies CreateAppRequestInput;
+} as unknown as CreateAppRequestInput;
 
 describe("buildPublishingFiles", () => {
   it("returns the publishing docs for the supported GitHub and Azure App Service path", () => {

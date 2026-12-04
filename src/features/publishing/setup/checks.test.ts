@@ -15,9 +15,12 @@ vi.mock("@/lib/db", () => ({
 describe("persistPublishingSetupChecks", () => {
   beforeEach(() => {
     vi.mocked(prisma.$transaction).mockReset();
-    vi.mocked(prisma.$transaction).mockImplementation((operations) =>
-      Promise.all(operations),
-    );
+    vi.mocked(prisma.$transaction).mockImplementation(async (operations) => {
+      if (typeof operations === "function") {
+        throw new Error("Expected a batch transaction.");
+      }
+      return Promise.all(operations);
+    });
     vi.mocked(prisma.publishSetupCheck.upsert).mockReset();
     vi.mocked(prisma.publishSetupCheck.upsert).mockResolvedValue(
       {} as Awaited<ReturnType<typeof prisma.publishSetupCheck.upsert>>,

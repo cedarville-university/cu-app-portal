@@ -72,7 +72,7 @@ describe("MCP deployment probe", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
   it("does not follow redirects or fall back to the homepage", async () => {
-    const fetchImpl=vi.fn(async()=>new Response(null,{status:302}));
+    const fetchImpl=vi.fn<typeof fetch>(async()=>new Response(null,{status:302}));
     await expect(probeMcpDeployment({endpointUrl,tenantId:"tenant"},{fetchImpl})).rejects.toThrow();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(fetchImpl.mock.calls[0][1]).toMatchObject({redirect:"manual"});
