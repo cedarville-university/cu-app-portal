@@ -215,6 +215,25 @@ Deletion behavior:
 - Azure deletion never deletes the shared PostgreSQL flexible server.
 - If a user leaves GitHub or Azure unchecked while deleting the portal record, those resources must be deleted manually later because the portal record will no longer appear in `My Apps`.
 
+### Re-adding deleted app secrets
+
+When an owner deletes and saves a secret variable, Azure soft delete reserves
+its Key Vault name. Re-adding that variable (including a case-only name change)
+automatically checks for the deleted secret after a write conflict, recovers
+it, and writes the newly supplied value. CU Launch never purges it. Recovery
+alone does not count as a successful save; the replacement write must succeed.
+The client retries a not-yet-visible deleted-secret record up to five times,
+then retries temporary 404/409 responses after recovery for up to five writes.
+Each phase allows 7.5 seconds of backoff. If propagation takes longer or
+permissions fail, saving reports an error and the user can retry. Provider
+response bodies and recovered values are not exposed in errors.
+
+The existing **Key Vault Secrets Officer** role includes the required metadata
+and recovery access. A custom runtime role must additionally allow reading
+deleted-secret metadata and recovering secrets. No additional permission is
+needed for app users. The same shared client protects managed publishing
+secrets as well as custom environment variables.
+
 ### Azure Permissions for the Portal Runtime Identity
 
 Managed app database URLs and authentication secrets are stored in per-app Key Vaults and referenced by App Service settings. Existing apps require **Repair Publishing Setup** after the updated portal, worker, and worker permissions are deployed; see [the migration runbook](technical-operations.md#migrating-managed-credentials-to-key-vault). Client/tenant IDs and public URLs remain ordinary configuration.
@@ -227,7 +246,7 @@ scoped to the publish resource group:
 1. **Contributor** — creates and deletes Web Apps, databases, Key Vaults,
    and each app's user-assigned managed identity with its federated
    credential; enables web app system-assigned identities.
-2. **Key Vault Secrets Officer** — sets and deletes secret values in the
+2. **Key Vault Secrets Officer** — sets, deletes, and recovers secret values in the
    RBAC-mode vaults that back managed database/authentication credentials and
    user-managed secret environment variables
    (`kv-{slug}-{shortRequestId}`). Secrets reach the running app through Key

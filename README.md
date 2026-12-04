@@ -147,7 +147,7 @@ Managed Azure apps receive `SCM_MAX_ZIP_PACKAGE_COUNT=2` during provisioning and
 
 On an app's management page, edit existing values directly, add variables with **Add Variable**, and mark deletions with **Delete**. Nothing is submitted until you select **Save Changes**. **Undo** cancels a staged deletion; **Discard Changes** restores the last saved values and removes draft additions.
 
-Saved secret values remain hidden. Leave a replacement field blank to keep the saved secret, or enter a new value to replace it. Existing variable names and secret storage choices are fixed; delete and save a variable before adding it again with a different name or storage choice.
+Saved secret values remain hidden. Leave a replacement field blank to keep the saved secret, or enter a new value to replace it. Existing variable names and secret storage choices are fixed; delete and save a variable before adding it again with a different name or storage choice. Re-adding a deleted secret automatically recovers its reserved Key Vault name and writes the new value, including when only the capitalization changes.
 
 For published apps, each submission applies the edited settings together and briefly restarts the app. Failed submissions keep your draft. Azure, Key Vault, and the portal database do not share a transaction, so a service failure can leave some changes applied; retry the retained draft to finish.
 

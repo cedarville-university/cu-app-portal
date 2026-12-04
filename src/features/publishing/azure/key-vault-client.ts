@@ -34,16 +34,57 @@ export function createKeyVaultClient({
 
   return {
     async setSecret(input: { name: string; value: string }) {
-      await requireOk(
-        await fetchImpl(
+      const writeSecret = async () =>
+        fetchImpl(
           `${baseUrl}/secrets/${input.name}?api-version=${KEY_VAULT_API_VERSION}`,
           {
             method: "PUT",
             headers: await headers(),
             body: JSON.stringify({ value: input.value }),
           },
-        ),
+        );
+      const response = await writeSecret();
+      if (response.status !== 409) {
+        await requireOk(response);
+        return;
+      }
+
+      // Deleted names remain reserved by soft delete, including case-only
+      // renames. Recover only when that exact name is actually deleted.
+      const findDeleted = async () => fetchImpl(
+        `${baseUrl}/deletedsecrets/${input.name}?api-version=${KEY_VAULT_API_VERSION}`,
+        { method: "GET", headers: await headers() },
       );
+      let deleted = await findDeleted();
+      // DELETE can return before the deleted-secret record becomes visible.
+      for (let attempt = 0; deleted.status === 404 && attempt < 4; attempt++) {
+        await deleted.text();
+        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+        deleted = await findDeleted();
+      }
+      if (deleted.status === 404) {
+        await deleted.text();
+        await requireOk(response);
+        return;
+      }
+      await response.text();
+      await requireOk(deleted);
+      await requireOk(await fetchImpl(
+        `${baseUrl}/deletedsecrets/${input.name}/recover?api-version=${KEY_VAULT_API_VERSION}`,
+        { method: "POST", headers: await headers() },
+      ));
+
+      // Recovery is eventually consistent. Success requires writing the new
+      // value; recovering an old version alone must never count as a save.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const saved = await writeSecret();
+        if ((saved.status !== 404 && saved.status !== 409) || attempt === 4) {
+          await requireOk(saved);
+          return;
+        }
+        await saved.text();
+        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+      }
     },
     async deleteSecret(input: { name: string }) {
       const response = await fetchImpl(
