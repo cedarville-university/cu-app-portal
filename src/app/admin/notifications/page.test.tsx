@@ -13,12 +13,28 @@ vi.mock("@/lib/db", () => ({
   prisma: { notificationDelivery: { count: vi.fn(), findMany: vi.fn() } },
 }));
 
+// Specialize the generic Prisma method to the projection used by this page.
+const findDeliveries = vi.mocked(prisma.notificationDelivery.findMany<{
+  select: {
+    id: true;
+    eventKey: true;
+    status: true;
+    recipientEmail: true;
+    recipientUserId: true;
+    createdAt: true;
+    sentAt: true;
+    providerMessageId: true;
+    errorSummary: true;
+    appRequest: { select: { id: true; appName: true } };
+  };
+}>);
+
 const createdAt = new Date("2026-12-01T14:00:00Z");
 const sentAt = new Date("2026-12-01T14:01:00Z");
 const sent = {
   id: "delivery-1",
-  eventKey: "SECURITY_REVIEW_DIGEST",
-  status: "SENT",
+  eventKey: "SECURITY_REVIEW_DIGEST" as const,
+  status: "SENT" as const,
   recipientEmail: "owner@cedarville.edu",
   recipientUserId: "owner-1",
   createdAt,
@@ -33,7 +49,7 @@ describe("AdminNotificationsPage", () => {
     vi.resetAllMocks();
     vi.mocked(getAdminUserIdOrNull).mockResolvedValue("admin-1");
     vi.mocked(prisma.notificationDelivery.count).mockResolvedValue(0);
-    vi.mocked(prisma.notificationDelivery.findMany).mockResolvedValue([]);
+    findDeliveries.mockResolvedValue([]);
   });
   afterEach(cleanup);
 
@@ -49,7 +65,7 @@ describe("AdminNotificationsPage", () => {
 
   it("renders the digest and its delivery details, including an uncertain send", async () => {
     vi.mocked(prisma.notificationDelivery.count).mockResolvedValue(2);
-    vi.mocked(prisma.notificationDelivery.findMany).mockResolvedValue([
+    findDeliveries.mockResolvedValue([
       sent,
       {
         ...sent,
@@ -63,7 +79,7 @@ describe("AdminNotificationsPage", () => {
         providerMessageId: null,
         errorSummary: "SMTP acceptance could not be confirmed.",
       },
-    ] as Awaited<ReturnType<typeof prisma.notificationDelivery.findMany>>);
+    ]);
 
     render(await AdminNotificationsPage({ searchParams: Promise.resolve({}) }));
 
@@ -82,9 +98,9 @@ describe("AdminNotificationsPage", () => {
 
   it("filters records and preserves the filters in pagination", async () => {
     vi.mocked(prisma.notificationDelivery.count).mockResolvedValue(51);
-    vi.mocked(prisma.notificationDelivery.findMany).mockResolvedValue([
+    findDeliveries.mockResolvedValue([
       { ...sent, sentAt: null, status: "FAILED", errorSummary: "SMTP rejected the security review email." },
-    ] as Awaited<ReturnType<typeof prisma.notificationDelivery.findMany>>);
+    ]);
     const where = {
       recipientEmail: { contains: "owner@", mode: "insensitive" },
       category: "SECURITY",

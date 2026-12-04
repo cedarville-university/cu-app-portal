@@ -3,7 +3,7 @@ import {
   type JsonSchemaType,
   type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server";
-import { z, type ZodTypeAny } from "zod";
+import { z, type ZodTypeAny } from "zod/v3";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { toSafePortalApiError } from "@/features/portal-api/errors";
 

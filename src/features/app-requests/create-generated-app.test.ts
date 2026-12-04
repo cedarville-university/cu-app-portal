@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getActiveTemplateBySlug, serializeTemplateForStorage } from "@/features/templates/catalog";
 import type { CreateAppRequestInput } from "./types";
 import {
   createGeneratedApp,
@@ -16,17 +17,12 @@ const validInput: CreateAppRequestInput = {
   entraLogin: false,
 };
 
-const template = {
-  slug: validInput.templateSlug,
-  version: "1.0.0",
-  hostingTarget: "Azure App Service",
-  features: { database: { defaultProvider: "none" } },
-};
+const template = getActiveTemplateBySlug(validInput.templateSlug)!;
 
 function createDependencies(): CreateGeneratedAppDependencies {
   return {
     getActiveTemplateBySlug: vi.fn(() => template),
-    serializeTemplateForStorage: vi.fn(() => ({ slug: template.slug })),
+    serializeTemplateForStorage: vi.fn(() => serializeTemplateForStorage(template)),
     prisma: {
       template: { upsert: vi.fn().mockResolvedValue({ id: "template-1" }) },
       appRequest: {
@@ -225,7 +221,7 @@ describe("createGeneratedApp", () => {
   });
 
   it("rejects when the selected template disappears before creation", async () => {
-    dependencies.getActiveTemplateBySlug = vi.fn(() => undefined);
+    dependencies.getActiveTemplateBySlug = vi.fn(() => null);
 
     await expect(
       createGeneratedApp(

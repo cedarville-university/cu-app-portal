@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import type { ImportedAppRuntime } from "./compatibility";
 
 export type ImportedAppFeatures = {

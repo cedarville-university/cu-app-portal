@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { parseDocument } from "yaml";
 import { DATABASE_PROBE_PATH } from "./probe-auth";
 import type { OwnerApp } from "./authorization";

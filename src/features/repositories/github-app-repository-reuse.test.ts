@@ -25,7 +25,7 @@ describe("createGitHubAppClient repository reuse", () => {
   it("rejects a generic 422 instead of treating it as an owned repository", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse(
@@ -57,7 +57,7 @@ describe("createGitHubAppClient repository reuse", () => {
   it("rejects a duplicate target whose ownership marker belongs to another request", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse(
@@ -112,7 +112,7 @@ describe("createGitHubAppClient repository reuse", () => {
       modulusLength: 2048,
     });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse(
@@ -203,7 +203,7 @@ describe("createGitHubAppClient repository reuse", () => {
   it("refuses to advance a reused repository when its head changes", async () => {
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const fetchImpl = vi
-      .fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>()
+      .fn<typeof fetch>()
       .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
       .mockResolvedValueOnce(
         createJsonResponse(

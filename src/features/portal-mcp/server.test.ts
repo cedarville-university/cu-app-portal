@@ -100,9 +100,11 @@ function dependencies(): PortalMcpDependencies {
     adminFindUsers: vi.fn(async () => ({ users: [], nextOffset: null })),
     adminDebugApp: vi.fn() as PortalMcpDependencies["adminDebugApp"],
     adminGetAppLogs: vi.fn<PortalMcpDependencies["adminGetAppLogs"]>(async () => ({ appId: "app-1", attemptId: null, collectedAt: "2026-10-25T00:00:00Z", sources: [], nextCursor: null })),
-    listPortalTemplateSummaries: vi.fn(() => [
+    listPortalTemplateSummaries: vi.fn<PortalMcpDependencies["listPortalTemplateSummaries"]>(() => [
       {
         slug: "web-app",
+        applicationKind: "web-app",
+        authenticationMode: "browser",
         name: "Custom Web App",
         description: "A full-stack starter.",
         decisionSummary: "Use this for a custom app.",

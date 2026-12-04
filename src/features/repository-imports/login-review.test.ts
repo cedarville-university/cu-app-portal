@@ -55,7 +55,7 @@ describe("imported login review", () => {
     await expect(reviewImportedAppLogin(actor, input)).rejects.toMatchObject({ code: "CONFLICT" });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
-  it.each([[], [".env"], ["../auth.ts"], ["src/../auth.ts"], ["https://example.com/auth.ts"]])("rejects unsafe or missing source selection %j", async sourcePaths => {
+  it.each([[], [".env"], ["../auth.ts"], ["src/../auth.ts"], ["https://example.com/auth.ts"]].map(sourcePaths => ({ sourcePaths })))("rejects unsafe or missing source selection %j", async ({ sourcePaths }) => {
     await expect(reviewImportedAppLogin(actor, { ...input, sourcePaths })).rejects.toMatchObject({ code: "INVALID_INPUT" });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });

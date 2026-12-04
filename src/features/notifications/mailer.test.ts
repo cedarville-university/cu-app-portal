@@ -1,3 +1,5 @@
+import type { SendMailOptions, SentMessageInfo } from "nodemailer";
+import type { SendMailCallback } from "nodemailer/lib/mailer";
 import { describe, expect, it } from "vitest";
 import { loadSmtpConfig } from "./config";
 import { createSmtpMailer } from "./mailer";
@@ -64,6 +66,17 @@ describe("SMTP notification mailer", () => {
   it("sends direct links with tracking disabled and returns the provider message ID", async () => {
     const messages: unknown[] = [];
     const link = "https://portal.example.edu/settings";
+    function sendMail(message: SendMailOptions): Promise<SentMessageInfo>;
+    function sendMail(message: SendMailOptions, callback: SendMailCallback<SentMessageInfo>): void;
+    function sendMail(message: SendMailOptions, callback?: SendMailCallback<SentMessageInfo>): Promise<SentMessageInfo> | void {
+      messages.push(message);
+      const result = { messageId: "smtp-123", envelope: { from: "portal@example.edu", to: ["staff@cedarville.edu"] } };
+      if (callback) {
+        callback(null, result);
+        return;
+      }
+      return Promise.resolve(result);
+    }
     const mailer = createSmtpMailer({
       config: {
         appUrl: "https://portal.example.edu",
@@ -73,10 +86,7 @@ describe("SMTP notification mailer", () => {
         from: "portal@example.edu",
       },
       transport: {
-        async sendMail(message) {
-          messages.push(message);
-          return { messageId: "smtp-123" };
-        },
+        sendMail,
       },
     });
 

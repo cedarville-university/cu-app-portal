@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { authorizeOwnerApp } from "./authorization";

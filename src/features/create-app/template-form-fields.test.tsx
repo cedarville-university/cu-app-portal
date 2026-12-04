@@ -19,6 +19,7 @@ function buildTemplate(overrides: Partial<PortalTemplate> = {}): PortalTemplate 
     decisionSummary:
       "Choose this when you need pages, forms, server-side logic, and Cedarville-styled UI in one project.",
     bestFor: ["Staff-facing web apps", "Forms and dashboards"],
+    category: "developer",
     hostingTarget: "Azure App Service",
     appServiceRuntime: {
       family: "node",

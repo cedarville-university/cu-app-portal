@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import type { TemplateFeatures, TemplateAudience } from "@/features/templates/types";
 
 export type CreateAppSchemaOptions = {

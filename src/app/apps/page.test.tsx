@@ -1,6 +1,20 @@
+import type { AppRequest, Prisma } from "@prisma/client";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MyAppsPage from "./page";
+
+type ListedAppFixture = Pick<AppRequest,
+  "id" | "appName" | "updatedAt" | "publishStatus" | "publishingSetupStatus" |
+  "publishUrl" | "primaryPublishUrl" | "repositoryUrl"
+> & Partial<AppRequest> & {
+  launchAlias?: { alias: string } | null;
+  repositoryImport?: Partial<Prisma.RepositoryImportGetPayload<object>> | null;
+  publishAttempts?: Array<{ githubWorkflowRunUrl: string }>;
+  publishSetupChecks?: Array<{ checkKey: string; status: string; message: string }>;
+};
+
+// These page tests provide the fields rendered by My Apps, including its alias relation.
+const findApps = vi.hoisted(() => vi.fn<() => Promise<ListedAppFixture[]>>());
 
 const mockUseFormStatus = vi.hoisted(() => vi.fn());
 
@@ -54,7 +68,7 @@ vi.mock("@/lib/db", () => ({
       findFirst: vi.fn(),
     },
     appRequest: {
-      findMany: vi.fn(),
+      findMany: findApps,
     },
     auditLog: {
       findFirst: vi.fn(),
@@ -81,18 +95,18 @@ afterEach(() => {
 describe("My Apps short URLs", () => {
   const app = {
     id: "short-app", appName: "Room Reservations", createdAt: new Date(), updatedAt: new Date(),
-    publishStatus: "SUCCEEDED", publishingSetupStatus: "READY", publishUrl: "https://rooms.azurewebsites.net",
+    publishStatus: "SUCCEEDED" as const, publishingSetupStatus: "READY" as const, publishUrl: "https://rooms.azurewebsites.net",
     primaryPublishUrl: null, repositoryUrl: null, launchAlias: { alias: "room-reservations" },
   };
 
   it.each(["https://launch.cedarville.edu/launch", "https://www.cedarville.edu/launch"])("shows and copies the saved alias using %s", async prefix => {
     vi.stubEnv("LAUNCH_SHARE_BASE_URL", prefix);
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findApps.mockResolvedValue([
       app,
       { ...app, id: "second-app", appName: "Campus Calendar", launchAlias: { alias: "campus-calendar" } },
       { ...app, id: "no-alias", appName: "Unshared App", launchAlias: null },
-    ] as never);
+    ]);
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     render(await MyAppsPage());
@@ -115,7 +129,7 @@ describe("My Apps short URLs", () => {
     vi.stubEnv("AUTH_URL", "");
     vi.stubEnv("NEXTAUTH_URL", "");
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([{ ...app, publishStatus: "FAILED" }] as never);
+    findApps.mockResolvedValue([{ ...app, publishStatus: "FAILED" }]);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     render(await MyAppsPage());
     fireEvent.click(screen.getByRole("button", { name: "Copy short URL for Room Reservations" }));
@@ -128,7 +142,7 @@ describe("My Apps short URLs", () => {
 describe("MyAppsPage", () => {
   it("shows a queued external import as in setup without provider details", async () => {
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findApps.mockResolvedValue([
       {
         id: "req_pending_import",
         appName: "Queued Existing App",
@@ -152,7 +166,7 @@ describe("MyAppsPage", () => {
           preparationErrorSummary: null,
         },
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
 
     render(await MyAppsPage());
 
@@ -169,8 +183,8 @@ describe("MyAppsPage", () => {
 
   it("offers the shared launch flow for an empty app list", async () => {
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue(
-      [] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>,
+    findApps.mockResolvedValue(
+      [],
     );
     render(await MyAppsPage());
 
@@ -184,7 +198,7 @@ describe("MyAppsPage", () => {
 
   it("renders a compact app row with setup status and management links", async () => {
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findApps.mockResolvedValue([
       {
         id: "req_123",
         appName: "Campus Dashboard",
@@ -232,7 +246,7 @@ describe("MyAppsPage", () => {
           },
         ],
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       githubUsername: "portalstaff",
     } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
@@ -292,7 +306,7 @@ describe("MyAppsPage", () => {
 
   it("shows a live link and published state for successfully published apps", async () => {
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findApps.mockResolvedValue([
       {
         id: "req_actor_access",
         appName: "Actor Access App",
@@ -312,7 +326,7 @@ describe("MyAppsPage", () => {
         primaryPublishUrl: null,
         repositoryImport: null,
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
 
     render(await MyAppsPage());
 
@@ -330,8 +344,8 @@ describe("MyAppsPage", () => {
 
   it("fetches apps scoped to the signed-in owner and collaborators", async () => {
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue(
-      [] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>,
+    findApps.mockResolvedValue(
+      [],
     );
     render(await MyAppsPage());
 
@@ -361,8 +375,8 @@ describe("MyAppsPage", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue(
-      [] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>,
+    findApps.mockResolvedValue(
+      [],
     );
 
     render(await MyAppsPage());
@@ -385,7 +399,7 @@ describe("MyAppsPage", () => {
 
   it("shows legacy published apps as live when setup has not been checked", async () => {
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
+    findApps.mockResolvedValue([
       {
         id: "req_legacy_published",
         appName: "Campus Dashboard",
@@ -402,7 +416,7 @@ describe("MyAppsPage", () => {
         primaryPublishUrl: "https://app-campus-dashboard.azurewebsites.net",
         repositoryImport: null,
       },
-    ] as Awaited<ReturnType<typeof prisma.appRequest.findMany>>);
+    ]);
 
     render(await MyAppsPage());
 

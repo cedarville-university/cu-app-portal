@@ -1,7 +1,7 @@
 export type ImportActor = { userId: string; isAdmin: boolean; source?: "codex-mcp" };
 
 import type { Prisma } from "@prisma/client";
-import { z } from "zod";
+import { z } from "zod/v3";
 import { PortalApiError } from "@/features/portal-api/errors";
 import {
   appAccessWhere,

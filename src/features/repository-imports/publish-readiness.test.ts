@@ -505,7 +505,7 @@ it("preserves selected services while verifying a prepared FastAPI import", asyn
   } as const;
   const features = { databaseProvider: "postgresql", entraLogin: true } as const;
   const { planPublishingBundle } = await import("./publishing-bundle");
-  const files = {
+  const files: Record<string, string> = {
     "requirements.txt": "fastapi==0.115.0\nuvicorn==0.30.0\ngunicorn==23.0.0\n",
     "main.py": "from fastapi import FastAPI\napp = FastAPI()\n",
     ...planPublishingBundle({ appName: "API", repositoryOwner: "cedarville-it",

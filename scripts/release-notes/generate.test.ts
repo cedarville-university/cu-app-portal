@@ -35,7 +35,7 @@ describe("release notes", () => {
     const result = collectReleaseNotes([{ timestamp: "2026-10-26T16:00:00Z", message: "Release-note: New improvement" }], baseline);
     expect(result).toHaveLength(20);
     expect(result[0]).toEqual({ date: "2026-10-26", notes: ["New improvement"] });
-    expect(result.at(-1).date).toBe("2026-10-07");
+    expect(result.at(-1)).toHaveProperty("date", "2026-10-07");
     expect(collectReleaseNotes([], [{ date: "2026-10-01", notes: ["Baseline"] }])).toEqual([{ date: "2026-10-01", notes: ["Baseline"] }]);
     expect(collectReleaseNotes([], [])).toEqual([]);
   });

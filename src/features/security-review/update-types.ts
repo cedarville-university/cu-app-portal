@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 export const securityUpdate = z.object({

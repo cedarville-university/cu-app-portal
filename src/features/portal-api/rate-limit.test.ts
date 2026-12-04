@@ -8,6 +8,9 @@ import {
   type PortalRateLimitDatabase,
 } from "./rate-limit";
 
+type PrismaRateLimitClient = NonNullable<Parameters<typeof createPrismaPortalRateLimitDatabase>[0]>;
+type PrismaRateLimitTransaction = Parameters<Parameters<PrismaRateLimitClient["$transaction"]>[0]>[0];
+
 class InMemoryRateLimitDatabase implements PortalRateLimitDatabase {
   readonly advisoryLocks: string[] = [];
   readonly events: Array<{
@@ -99,7 +102,7 @@ describe("portal API rate-limit policies", () => {
     const order: string[] = [];
     const rawQueries: Array<{ sql: string; values: unknown[] }> = [];
     const client = {
-      async $transaction<TResult>(callback: (transaction: unknown) => Promise<TResult>) {
+      async $transaction<TResult>(callback: (transaction: PrismaRateLimitTransaction) => Promise<TResult>) {
         order.push("transaction:start");
         const result = await callback({
           async $executeRaw(strings: TemplateStringsArray, ...values: unknown[]) {

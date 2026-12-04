@@ -14,7 +14,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-1");
   vi.mocked(userHasAdminRole).mockResolvedValue(false);
-  vi.mocked(appAccessWhere).mockReturnValue({ id: "app-1", userId: "user-1" });
+  vi.mocked(appAccessWhere).mockReturnValue({ id: "app-1", OR: [{ userId: "user-1" }, { collaborators: { some: { userId: "user-1" } } }] });
   vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({ appName: "Campus Dashboard" } as never);
 });
 
@@ -32,7 +32,7 @@ describe("app page titles", () => {
     await getAppPageMetadata("app-1", "details");
     expect(appAccessWhere).toHaveBeenCalledWith("app-1", "user-1", false);
     expect(prisma.appRequest.findFirst).toHaveBeenCalledWith({
-      where: { id: "app-1", userId: "user-1" }, select: { appName: true },
+      where: { id: "app-1", OR: [{ userId: "user-1" }, { collaborators: { some: { userId: "user-1" } } }] }, select: { appName: true },
     });
   });
 

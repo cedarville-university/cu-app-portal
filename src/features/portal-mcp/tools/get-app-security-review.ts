@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import { z } from "zod/v3";
 import { appDetailsSectionHref } from "@/features/app-details/sections";
 import { getPortalApiOrigin } from "@/features/portal-api/config";
 import { PortalApiError } from "@/features/portal-api/errors";

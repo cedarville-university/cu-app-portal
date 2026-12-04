@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadGitHubAppConfig } from "./config";
 
 describe("loadGitHubAppConfig", () => {
@@ -81,7 +81,7 @@ describe("loadGitHubAppConfig", () => {
 
     try {
       process.chdir(dir);
-      process.env.NODE_ENV = "development";
+      vi.stubEnv("NODE_ENV", "development");
       process.env.GITHUB_APP_ID = "123";
       process.env.GITHUB_APP_PRIVATE_KEY = "stale-key";
       process.env.GITHUB_ALLOWED_ORGS = "cedarville-it";
@@ -102,6 +102,7 @@ describe("loadGitHubAppConfig", () => {
       expect(config.privateKey).toBe("fresh-key-line-1\nfresh-key-line-2");
       expect(config.installationIdsByOrg["cedarville-it"]).toBe("222");
     } finally {
+      vi.unstubAllEnvs();
       process.chdir(originalCwd);
       for (const [key, value] of Object.entries(originalEnv)) {
         if (value === undefined) {

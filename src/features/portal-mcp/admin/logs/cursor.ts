@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { PortalApiError } from "@/features/portal-api/errors";
 const offset = z.number().int().min(0).max(20 * 1024 * 1024);
 const id = z.string().min(1).max(128);

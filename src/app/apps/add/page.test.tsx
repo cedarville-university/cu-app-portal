@@ -39,17 +39,22 @@ const emptyPageProps = {
   searchParams: Promise.resolve({}),
 };
 
+type PageElementProps = {
+  children?: React.ReactNode;
+  action?: (formData: FormData) => Promise<void>;
+};
+
 function findElementsByType(
   element: React.ReactNode,
   type: string,
-): React.ReactElement[] {
-  if (!React.isValidElement(element)) {
+): React.ReactElement<PageElementProps>[] {
+  if (!React.isValidElement<PageElementProps>(element)) {
     return [];
   }
 
   const matches = element.type === type ? [element] : [];
   const children = React.Children.toArray(
-    (element.props as { children?: React.ReactNode }).children,
+    element.props.children,
   );
 
   return [

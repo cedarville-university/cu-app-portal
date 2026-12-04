@@ -1,13 +1,25 @@
+import type { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { prisma } from "@/lib/db";
 import { keyVaultReference } from "@/features/env-vars/settings";
 
-const vaultUri = "https://kv-campus-dashboa-req123.vault.azure.net";
 import {
   preflightPublishingSetup,
   repairPublishingSetup,
 } from "./service";
+
+const vaultUri = "https://kv-campus-dashboa-req123.vault.azure.net";
+
+type SetupAppRequestFixture = Partial<Prisma.AppRequestGetPayload<{
+  include: {
+    user: { select: { githubUsername: true; displayName: true; email: true } };
+    template: { select: { slug: true } };
+  };
+}>>;
+const findAppRequest = vi.hoisted(() =>
+  vi.fn<(args: Prisma.AppRequestFindUniqueArgs) => Promise<SetupAppRequestFixture | null>>(),
+);
 
 const appRequest = {
   id: "req_123",
@@ -28,7 +40,7 @@ const appRequest = {
   azureKeyVaultName: "kv-campus-dashboa-req123",
   azureKeyVaultUri: vaultUri,
   template: { slug: "imported-web-app" },
-};
+} satisfies SetupAppRequestFixture;
 
 const noFeatureAppRequest = {
   ...appRequest,
@@ -117,7 +129,7 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     $transaction: vi.fn(),
     appRequest: {
-      findUnique: vi.fn(),
+      findUnique: findAppRequest,
       update: vi.fn(),
       updateMany: vi.fn(),
     },
@@ -231,35 +243,35 @@ function createDeps(
 
 describe("publishing setup service", () => {
   it("repairs a renamed app using saved targets and the frozen vault fallback", async () => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({
+    findAppRequest.mockResolvedValue({
       ...appRequest, appName: "New Display Name", infrastructureName: "Campus Dashboard",
       azureWebAppName: "original-web", azureDatabaseName: "original_db", azureManagedIdentityName: "original-id",
       azureResourceGroup: "original-rg", azureAppServicePlan: "original-plan", azurePostgresServer: "original-postgres",
       azureKeyVaultName: null, azureKeyVaultUri: null,
-    } as never);
+    });
     const deps = createDeps();
     await repairPublishingSetup(appRequest.id, deps);
     expect(deps.arm.putWebApp).toHaveBeenCalledWith(expect.objectContaining({ name: "original-web", resourceGroup: "original-rg" }));
     expect(deps.arm.putPostgresDatabase).toHaveBeenCalledWith(expect.objectContaining({ databaseName: "original_db", serverName: "original-postgres" }));
     expect(deps.arm.putUserAssignedIdentity).toHaveBeenCalledWith(expect.objectContaining({ name: "original-id" }));
     expect(deps.arm.putKeyVault).toHaveBeenCalledWith(expect.objectContaining({ name: "kv-campus-dashboa-req123" }));
-    expect(deps.createKeyVaultClient.mock.results[0].value.setSecret).toHaveBeenCalledWith({ name: "DATABASE-URL", value: expect.stringContaining("@original-postgres.postgres.database.azure.com:5432/original_db?") });
+    expect(vi.mocked(deps.createKeyVaultClient).mock.results[0].value.setSecret).toHaveBeenCalledWith({ name: "DATABASE-URL", value: expect.stringContaining("@original-postgres.postgres.database.azure.com:5432/original_db?") });
     expect(deps.arm.putAppSettings).toHaveBeenCalledWith(expect.objectContaining({ name: "original-web", settings: expect.objectContaining({ AUTH_URL: "https://app-campus-dashboard.azurewebsites.net" }) }));
     expect(deps.github.setActionsSecret).toHaveBeenCalledWith(expect.objectContaining({ secretName: "AZURE_WEBAPP_NAME", secretValue: "original-web" }));
   });
   it.each([[], "bad", 42])("rejects malformed legacy configuration %j before provider access", async submittedConfig => {
     const deps = createDeps();
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...appRequest, submittedConfig } as never);
+    findAppRequest.mockResolvedValue({ ...appRequest, submittedConfig });
     await expect(preflightPublishingSetup("req_123", deps)).rejects.toThrow(/selection|configuration/i);
     expect(deps.arm.putPostgresDatabase).not.toHaveBeenCalled();
     expect(deps.arm.putWebApp).not.toHaveBeenCalled();
   });
 
   it("retains the new database target if later web app repair fails", async () => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...noFeatureAppRequest,
-      submittedConfig: { ...noFeatureAppRequest.submittedConfig, databaseProvider: "postgresql" } } as never);
+    findAppRequest.mockResolvedValue({ ...noFeatureAppRequest,
+      submittedConfig: { ...noFeatureAppRequest.submittedConfig, databaseProvider: "postgresql" } });
     const deps = createDeps();
-    deps.arm.putWebApp.mockRejectedValue(new Error("web app unavailable"));
+    vi.mocked(deps.arm.putWebApp).mockRejectedValue(new Error("web app unavailable"));
     await expect(repairPublishingSetup("req_123", deps)).rejects.toThrow();
     expect(prisma.appRequest.update).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ azurePostgresServer: deps.config.postgresServer,
@@ -267,13 +279,13 @@ describe("publishing setup service", () => {
     }));
   });
   it("retains PostgreSQL cleanup details when MCP enrollment blocks repair", async () => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({...noFeatureAppRequest,template:{slug:"mcp-server"},submittedConfig:{databaseProvider:"postgresql",entraLogin:true}} as never);
+    findAppRequest.mockResolvedValue({...noFeatureAppRequest,template:{slug:"mcp-server"},submittedConfig:{databaseProvider:"postgresql",entraLogin:true}});
     const deps=createDeps({ensureMcpIdentity:vi.fn().mockRejectedValue(new Error("enrollment required"))});
     await expect(repairPublishingSetup("req_123",deps)).rejects.toThrow();
     expect(prisma.appRequest.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({azurePostgresServer:deps.config.postgresServer,azureDatabaseName:expect.stringMatching(/^db_/)})}));
   });
   it.each(["none","postgresql"] as const)("repairs MCP %s settings through the shared database provisioning path", async (databaseProvider) => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({...noFeatureAppRequest,template:{slug:"mcp-server"},submittedConfig:{databaseProvider,entraLogin:true}} as never);
+    findAppRequest.mockResolvedValue({...noFeatureAppRequest,template:{slug:"mcp-server"},submittedConfig:{databaseProvider,entraLogin:true}});
     const mcpSettings={MCP_RESOURCE_URL:"https://app-campus-dashboard.azurewebsites.net/api/mcp"};
     const deps=createDeps({ensureMcpIdentity:vi.fn().mockResolvedValue(mcpSettings),getMcpIdentitySettings:vi.fn().mockResolvedValue(mcpSettings)});
     await repairPublishingSetup("req_123",deps);
@@ -293,7 +305,7 @@ describe("publishing setup service", () => {
           ? (input as (tx: typeof prisma) => Promise<unknown>)(prisma)
           : Promise.all(input as Promise<unknown>[])) as typeof prisma.$transaction,
     );
-    vi.mocked(prisma.appRequest.findUnique).mockReset();
+    findAppRequest.mockReset();
     vi.mocked(prisma.appRequest.update).mockReset();
     vi.mocked(prisma.appRequest.updateMany).mockReset();
     vi.mocked(prisma.appRequest.updateMany).mockResolvedValue({ count: 1 });
@@ -305,13 +317,11 @@ describe("publishing setup service", () => {
     vi.mocked(prisma.publishSetupCheck.deleteMany).mockResolvedValue({
       count: 0,
     } as Awaited<ReturnType<typeof prisma.publishSetupCheck.deleteMany>>);
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      appRequest as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>,
-    );
+    findAppRequest.mockResolvedValue(appRequest);
   });
 
   it("migrates legacy managed credentials to vault references during repair", async () => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({ ...fastApiWithDatabaseAndEntraAppRequest, azureKeyVaultName: null, azureKeyVaultUri: null } as unknown as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>);
+    findAppRequest.mockResolvedValue({ ...fastApiWithDatabaseAndEntraAppRequest, azureKeyVaultName: null, azureKeyVaultUri: null });
     const deps = createDeps();
     vi.mocked(deps.arm.getAppSettings).mockResolvedValueOnce({ exists: true, settings: {
       DATABASE_URL: "postgresql://old", AUTH_SECRET: "old-auth", AUTH_MICROSOFT_ENTRA_ID_SECRET: "old-client", EXISTING_CUSTOM_SETTING: "keep-me",
@@ -329,7 +339,7 @@ describe("publishing setup service", () => {
   });
 
   it("flags plaintext managed credentials without putting values in check metadata", async () => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(fastApiWithDatabaseAndEntraAppRequest as unknown as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>);
+    findAppRequest.mockResolvedValue(fastApiWithDatabaseAndEntraAppRequest);
     const deps = createDeps();
     const current = await deps.arm.getAppSettings({ resourceGroup: deps.config.resourceGroup, name: "app-campus-api-req123" });
     current.settings.DATABASE_URL = "postgresql://example";
@@ -363,10 +373,8 @@ describe("publishing setup service", () => {
   });
 
   it("stops before the next repair mutation when actor access is revoked", async () => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      fastApiWithDatabaseAndEntraAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      fastApiWithDatabaseAndEntraAppRequest,
     );
     const deps = createDeps();
     const authorizeProviderMutation = vi
@@ -601,10 +609,8 @@ describe("publishing setup service", () => {
         }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      noFeatureAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      noFeatureAppRequest,
     );
 
     await preflightPublishingSetup("req_123", deps);
@@ -660,10 +666,8 @@ describe("publishing setup service", () => {
         }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      importedFastApiAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      importedFastApiAppRequest,
     );
 
     await preflightPublishingSetup("req_123", deps);
@@ -728,10 +732,8 @@ describe("publishing setup service", () => {
         }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      importedFastApiAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      importedFastApiAppRequest,
     );
 
     await preflightPublishingSetup("req_123", deps);
@@ -773,10 +775,8 @@ describe("publishing setup service", () => {
         }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      readyImportedHttpServerRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      readyImportedHttpServerRequest,
     );
 
     await preflightPublishingSetup("req_123", deps);
@@ -819,10 +819,8 @@ describe("publishing setup service", () => {
   });
 
   it("preflights generated FastAPI setup with the FastAPI auth callback path", async () => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      fastApiWithEntraAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      fastApiWithEntraAppRequest,
     );
     const deps = createDeps();
 
@@ -835,10 +833,8 @@ describe("publishing setup service", () => {
   });
 
   it("preflights generated FastAPI setup with PostgreSQL and the FastAPI auth callback path", async () => {
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      fastApiWithDatabaseAndEntraAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      fastApiWithDatabaseAndEntraAppRequest,
     );
     const baseDeps = createDeps();
     const deps = createDeps({
@@ -1290,12 +1286,12 @@ describe("publishing setup service", () => {
         }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
+    findAppRequest.mockResolvedValue(
       {
         ...appRequest,
         repositoryOwner: "cu-app-portal-repos",
         repositoryName: "slide-show-inator",
-      } as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>,
+      },
     );
 
     await repairPublishingSetup("req_123", deps);
@@ -1311,10 +1307,8 @@ describe("publishing setup service", () => {
 
   it("uses the template runtime when repairing a FastAPI app", async () => {
     const deps = createDeps();
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      fastApiAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      fastApiAppRequest,
     );
 
     await repairPublishingSetup("req_123", deps);
@@ -1353,10 +1347,8 @@ describe("publishing setup service", () => {
         }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      importedFastApiAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      importedFastApiAppRequest,
     );
 
     await repairPublishingSetup("req_123", deps);
@@ -1423,10 +1415,8 @@ describe("publishing setup service", () => {
           }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      readyImportedHttpServerRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      readyImportedHttpServerRequest,
     );
 
     const result = await repairPublishingSetup("req_123", deps);
@@ -1470,11 +1460,11 @@ describe("publishing setup service", () => {
 
   it("fails safely when a generated app template is missing during preflight", async () => {
     const deps = createDeps();
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
+    findAppRequest.mockResolvedValue(
       {
         ...appRequest,
         template: { slug: "renamed-generated-template" },
-      } as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>,
+      },
     );
 
     await expect(preflightPublishingSetup("req_123", deps)).rejects.toThrow(
@@ -1509,10 +1499,8 @@ describe("publishing setup service", () => {
         }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
-      noFeatureAppRequest as Awaited<
-        ReturnType<typeof prisma.appRequest.findUnique>
-      >,
+    findAppRequest.mockResolvedValue(
+      noFeatureAppRequest,
     );
 
     await repairPublishingSetup("req_123", deps);
@@ -1542,11 +1530,11 @@ describe("publishing setup service", () => {
 
   it("preserves custom primary publish URL and merges app settings during repair", async () => {
     const deps = createDeps();
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
+    findAppRequest.mockResolvedValue(
       {
         ...appRequest,
         primaryPublishUrl: "https://campus-dashboard.cedarville.edu",
-      } as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>,
+      },
     );
 
     await repairPublishingSetup("req_123", deps);
@@ -1575,11 +1563,11 @@ describe("publishing setup service", () => {
 
   it("repairs generated FastAPI setup with the FastAPI auth callback path", async () => {
     const deps = createDeps();
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
+    findAppRequest.mockResolvedValue(
       {
         ...fastApiWithEntraAppRequest,
         primaryPublishUrl: "https://campus-api.cedarville.edu",
-      } as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>,
+      },
     );
 
     await repairPublishingSetup("req_123", deps);
@@ -1636,11 +1624,11 @@ describe("publishing setup service", () => {
           }),
       },
     });
-    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue(
+    findAppRequest.mockResolvedValue(
       {
         ...fastApiWithDatabaseAndEntraAppRequest,
         primaryPublishUrl: "https://campus-api.cedarville.edu",
-      } as Awaited<ReturnType<typeof prisma.appRequest.findUnique>>,
+      },
     );
 
     const result = await repairPublishingSetup("req_123", deps);

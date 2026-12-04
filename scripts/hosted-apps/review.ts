@@ -1,6 +1,6 @@
 import { securityUpdate } from "../../src/features/security-review/update-types";
 import { expressLoginControl, ruleControls } from "../../src/features/security-review/controls";
-import { z } from "zod";
+import { z } from "zod/v3";
 import { advisoryMetadata } from "../../src/features/security-review/results";
 import { inventory, repository, timestamp } from "./report";
 

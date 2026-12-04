@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { LogReadBudget, checkLogResponse, parseLogJson } from "./http";
 import { LogReadError, sourceFailure, type AzurePosition, type ProviderLogPage, type LogEntry } from "./types";
 const deploymentSchema = z.object({

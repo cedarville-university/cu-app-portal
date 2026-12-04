@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import { z } from "zod/v3";
 import { inventory } from "./report";
 import { reviewPilot } from "./review";
 

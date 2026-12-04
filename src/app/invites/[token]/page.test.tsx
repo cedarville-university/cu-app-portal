@@ -55,6 +55,7 @@ describe("InviteAcceptPage", () => {
 
   it("renders an accept prompt for signed-in users without accepting during render", async () => {
     vi.mocked(getServerSession).mockResolvedValue({
+      expires: "2026-12-31T23:59:59Z",
       user: {
         id: "user-123",
         email: "staff@cedarville.edu",

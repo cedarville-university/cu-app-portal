@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v3";
 import { portalMcpInputSchema, portalToolFailure, portalToolSuccess } from "../result";
 import type { PortalMcpServer, PortalMcpToolContext } from "../server";
 const schema = z.object({ appId: z.string().min(1).max(128), mode: z.enum(["CONNECTIVITY", "SYNTHETIC_PERSISTENCE"]).default("CONNECTIVITY"), idempotencyKey: z.string().uuid() }).strict();

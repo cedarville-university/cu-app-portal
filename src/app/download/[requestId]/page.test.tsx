@@ -1,3 +1,11 @@
+import type {
+  AppRequest,
+  AuditLog,
+  Prisma,
+  PublishAttempt,
+  PublishSetupCheck,
+  RepositoryImport,
+} from "@prisma/client";
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +19,54 @@ vi.mock("@/features/security-review/update-service", async importOriginal => ({
 vi.mock("@/features/repository-imports/login-review", async importOriginal => ({
   ...await importOriginal<typeof import("@/features/repository-imports/login-review")>(),
   getImportedLoginReview: vi.fn().mockResolvedValue({ status: "NEEDS_REVIEW", commitSha: "a".repeat(40), sourcePaths: ["src/auth.ts"], findings: [], evidence: "Code review required" }),
+}));
+
+type AppFixture = Pick<AppRequest,
+  "id"
+  | "supportReference"
+  | "userId"
+  | "appName"
+  | "createdAt"
+  | "sourceOfTruth"
+  | "submittedConfig"
+  | "repositoryStatus"
+  | "repositoryUrl"
+  | "repositoryOwner"
+  | "repositoryName"
+  | "repositoryDefaultBranch"
+  | "repositoryAccessStatus"
+  | "repositoryAccessNote"
+  | "publishStatus"
+  | "publishErrorSummary"
+  | "publishingSetupStatus"
+  | "publishingSetupErrorSummary"
+  | "primaryPublishUrl"
+  | "publishUrl"
+  | "azureWebAppName"
+  | "azureDatabaseName"
+  | "deploymentTarget"
+  | "deploymentTriggerMode"
+  | "generationStatus"
+  | "isPubliclyListed"
+> & Partial<AppRequest> & {
+  template: { slug: string };
+  mcpConfiguration: null;
+  securityReview?: { checkedAt: Date; repositoryUrl: string; results: Prisma.JsonValue } | null;
+  launchAlias?: { alias: string } | null;
+  user: { displayName: string; email: string };
+  collaborators: Array<{ user: { id: string; displayName: string; email: string } }>;
+  collaborationInvites: Array<{ id: string; invitedEmail: string }>;
+  repositoryImport: (Pick<RepositoryImport, "importStatus" | "preparationStatus" | "preparationMode"> & Partial<RepositoryImport>) | null;
+  publishAttempts: Array<Pick<PublishAttempt, "githubWorkflowRunUrl"> & Partial<PublishAttempt>>;
+  publishSetupChecks: Array<Pick<PublishSetupCheck, "checkKey" | "status" | "message" | "metadata"> & Partial<PublishSetupCheck>>;
+  environmentVariables: Array<{ key: string; isSecret: boolean; value: string | null; updatedAt: Date }>;
+};
+
+// Prisma's generic ReturnType omits selected relations; model this page's fixtures directly.
+const pageDb = vi.hoisted(() => ({
+  findApp: vi.fn<(args: Prisma.AppRequestFindFirstArgs) => Promise<AppFixture | null>>(),
+  findActor: vi.fn<(args: Prisma.UserFindUniqueArgs) => Promise<{ githubUsername: string | null } | null>>(),
+  findAccess: vi.fn<(args: Prisma.AuditLogFindFirstArgs) => Promise<Pick<AuditLog, "event" | "details"> | null>>(),
 }));
 
 const mockUseFormStatus = vi.hoisted(() => vi.fn());
@@ -86,19 +142,19 @@ vi.mock("@/features/repositories/copy-codex-handoff-button", () => ({
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: pageDb.findActor },
     userRole: { findFirst: vi.fn() },
-    appRequest: { findFirst: vi.fn() },
+    appRequest: { findFirst: pageDb.findApp },
     nightlyRepositoryScan: { findUnique: vi.fn(async () => null) },
     appDependencyReview: { findUnique: vi.fn(async () => null) },
-    auditLog: { findFirst: vi.fn() },
+    auditLog: { findFirst: pageDb.findAccess },
   },
 }));
 
 import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
 import { prisma } from "@/lib/db";
 
-function appRequest(overrides: Record<string, unknown> = {}) {
+function appRequest(overrides: Partial<AppFixture> = {}): AppFixture {
   return {
     id: "request-123",
     supportReference: "SUP-20260818-ABC123",
@@ -127,7 +183,7 @@ function appRequest(overrides: Record<string, unknown> = {}) {
     azureWebAppName: null,
     azureDatabaseName: null,
     deploymentTarget: "AZURE_APP_SERVICE",
-    deploymentTriggerMode: "MANUAL",
+    deploymentTriggerMode: "PORTAL_DISPATCH",
     generationStatus: "SUCCEEDED",
     isPubliclyListed: false,
     user: { displayName: "Portal Owner", email: "owner@cedarville.edu" },
@@ -136,11 +192,11 @@ function appRequest(overrides: Record<string, unknown> = {}) {
     repositoryImport: null,
     environmentVariables: [],
     ...overrides,
-  } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>;
+  };
 }
 
-async function renderPage(overrides: Record<string, unknown> = {}, section?: string) {
-  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(
+async function renderPage(overrides: Partial<AppFixture> = {}, section?: string) {
+  pageDb.findApp.mockResolvedValue(
     appRequest(overrides),
   );
   render(
@@ -156,8 +212,8 @@ beforeEach(() => {
   mockUseFormStatus.mockReturnValue({ pending: false });
   vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
   vi.mocked(prisma.userRole.findFirst).mockResolvedValue(null);
-  vi.mocked(prisma.user.findUnique).mockResolvedValue({ githubUsername: null });
-  vi.mocked(prisma.auditLog.findFirst).mockResolvedValue(null);
+  pageDb.findActor.mockResolvedValue({ githubUsername: null });
+  pageDb.findAccess.mockResolvedValue(null);
   vi.mocked(prisma.appDependencyReview.findUnique).mockResolvedValue(null);
 });
 
@@ -251,7 +307,7 @@ describe("DownloadPage navigation", () => {
     }
   });
 
-  it.each([false, true])("reserves the owner-only Codex review link for the app owner (admin=%s)", async isAdmin => {
+  it.each([false, true] as const)("reserves the owner-only Codex review link for the app owner (admin=%s)", async isAdmin => {
     if (isAdmin) vi.mocked(prisma.userRole.findFirst).mockResolvedValue({ role: "ADMIN" } as never);
     await renderPage({ userId: "another-owner", securityReview: review }, "security");
     expect(screen.getByRole("heading", { name: "Security review", level: 2 })).toBeVisible();
@@ -294,7 +350,7 @@ describe("DownloadPage navigation", () => {
     await renderPage({}, section);
     const relations = ["securityReview", "template", "mcpConfiguration", "user", "collaborators", "collaborationInvites",
       "publishAttempts", "publishSetupChecks", "repositoryImport", "environmentVariables"];
-    const queries = vi.mocked(prisma.appRequest.findFirst).mock.calls.flatMap(([args]) => [args?.select, args?.include]);
+    const queries = pageDb.findApp.mock.calls.flatMap(([args]) => [args?.select, args?.include]);
     const selected = relations.filter(relation => queries.some(query => query && Reflect.get(query, relation)));
     expect(selected.sort()).toEqual([...expected].sort());
   });
@@ -330,7 +386,7 @@ describe("DownloadPage navigation", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["", "cu-app-portal-repos/testing-bouncer"])("respects a narrower live review setting (%s)", async setting => {
+  it.each(["", "cu-app-portal-repos/testing-bouncer"] as const)("respects a narrower live review setting (%s)", async setting => {
     vi.stubEnv("DEPENDABOT_REVIEW_REPOSITORIES", setting);
     try {
       await renderPage({}, "security");
@@ -370,7 +426,7 @@ describe("DownloadPage navigation", () => {
     await renderPage({ templateVersion: "1.1.0", submittedConfig: { templateSlug: "web-app", entraLogin: true } });
     expect(screen.queryByRole("region", { name: "Sign-in update" })).not.toBeInTheDocument();
   });
-  it.each(["nextjs", "express"])("shows the sign-in update for newly imported %s apps", async (framework) => {
+  it.each(["nextjs", "express"] as const)("shows the sign-in update for newly imported %s apps", async (framework) => {
     await renderPage({
       createdAt: new Date("2026-11-02T12:00:00Z"),
       sourceOfTruth: "IMPORTED_REPOSITORY",
@@ -378,8 +434,8 @@ describe("DownloadPage navigation", () => {
     });
     expect(screen.getByRole("region", { name: "Sign-in update" })).toBeInTheDocument();
   });
-  it.each(["NOT_STARTED", "QUEUED", "PROVISIONING", "DEPLOYING", "DELETED"])("redirects a non-admin to onboarding for %s", async (publishStatus) => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(appRequest({ publishStatus }));
+  it.each(["NOT_STARTED", "QUEUED", "PROVISIONING", "DEPLOYING", "DELETED"] as const)("redirects a non-admin to onboarding for %s", async (publishStatus) => {
+    pageDb.findApp.mockResolvedValue(appRequest({ publishStatus }));
 
     await expect(
       DownloadPage({
@@ -495,7 +551,7 @@ describe("DownloadPage navigation", () => {
       repositoryImport: {
         importStatus: "SUCCEEDED",
         sourceRepositoryUrl: "https://github.com/example/source",
-        preparationStatus: "SUCCEEDED",
+        preparationStatus: "COMMITTED",
         preparationMode: "DIRECT_COMMIT",
       },
     }, "repository");
@@ -539,7 +595,7 @@ describe("DownloadPage admin publishing recovery", () => {
     });
   });
 
-  it.each(["CHECKING", "REPAIRING"])(
+  it.each(["CHECKING", "REPAIRING"] as const)(
     "waits safely while publishing setup is %s",
     async (publishingSetupStatus) => {
       await renderPage({ publishingSetupStatus });
@@ -557,7 +613,7 @@ describe("DownloadPage admin publishing recovery", () => {
     },
   );
 
-  it.each(["NEEDS_REPAIR", "BLOCKED"])(
+  it.each(["NEEDS_REPAIR", "BLOCKED"] as const)(
     "offers valid retry and repair recovery while setup is %s",
     async (publishingSetupStatus) => {
       await renderPage({ publishingSetupStatus });
@@ -679,7 +735,7 @@ describe("DownloadPage actor-specific GitHub access", () => {
     "renders the durable $status outcome for the $role actor only",
     async ({ actorUserId, githubUsername, role, event, status, expected }) => {
       vi.mocked(getCurrentUserIdOrNull).mockResolvedValue(actorUserId);
-      vi.mocked(prisma.user.findUnique).mockResolvedValue({ githubUsername });
+      pageDb.findActor.mockResolvedValue({ githubUsername });
       if (role === "admin") {
         vi.mocked(prisma.userRole.findFirst).mockResolvedValue({
           id: "role-123",
@@ -689,7 +745,7 @@ describe("DownloadPage actor-specific GitHub access", () => {
           updatedAt: new Date("2026-08-18T12:00:00Z"),
         });
       }
-      vi.mocked(prisma.auditLog.findFirst).mockResolvedValue({
+      pageDb.findAccess.mockResolvedValue({
         event,
         details: {
           requestId: "request-123",
@@ -698,7 +754,7 @@ describe("DownloadPage actor-specific GitHub access", () => {
           accessStatus: status,
           safeSummary: "secret=provider-detail&token=raw-token",
         },
-      } as Awaited<ReturnType<typeof prisma.auditLog.findFirst>>);
+      });
 
       await renderPage({
         userId: "owner-123",
@@ -725,10 +781,10 @@ describe("DownloadPage actor-specific GitHub access", () => {
   );
 
   it("keeps one actor's durable grant when another actor last wrote shared failure", async () => {
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+    pageDb.findActor.mockResolvedValue({
       githubUsername: "collaborator-name",
     });
-    vi.mocked(prisma.auditLog.findFirst).mockResolvedValue({
+    pageDb.findAccess.mockResolvedValue({
       event: "REPOSITORY_ACCESS_SUCCEEDED",
       details: {
         requestId: "request-123",
@@ -736,7 +792,7 @@ describe("DownloadPage actor-specific GitHub access", () => {
         githubUsername: "collaborator-name",
         accessStatus: "GRANTED",
       },
-    } as Awaited<ReturnType<typeof prisma.auditLog.findFirst>>);
+    });
 
     await renderPage({
       publishStatus: "SUCCEEDED",
@@ -756,7 +812,7 @@ describe("DownloadPage diagnostic redaction", () => {
   const hostileSummary =
     "Azure response https://management.azure.com/op?token=raw-token secret=provider-detail";
 
-  it.each(["deployment", "repository", "support"])("keeps provider evidence out of the ordinary-user %s section", async (section) => {
+  it.each(["deployment", "repository", "support"] as const)("keeps provider evidence out of the ordinary-user %s section", async (section) => {
     await renderPage({
       publishStatus: "SUCCEEDED",
       publishErrorSummary: hostileSummary,

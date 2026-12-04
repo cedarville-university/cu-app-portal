@@ -71,8 +71,8 @@ describe("removeAppCollaborator", () => {
     expect(prisma.appAccess.deleteMany).toHaveBeenCalledWith({
       where: { appRequestId, userId: targetUserId },
     });
-    expect(prisma.appAccess.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
-      prisma.repositoryAccessGrant.findMany.mock.invocationCallOrder[0],
+    expect(vi.mocked(prisma.appAccess.deleteMany).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(prisma.repositoryAccessGrant.findMany).mock.invocationCallOrder[0],
     );
     expect(revokeManagedRepositoryAccess).toHaveBeenCalledWith({
       owner: "cedarville-it",

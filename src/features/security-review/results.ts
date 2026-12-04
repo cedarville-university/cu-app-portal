@@ -1,5 +1,5 @@
 import { securityUpdate } from "./update-types";
-import { z } from "zod";
+import { z } from "zod/v3";
 
 const text = z.string().min(1).max(4096);
 const time = z.string().datetime({ offset: true });

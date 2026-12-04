@@ -22,6 +22,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+function expectImportFailure(value: unknown): asserts value is RepositoryImportError {
+  expect(value).toBeInstanceOf(RepositoryImportError);
+}
+
 describe("importRepositoryWithHistory", () => {
   beforeEach(() => {
     vi.mocked(mkdtemp).mockReset();
@@ -240,7 +244,7 @@ describe("importRepositoryWithHistory", () => {
       exec,
     }).catch((error: unknown) => error);
 
-    expect(failure).toBeInstanceOf(RepositoryImportError);
+    expectImportFailure(failure);
     expect(failure).toMatchObject({
       message:
         "Repository import failed while cloning source repository: fatal: repository 'https://github.com/external-org/Campus-Dashboard.git/' not found",
@@ -297,7 +301,7 @@ describe("importRepositoryWithHistory", () => {
       exec,
     }).catch((error: unknown) => error);
 
-    expect(failure).toBeInstanceOf(RepositoryImportError);
+    expectImportFailure(failure);
     expect(failure).toMatchObject({
       message:
         "Repository import failed while pushing history to target repository: remote: Permission to cedarville-it/campus-dashboard.git denied to x-access-token. fatal: unable to access 'https://github.com/cedarville-it/campus-dashboard.git/': The requested URL returned error: 403",
@@ -411,7 +415,7 @@ describe("importRepositoryWithHistory", () => {
       exec,
     }).catch((error: unknown) => error);
 
-    expect(failure).toBeInstanceOf(RepositoryImportError);
+    expectImportFailure(failure);
     expect(failure).toMatchObject({
       message: "Repository import failed while preparing git authentication.",
       stage: "target-token",
@@ -465,7 +469,7 @@ describe("importRepositoryWithHistory", () => {
       exec,
     }).catch((error: unknown) => error);
 
-    expect(failure).toBeInstanceOf(RepositoryImportError);
+    expectImportFailure(failure);
     expect(failure).toMatchObject({
       message: "Repository import failed while preparing git authentication.",
       stage: "source-token",

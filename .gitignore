@@ -26,6 +26,7 @@ infra/repository-import-worker/main.json
 workers/publish/dist
 infra/publish-worker/main.bicepparam
 infra/publish-worker/main.json
+.impeccable
 
 # Build-time release notes (outside src)
 /.generated/

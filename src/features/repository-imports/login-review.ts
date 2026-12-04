@@ -1,6 +1,6 @@
 import { enrichAuditDetails } from "@/lib/audit-context";
 import type { Prisma } from "@prisma/client";
-import { z } from "zod";
+import { z } from "zod/v3";
 import { prisma } from "@/lib/db";
 import { appAccessWhere } from "@/features/app-requests/access";
 import { PortalApiError } from "@/features/portal-api/errors";

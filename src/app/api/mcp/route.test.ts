@@ -116,7 +116,8 @@ describe("portal MCP route authentication", () => {
   );
 
   it("serves enabled browser preflight without authentication or MCP initialization", async () => {
-    const response = await OPTIONS(
+    const handleOptions: (request: Request) => ReturnType<typeof OPTIONS> = OPTIONS;
+    const response = await handleOptions(
       new Request("https://portal.example.edu/api/mcp", {
         method: "OPTIONS",
         headers: {

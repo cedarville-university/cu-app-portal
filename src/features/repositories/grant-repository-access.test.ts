@@ -15,7 +15,14 @@ const request = {
   supportReference: "SUP-123",
 };
 
-function dependencies(): GrantRepositoryAccessDependencies {
+type TestDependencies = GrantRepositoryAccessDependencies & {
+  prisma: {
+    appRequest: { update: ReturnType<typeof vi.fn> };
+    repositoryAccessGrant: { findMany: ReturnType<typeof vi.fn> };
+  };
+};
+
+function dependencies(): TestDependencies {
   return {
     prisma: {
       appRequest: {
@@ -58,7 +65,7 @@ function dependencies(): GrantRepositoryAccessDependencies {
 }
 
 describe("grantRepositoryAccessForActor", () => {
-  let deps: GrantRepositoryAccessDependencies;
+  let deps: TestDependencies;
 
   beforeEach(() => {
     deps = dependencies();
@@ -313,7 +320,7 @@ describe("grantRepositoryAccessForActor", () => {
       vi.mocked(deps.prisma.user.findUnique).mockResolvedValue({
         githubUsername: "collaborator-name",
       });
-      vi.mocked(deps.grantManagedRepositoryAccess).mockResolvedValue({ status });
+      vi.mocked(deps.grantManagedRepositoryAccess).mockResolvedValue(status === "INVITED" ? { status, invitationId: null } : { status });
 
       await expect(
         grantRepositoryAccessForActor(
@@ -381,7 +388,7 @@ describe("grantRepositoryAccessForActor", () => {
       where: { id: "grant-1" },
       data: { status: "FAILED" },
     });
-    expect(JSON.stringify(deps.persistRepositoryAccessOutcome.mock.calls)).not.toContain(
+    expect(JSON.stringify(vi.mocked(deps.persistRepositoryAccessOutcome).mock.calls)).not.toContain(
       "provider-secret",
     );
   });

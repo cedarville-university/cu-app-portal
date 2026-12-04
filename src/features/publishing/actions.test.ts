@@ -1,3 +1,4 @@
+import type { AppRequest, Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
 import { resolveCurrentUserId } from "@/features/app-requests/current-user";
@@ -12,6 +13,10 @@ import {
 } from "./actions";
 import { queuePublishForActor } from "./queue-publish";
 import { retryPublishForActor } from "./retry-publish";
+
+const findAppRequest = vi.hoisted(() =>
+  vi.fn<(args: Prisma.AppRequestFindFirstArgs) => Promise<(Pick<AppRequest, "id"> & Partial<AppRequest>) | null>>(),
+);
 
 const mockGithub = vi.hoisted(() => ({
   readRepositoryTextFiles: vi.fn(),
@@ -58,7 +63,7 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     $queryRaw: vi.fn().mockResolvedValue([]),
     $transaction: vi.fn(async (callback) => callback(prisma)),
-    appRequest: { findFirst: vi.fn(), update: vi.fn() },
+    appRequest: { findFirst: findAppRequest, update: vi.fn() },
     userRole: { findFirst: vi.fn() },
   },
 }));
@@ -125,11 +130,11 @@ describe("publishing action adapters", () => {
   });
 
   it("rejects an auto-deploy toggle under an active maintenance claim", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({ id: "request", sourceOfTruth: "PORTAL_MANAGED_REPO", repositoryStatus: "READY", publishStatus: "SUCCEEDED", maintenanceLeaseToken: "delete", maintenanceLeaseExpiresAt: new Date(Date.now() + 60_000) } as never);
+    findAppRequest.mockResolvedValue({ id: "request", sourceOfTruth: "PORTAL_MANAGED_REPO", repositoryStatus: "READY", publishStatus: "SUCCEEDED", maintenanceLeaseToken: "delete", maintenanceLeaseExpiresAt: new Date(Date.now() + 60_000) });
     await expect(enablePushToDeployAction("request")).rejects.toThrow(/maintenance/i);
   });
   it("rejects push-to-deploy before a successful publish", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    findAppRequest.mockResolvedValue({
       id: "request-123",
       userId: "user-123",
       sourceOfTruth: "PORTAL_MANAGED_REPO",
@@ -139,7 +144,7 @@ describe("publishing action adapters", () => {
       repositoryOwner: "cedarville-it",
       repositoryName: "campus-dashboard",
       repositoryDefaultBranch: "main",
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    });
 
     await expect(enablePushToDeployAction("request-123")).rejects.toThrow(
       "Push-to-deploy can only be enabled after a successful publish.",
@@ -148,17 +153,18 @@ describe("publishing action adapters", () => {
   });
 
   it("rejects push-to-deploy for unmanaged repositories", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    findAppRequest.mockResolvedValue({
       id: "request-123",
       userId: "user-123",
-      sourceOfTruth: "EXTERNAL_REPOSITORY",
+      // Simulate an unsupported record to verify the runtime guard.
+      sourceOfTruth: "EXTERNAL_REPOSITORY" as unknown as AppRequest["sourceOfTruth"],
       repositoryStatus: "READY",
       publishStatus: "SUCCEEDED",
       deploymentTarget: "Azure App Service",
       repositoryOwner: "cedarville-it",
       repositoryName: "campus-dashboard",
       repositoryDefaultBranch: "main",
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    });
 
     await expect(enablePushToDeployAction("request-123")).rejects.toThrow(
       "Push-to-deploy is only available for managed repositories.",
@@ -167,7 +173,7 @@ describe("publishing action adapters", () => {
   });
 
   it("commits a push trigger to the managed repository workflow", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    findAppRequest.mockResolvedValue({
       id: "request-123",
       userId: "user-123",
       sourceOfTruth: "PORTAL_MANAGED_REPO",
@@ -178,7 +184,7 @@ describe("publishing action adapters", () => {
       repositoryName: "campus-dashboard",
       repositoryDefaultBranch: "main",
       deploymentTriggerMode: "PORTAL_DISPATCH",
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    });
 
     await enablePushToDeployAction("request-123");
 
@@ -227,7 +233,7 @@ describe("publishing action adapters", () => {
   });
 
   it("refuses to overwrite unrecognized workflow content", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    findAppRequest.mockResolvedValue({
       id: "request-123",
       userId: "user-123",
       sourceOfTruth: "PORTAL_MANAGED_REPO",
@@ -238,7 +244,7 @@ describe("publishing action adapters", () => {
       repositoryName: "campus-dashboard",
       repositoryDefaultBranch: "main",
       deploymentTriggerMode: "PORTAL_DISPATCH",
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    });
     mockGithub.readRepositoryTextFiles.mockResolvedValue({
       ".github/workflows/deploy-azure-app-service.yml": "name: Custom\n",
     });
@@ -253,11 +259,11 @@ describe("publishing action adapters", () => {
     });
   });
   it("disables pushes for a managed imported app even after a failed publish", async () => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+    findAppRequest.mockResolvedValue({
       id: "request-123", sourceOfTruth: "IMPORTED_REPOSITORY", repositoryStatus: "READY",
       publishStatus: "FAILED", deploymentTarget: "Azure App Service", deploymentTriggerMode: "PUSH_TO_DEPLOY",
       repositoryOwner: "cedarville-it", repositoryName: "campus-dashboard", repositoryDefaultBranch: "main",
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    });
     mockGithub.readRepositoryTextFiles.mockResolvedValue({
       ".github/workflows/deploy-azure-app-service.yml": manualWorkflow.replace("  workflow_dispatch:", "  workflow_dispatch:\n  push:\n    branches: [main]"),
     });
@@ -270,11 +276,11 @@ describe("publishing action adapters", () => {
     expect(recordAuditEvent).toHaveBeenCalledWith("PUSH_TO_DEPLOY_DISABLED", expect.objectContaining({ requestId: "request-123" }));
   });
 
-  it.each(["QUEUED", "PROVISIONING", "DEPLOYING"])("rejects toggles while publishing is %s", async (publishStatus) => {
-    vi.mocked(prisma.appRequest.findFirst).mockResolvedValue({
+  it.each(["QUEUED", "PROVISIONING", "DEPLOYING"] as const)("rejects toggles while publishing is %s", async (publishStatus) => {
+    findAppRequest.mockResolvedValue({
       id: "request-123", sourceOfTruth: "PORTAL_MANAGED_REPO", repositoryStatus: "READY",
       publishStatus, deploymentTarget: "Azure App Service", deploymentTriggerMode: "PUSH_TO_DEPLOY",
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>);
+    });
     await expect(disablePushToDeployAction("request-123")).rejects.toThrow("Wait for the current publish to finish before changing auto-deploy.");
     expect(mockGithub.commitFiles).not.toHaveBeenCalled();
     expect(prisma.appRequest.update).not.toHaveBeenCalled();
@@ -284,10 +290,10 @@ describe("publishing action adapters", () => {
     const app = {
       id: "request-123", sourceOfTruth: "PORTAL_MANAGED_REPO", repositoryStatus: "READY",
       publishStatus: "SUCCEEDED", deploymentTarget: "Azure App Service", deploymentTriggerMode: "PUSH_TO_DEPLOY",
-    } as Awaited<ReturnType<typeof prisma.appRequest.findFirst>>;
-    vi.mocked(prisma.appRequest.findFirst)
+    } satisfies Partial<AppRequest>;
+    findAppRequest
       .mockResolvedValueOnce(app)
-      .mockResolvedValueOnce({ ...app, publishStatus: "QUEUED" } as typeof app);
+      .mockResolvedValueOnce({ ...app, publishStatus: "QUEUED" });
     await expect(disablePushToDeployAction("request-123")).rejects.toThrow("Wait for the current publish");
     expect(mockGithub.commitFiles).not.toHaveBeenCalled();
     expect(prisma.appRequest.update).not.toHaveBeenCalled();

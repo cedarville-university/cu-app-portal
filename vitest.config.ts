@@ -1,7 +1,9 @@
 import { configDefaults, defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
+import { availableParallelism } from "node:os";
 
 export default defineConfig({
+  oxc: { jsx: { runtime: "automatic" } },
   resolve: {
     alias: [
       // Tests, including worker CI, use fixed data without generating portal artifacts.
@@ -13,6 +15,8 @@ export default defineConfig({
     ],
   },
   test: {
+    // CLI integration cases spawn Node processes; avoid oversubscribing them.
+    maxWorkers: Math.min(4, availableParallelism()),
     environment: "jsdom",
     exclude: [
       ...configDefaults.exclude,
