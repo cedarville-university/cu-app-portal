@@ -11,6 +11,7 @@ import {
 } from "@/features/admin/query-params";
 import { AdminSearchForm } from "@/features/admin/search-form";
 import { createdDate, StatusBadge, userLabel } from "@/features/admin/status";
+import { getLaunchShareUrl } from "@/features/launch-links/links";
 import { prisma } from "@/lib/db";
 
 type SortKey = "app" | "owner" | "status" | "created";
@@ -95,6 +96,7 @@ export default async function AdminAppsPage({
     select: {
       id: true,
       appName: true,
+      launchAlias: { select: { alias: true } },
       generationStatus: true,
       repositoryStatus: true,
       publishStatus: true,
@@ -133,6 +135,7 @@ export default async function AdminAppsPage({
             <thead>
               <tr>
                 <th>{sortableHeader("app", "App", sort, direction, q)}</th>
+                <th>Alias</th>
                 <th>{sortableHeader("owner", "Owner", sort, direction, q)}</th>
                 <th>{sortableHeader("status", "Status", sort, direction, q)}</th>
                 <th>{sortableHeader("created", "Created", sort, direction, q)}</th>
@@ -148,6 +151,20 @@ export default async function AdminAppsPage({
                     >
                       {request.appName}
                     </Link>
+                  </td>
+                  <td>
+                    {request.launchAlias ? (
+                      <a
+                        href={getLaunchShareUrl(request.launchAlias.alias)}
+                        className="meta-link"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {request.launchAlias.alias}
+                      </a>
+                    ) : (
+                      <span style={{ color: "var(--text-secondary)" }}>Not set</span>
+                    )}
                   </td>
                   <td>{userLabel(request.user)}</td>
                   <td>

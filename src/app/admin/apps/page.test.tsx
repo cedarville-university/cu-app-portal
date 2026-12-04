@@ -19,12 +19,13 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-function mockApps() {
+function mockApps(alias: string | null = "campus-dashboard") {
   vi.mocked(prisma.appRequest.count).mockResolvedValue(1);
   vi.mocked(prisma.appRequest.findMany).mockResolvedValue([
     {
       id: "app-1",
       appName: "Campus Dashboard",
+      launchAlias: alias ? { alias } : null,
       generationStatus: "SUCCEEDED",
       repositoryStatus: "READY",
       publishStatus: "SUCCEEDED",
@@ -40,6 +41,7 @@ function mockApps() {
 
 describe("AdminAppsPage", () => {
   beforeEach(() => {
+    vi.stubEnv("LAUNCH_SHARE_BASE_URL", "https://www.cedarville.edu/launch");
     vi.mocked(getAdminUserIdOrNull).mockResolvedValue("admin-1");
     vi.mocked(prisma.appRequest.count).mockReset();
     vi.mocked(prisma.appRequest.findMany).mockReset();
@@ -47,6 +49,7 @@ describe("AdminAppsPage", () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllEnvs();
   });
 
   it("renders the not authorized state for non-admins", async () => {
@@ -57,8 +60,8 @@ describe("AdminAppsPage", () => {
     expect(screen.getByText("Not Authorized")).toBeInTheDocument();
   });
 
-  it("renders apps with owner and status badges", async () => {
-    mockApps();
+  it.each(["campus-dashboard", null])("renders apps with owner, status badges, and alias %s", async (alias) => {
+    mockApps(alias);
 
     render(await AdminAppsPage({ searchParams: Promise.resolve({}) }));
 
@@ -67,6 +70,19 @@ describe("AdminAppsPage", () => {
     ).toHaveAttribute("href", "/admin/apps/app-1");
     expect(screen.getByText(/Ada Admin/)).toBeInTheDocument();
     expect(screen.getByText("Generation: succeeded")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Alias" })).toBeInTheDocument();
+    if (alias) {
+      expect(screen.getByRole("link", { name: alias })).toHaveAttribute(
+        "href", `https://www.cedarville.edu/launch/${alias}`,
+      );
+    } else {
+      expect(screen.getByText("Not set")).toBeInTheDocument();
+    }
+    expect(prisma.appRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ launchAlias: { select: { alias: true } } }),
+      }),
+    );
   });
 
   it("filters by app name and owner", async () => {
