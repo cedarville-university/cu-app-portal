@@ -1,4 +1,5 @@
 name: Deploy Portal to Azure App Service
+run-name: Deploy portal for ${{ github.sha }}
 
 on:
   workflow_dispatch:
