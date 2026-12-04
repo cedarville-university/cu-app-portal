@@ -9,6 +9,8 @@ on:
       - ".github/workflows/deploy-repository-import-worker.yml"
       - ".github/workflows/worker-smtp.test.ts"
       - "scripts/workers/**"
+      - "src/test/**"
+      - "vitest.config.ts"
       - "infra/repository-import-worker/**"
       - "prisma/**"
       - "scripts/repository-imports/**"
