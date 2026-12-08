@@ -1,3 +1,4 @@
+vi.mock("@/features/portal-access/page-guard", () => ({ requirePortalPageAccess: vi.fn() }));
 import {
   cleanup,
   render,

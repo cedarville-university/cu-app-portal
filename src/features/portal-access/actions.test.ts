@@ -63,7 +63,7 @@ describe("access management server action", () => {
     ).toBeTruthy();
     expect(mocks.apply).not.toHaveBeenCalled();
   });
-  it("saves through the shared transaction service, audits identity and refreshes the admin page", async () => {
+  it("saves through the transaction service with its atomic audit and refreshes the admin page", async () => {
     expect(
       await managePortalAccessAction(
         {},
@@ -74,10 +74,7 @@ describe("access management server action", () => {
       type: "add-user",
       email: "person@cedarville.edu",
     });
-    expect(mocks.audit).toHaveBeenCalledWith("PORTAL_ACCESS_USER_ADDED", {
-      actorUserId: "admin",
-      entraOid: "id",
-    });
+    expect(mocks.audit).not.toHaveBeenCalled(); // The policy service persists the event in its transaction.
     expect(mocks.revalidate).toHaveBeenCalledWith("/admin/access");
   });
   it("never echoes provider bodies into error feedback", async () => {

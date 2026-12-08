@@ -1,3 +1,4 @@
+import { AccessManagementError } from "@/features/portal-access/policy";
 import { withAccessAdministration } from "@/features/portal-access/transactions";
 vi.mock("@/features/portal-access/transactions", () => ({ withAccessAdministration: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +8,7 @@ import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import {
+  changeAdminRoleAction,
   addAppCollaboratorAction,
   grantAdminRoleAction,
   reassignAppOwnerAction,
@@ -103,6 +105,11 @@ describe("admin actions", () => {
     });
   });
 
+  it("returns an actionable role-removal safeguard instead of a masked server error", async () => {
+    vi.mocked(withAccessAdministration).mockRejectedValueOnce(new AccessManagementError("At least one admin must remain explicitly allowed."));
+    const form = new FormData(); form.set("userId", targetUserId); form.set("operation", "remove");
+    expect(await changeAdminRoleAction({}, form)).toEqual({ error: "At least one admin must remain explicitly allowed." });
+  });
   it("grantAdminRoleAction requires an admin, ensures the target user exists, upserts ADMIN role, records audit, and revalidates admin views", async () => {
     mockUser();
 

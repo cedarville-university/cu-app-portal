@@ -144,15 +144,20 @@ export function createMembershipCache(
   now = () => performance.now(),
 ) {
   const cache = new Map<string, { expires: number; ids: string[] }>();
-  return async (id: string): Promise<string[]> => {
+  const getEvidence = async (id: string) => {
     const key = id.toLowerCase();
     const started = now();
     const hit = cache.get(key);
-    if (hit && hit.expires > started) return [...hit.ids];
+    if (hit && hit.expires > started)
+      return { expires: hit.expires, ids: [...hit.ids] };
     cache.delete(key);
     const ids = await load(key);
     if (cache.size >= 1000) cache.delete(cache.keys().next().value!);
-    cache.set(key, { expires: started + 240000, ids: [...ids] });
-    return [...ids];
+    const evidence = { expires: started + 240000, ids: [...ids] };
+    cache.set(key, evidence);
+    return { expires: evidence.expires, ids: [...evidence.ids] };
   };
+  return Object.assign(async (id: string) => (await getEvidence(id)).ids, {
+    getEvidence,
+  });
 }

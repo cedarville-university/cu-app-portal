@@ -1,3 +1,4 @@
+import { requirePortalPageAccess } from "@/features/portal-access/page-guard";
 import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
@@ -21,6 +22,7 @@ export default async function OnboardingStartPage({
 }: {
   searchParams: Promise<{ start?: string | string[] }>;
 }) {
+  await requirePortalPageAccess();
   const { start } = await searchParams;
   const selectedPath = getStartPath(start);
 

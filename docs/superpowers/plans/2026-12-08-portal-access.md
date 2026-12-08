@@ -67,8 +67,17 @@
 
 **Interfaces:** exercise real migration and transaction code from Tasks 1–3 with isolated data and providers. Tests never reset an existing database or call live Graph.
 
-- [ ] Add/run disposable database cases for activation preserving all existing identities, repeated enable not regranting, admission/activation race, concurrent user/role removal, group-only non-grandfathering and unauthenticated admin protection.
-- [ ] Run targeted auth/directory/access/admin/plugin suites, Prisma validation, production build and relevant browser checks; inspect all outputs.
-- [ ] Document migrations, Graph read prerequisites, activation/pause, revocation timing and propagation limits; mark design implemented only after verification.
-- [ ] Run fresh whole-branch reviewer, address important findings with failing regression tests, and verify final targeted suite/build as affected.
-- [ ] Commit implementation with plain-language Release-note entries and report verification and live-verification limits.
+- [x] Add/run disposable database cases for activation preserving all existing identities, repeated enable not regranting, admission/activation race, concurrent user/role removal, group-only non-grandfathering and unauthenticated admin protection.
+- [x] Run targeted auth/directory/access/admin/plugin suites, Prisma validation, production build and relevant browser checks; inspect all outputs.
+- [x] Document migrations, Graph read prerequisites, activation/pause, revocation timing and propagation limits; mark design implemented only after verification.
+- [x] Run fresh whole-branch reviewer, address important findings with failing regression tests, and verify final targeted suite/build as affected.
+- [x] Commit implementation with plain-language Release-note entries and report verification and live-verification limits.
+
+## Final verification — December 8, 2026
+
+- Full Vitest suite: 2,455 passed, 26 skipped. The 12 opt-in database cases were run separately and all passed; the remaining skips belong to existing optional suites.
+- Disposable PostgreSQL: migrations applied successfully and 12 integration cases passed, including activation/admission ordering, concurrent admin safeguards, no permanent grant for group-only users, nonblocking stalled directory evidence and audit rollback.
+- Playwright: complete admin lifecycle passed with auth bypass disabled and a locally signed Auth.js session. The same valid cookie was denied on protected pages after its allowance was revoked. Inline role-removal feedback and directory-credential isolation were exercised.
+- Prisma validation, TypeScript checking, production build and git whitespace checks passed.
+- Independent review findings were addressed with regression coverage: page-level guards, network-free policy transactions, unique authoritative user resolution, atomic audits, isolated browser directory settings and inline admin-role safeguards. No findings remain deferred.
+- Work stays on the feature branch. Production deployment, live Entra consent/sign-in and production activation were not performed.

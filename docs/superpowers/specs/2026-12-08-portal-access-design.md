@@ -1,6 +1,6 @@
 # CU Launch allowed users and groups
 
-Status: approved by the user, 2026-12-08. Implementation and verification are recorded in the companion plan.
+Status: approved and implemented in the feature worktree, 2026-12-08. Verification is recorded in the companion plan; production rollout remains separate.
 
 ## Intent
 

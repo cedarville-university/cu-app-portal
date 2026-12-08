@@ -2,7 +2,6 @@
 import { z } from "zod/v3";
 import { revalidatePath } from "next/cache";
 import { requireAdminUserId } from "@/features/admin/roles";
-import { recordAuditEvent } from "@/lib/audit";
 import { AccessManagementError, PortalAccessError } from "./policy";
 import { applyPortalAccessChange, type AccessChange } from "./management";
 export type AccessFormState = { error?: string; message?: string };
@@ -38,7 +37,6 @@ export async function managePortalAccessAction(
       change = { type: intent, groupId: parsed.data.toLowerCase() };
     } else return { error: "Choose an access action." };
     const result = await applyPortalAccessChange(actorUserId, change);
-    await recordAuditEvent(result.event, { actorUserId, ...result.details });
     revalidatePath("/admin/access");
     revalidatePath("/admin/users");
     return { message: result.message };

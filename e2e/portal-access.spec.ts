@@ -1,3 +1,4 @@
+import { encode } from "next-auth/jwt";
 import { test, expect } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 const databaseUrl = process.env.PORTAL_ACCESS_TEST_DATABASE_URL;
@@ -52,6 +53,29 @@ test("admin reviews, activates, preserves users, sees last-admin protection and 
   page,
 }) => {
   test.setTimeout(60000);
+  const cookie = await encode({
+    token: {
+      sub: "access-e2e-admin",
+      userId: "access-e2e-admin",
+      entraOid: "e2e-bypass-user",
+      email: "e2e-bypass@cedarville.edu",
+      name: "E2E Bypass User",
+    },
+    secret: "disposable-access-test-secret",
+    salt: "authjs.session-token",
+    maxAge: 3600,
+  });
+  await page.context().addCookies([
+    {
+      name: "authjs.session-token",
+      value: cookie,
+      domain: "127.0.0.1",
+      path: "/",
+      httpOnly: true,
+      secure: false,
+      sameSite: "Lax",
+    },
+  ]);
   await page.goto("/admin/access");
   await expect(
     page.getByRole("heading", { name: "Portal Access" }),
@@ -76,6 +100,21 @@ test("admin reviews, activates, preserves users, sees last-admin protection and 
     path: "test-results/portal-access.png",
     fullPage: true,
   });
+  await page.getByRole("button", { name: "Remove Existing User" }).click();
+  await expect(
+    page.getByText("Existing User", { exact: true }),
+  ).not.toBeVisible();
+  await prisma!.userRole.create({
+    data: { userId: "access-e2e-existing", role: "ADMIN" },
+  });
+  await page.goto("/admin/users/access-e2e-admin");
+  await page.getByRole("button", { name: "Remove Admin" }).click();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "At least one admin must remain explicitly allowed" }),
+  ).toBeVisible();
+  await page.goto("/admin/access");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Pause restrictions" }).click();
   await expect(
@@ -93,12 +132,37 @@ test("admin reviews, activates, preserves users, sees last-admin protection and 
   await expect(
     page.getByRole("heading", { name: "Restrictions active" }),
   ).toBeVisible();
-  expect(await prisma!.portalAllowedUser.count()).toBe(2);
+  expect(await prisma!.portalAllowedUser.count()).toBe(1);
   await page.getByLabel("Group name", { exact: true }).fill("Staff");
   await page.getByRole("button", { name: "Search Entra groups" }).click();
   await expect(
     page.getByRole("alert").filter({ hasText: "Group search is unavailable" }),
   ).toBeVisible();
+
+  // Keep the same valid Auth.js cookie and revoke only its portal allowance.
+  await prisma!.portalAllowedUser.delete({
+    where: { entraOid: "e2e-bypass-user" },
+  });
+  for (const path of [
+    "/create",
+    "/create/web-app",
+    "/onboarding",
+    "/apps",
+    "/admin/access",
+  ]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/access-denied$/);
+    await expect(
+      page.getByRole("heading", { name: "CU Launch access is limited" }),
+    ).toBeVisible();
+  }
+  await prisma!.portalAllowedUser.create({
+    data: {
+      entraOid: "e2e-bypass-user",
+      email: "e2e-bypass@cedarville.edu",
+      displayName: "E2E Bypass User",
+    },
+  });
   await prisma!.userRole.deleteMany();
   await page.goto("/admin/access");
   await expect(

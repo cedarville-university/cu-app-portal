@@ -1,6 +1,6 @@
 import { ClientSecretCredential } from "@azure/identity";
 import { loadDirectoryConfig } from "./config";
-import { createEntraDirectoryClient } from "./entra-directory";
+import { createAccessUserLookup } from "./access-users";
 import { createEntraGroupClient, createMembershipCache } from "./groups";
 let runtime: ReturnType<typeof createRuntime> | undefined;
 function createRuntime() {
@@ -19,13 +19,19 @@ function createRuntime() {
     return token.token;
   };
   const groups = createEntraGroupClient({ tokenProvider });
+  const memberships = createMembershipCache(groups.getUserGroupIds);
   return {
     ...groups,
-    getUserGroupIds: createMembershipCache(groups.getUserGroupIds),
-    findEligibleUserByEmail: createEntraDirectoryClient({
-      tokenProvider,
-      allowedEmailDomain: config.allowedEmailDomain,
-    }).findEligibleUserByEmail,
+    getUserGroupIds: memberships,
+    getUserMembershipEvidence: async (id: string) => {
+      const evidence = await memberships.getEvidence(id);
+      return {
+        entraOid: id.toLowerCase(),
+        groupIds: evidence.ids,
+        expiresAt: evidence.expires,
+      };
+    },
+    findEligibleUserByEmail: createAccessUserLookup({ tokenProvider }),
   };
 }
 export function getPortalDirectory() {

@@ -17,10 +17,10 @@ At least one portal ADMIN must remain explicitly listed in Allowed Users after a
 
 ## Managing users and groups
 
-- **Allow a user** resolves a Cedarville email through Entra and saves the immutable user object ID. It can approve someone before their first sign-in. An email rename keeps the grant attached to the same identity; reusing the old address does not transfer access.
+- **Allow a user** resolves a unique authoritative Cedarville email (UPN, primary mail or SMTP alias) through Entra and saves the immutable user object ID. Alternate contact addresses do not grant access, and ambiguous matches across directory pages are rejected. It can approve someone before their first sign-in. An email rename keeps the grant attached to the same identity; reusing the old address does not transfer access.
 - **Find an Entra group** searches directory names. Selecting a result re-resolves its object ID on the server before saving its current name. Direct and nested members qualify. Names are labels; IDs control authorization.
 - Allowed lists support search, pagination and removal. Existing app ownership, collaboration invitations, repositories and role assignments are unchanged. Collaboration invitations do not bypass portal eligibility.
-- Additions, removals, activation and pause are recorded in the existing Events log.
+- Additions, removals, activation and pause are recorded atomically in the existing Events log, with the acting admin and policy revision. A failed audit write rolls the policy change back.
 
 ## Directory registration
 
@@ -36,7 +36,7 @@ Permissions must be verified in the live tenant. This change does not grant cons
 
 ## Revocation and failures
 
-Every protected website server request and authenticated plugin request checks current policy and individual grants. Group membership evidence is cached per process for at most four minutes from the beginning of its lookup; cache hits do not renew that deadline. Group fetches have a ten-second overall deadline, fixed-origin pagination, redirect rejection and response validation. Expired evidence is never used to allow access during an outage.
+Every protected website server request and authenticated plugin request checks current policy and individual grants. Group membership evidence is cached per process for at most four minutes from the beginning of its lookup; cache hits do not renew that deadline. Network membership fetches run outside database transactions and policy locks. Fresh evidence is compared with current grants under the lock before admission or an admin change. Group fetches have a ten-second overall deadline, fixed-origin pagination, redirect rejection and response validation. Expired evidence is never used to allow access during an outage.
 
 Local list edits apply to subsequent requests immediately. Externally changed memberships stop qualifying a user within five minutes after Graph reflects the change. Microsoft's own directory propagation can take longer. Already-rendered content and operations that have already started cannot be recalled.
 
@@ -66,4 +66,4 @@ PORTAL_ACCESS_TEST_DATABASE_URL=postgresql://access:access@127.0.0.1:55438/porta
 docker stop cu-launch-access-tests
 ```
 
-The dedicated browser configuration starts its own test-only server on port 3018. The normal Playwright run skips this destructive-fixture case unless the disposable test environment is supplied. Live Graph, SSO and production activation require separate verification after deployment.
+The dedicated browser configuration starts its own server on port 3018 with authentication bypass disabled, dummy Entra configuration and a locally signed test session. It verifies that the same still-valid Auth.js cookie loses protected-page access when its allowance is removed, without contacting Entra. Directory credentials are explicitly blanked so group-search failure checks cannot contact the live tenant. The normal Playwright run skips this fixture case; run it through the dedicated isolated configuration. Live Graph, SSO and production activation require separate verification after deployment.

@@ -29,8 +29,17 @@ export default defineConfig({
     env: {
       DATABASE_URL: databaseUrl,
       AUTH_SECRET: "disposable-access-test-secret",
-      E2E_AUTH_BYPASS: "true",
+      E2E_AUTH_BYPASS: "false",
+      AUTH_URL: "http://127.0.0.1:3018",
+      AUTH_TRUST_HOST: "true",
+      AUTH_MICROSOFT_ENTRA_ID_ID: "access-test-client",
+      AUTH_MICROSOFT_ENTRA_ID_SECRET: "access-test-client-secret",
+      AUTH_MICROSOFT_ENTRA_ID_ISSUER:
+        "https://login.microsoftonline.com/access-test-tenant/v2.0",
       PORTAL_MCP_ENABLED: "false",
+      ENTRA_DIRECTORY_TENANT_ID: "",
+      ENTRA_DIRECTORY_CLIENT_ID: "",
+      ENTRA_DIRECTORY_CLIENT_SECRET: "",
     },
   },
 });

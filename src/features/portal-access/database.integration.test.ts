@@ -5,6 +5,7 @@ const fixtures = vi.hoisted(() => ({
   db: undefined as PrismaClient | undefined,
   memberships: new Map<string, string[]>(),
   actor: "admin-a",
+  membershipWait: undefined as undefined | (() => Promise<void>),
 }));
 const databaseUrl = process.env.PORTAL_ACCESS_TEST_DATABASE_URL;
 if (databaseUrl) {
@@ -25,7 +26,18 @@ vi.mock("@/lib/db", () => ({
 }));
 vi.mock("@/features/directory/runtime", () => ({
   getPortalDirectory: () => ({
-    getUserGroupIds: async (id: string) => fixtures.memberships.get(id) ?? [],
+    getUserGroupIds: async (id: string) => {
+      await fixtures.membershipWait?.();
+      return fixtures.memberships.get(id) ?? [];
+    },
+    getUserMembershipEvidence: async (id: string) => {
+      await fixtures.membershipWait?.();
+      return {
+        entraOid: id.toLowerCase(),
+        groupIds: fixtures.memberships.get(id) ?? [],
+        expiresAt: performance.now() + 240000,
+      };
+    },
     getGroup: async (id: string) => ({
       id,
       displayName: "Verified directory name",
@@ -69,8 +81,10 @@ async function user(id: string, entraOid: string, admin = false) {
 }
 describe.skipIf(!databaseUrl)("portal access on disposable PostgreSQL", () => {
   beforeEach(async () => {
+    fixtures.membershipWait = undefined;
     fixtures.memberships.clear();
     fixtures.actor = "admin-a";
+    await db().auditLog.deleteMany();
     await db().userRole.deleteMany();
     await db().portalAllowedUser.deleteMany();
     await db().portalAllowedGroup.deleteMany();
@@ -237,5 +251,81 @@ describe.skipIf(!databaseUrl)("portal access on disposable PostgreSQL", () => {
         })
       ).enabled,
     ).toBe(true);
+  });
+  it("does not hold the policy lock while waiting for group evidence", async () => {
+    await applyPortalAccessChange("admin-a", { type: "enable" });
+    await applyPortalAccessChange("admin-a", { type: "add-group", groupId });
+    let release!: () => void;
+    let entered!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const ready = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    fixtures.membershipWait = async () => {
+      entered();
+      await waiting;
+    };
+    const admission = withPortalAdmission(
+      newcomer,
+      async () => "group-admission",
+    );
+    admission.catch(() => undefined);
+    await ready;
+    try {
+      const pause = applyPortalAccessChange("admin-a", { type: "pause" });
+      expect(
+        await Promise.race([
+          pause.then(() => true),
+          new Promise((resolve) => setTimeout(() => resolve(false), 500)),
+        ]),
+      ).toBe(true);
+      await pause;
+    } finally {
+      release();
+      fixtures.membershipWait = undefined;
+      await admission.catch(() => undefined);
+    }
+  });
+  it("rolls back an access change if its required audit event cannot be saved", async () => {
+    await applyPortalAccessChange("admin-a", { type: "enable" });
+    await db().$executeRawUnsafe(
+      `CREATE OR REPLACE FUNCTION access_test_reject_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.event = 'PORTAL_ACCESS_PAUSED' THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END; $$`,
+    );
+    await db().$executeRawUnsafe(
+      `CREATE TRIGGER access_test_audit_failure BEFORE INSERT ON "AuditLog" FOR EACH ROW EXECUTE FUNCTION access_test_reject_audit()`,
+    );
+    try {
+      await expect(
+        applyPortalAccessChange("admin-a", { type: "pause" }),
+      ).rejects.toThrow();
+      expect(
+        (
+          await db().portalAccessPolicy.findUniqueOrThrow({
+            where: { id: "portal" },
+          })
+        ).enabled,
+      ).toBe(true);
+    } finally {
+      await db().$executeRawUnsafe(
+        `DROP TRIGGER access_test_audit_failure ON "AuditLog"`,
+      );
+      await db().$executeRawUnsafe(`DROP FUNCTION access_test_reject_audit()`);
+    }
+  });
+
+  it("records the actor and committed policy revision in the same access transaction", async () => {
+    await applyPortalAccessChange("admin-a", { type: "enable" });
+    const events = await db().auditLog.findMany({
+      where: { event: "PORTAL_ACCESS_ENABLED" },
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0].details).toMatchObject({
+      actorUserId: "admin-a",
+      username: "admin-a",
+      firstActivation: true,
+      policyRevision: 1,
+    });
   });
 });

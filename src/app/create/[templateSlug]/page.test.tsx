@@ -1,3 +1,4 @@
+vi.mock("@/features/portal-access/page-guard", () => ({ requirePortalPageAccess: vi.fn() }));
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import TemplatePage from "./page";

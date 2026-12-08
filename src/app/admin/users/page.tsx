@@ -1,10 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import React from "react";
-import {
-  grantAdminRoleAction,
-  removeAdminRoleAction,
-} from "@/features/admin/actions";
+import { AdminRoleForm } from "@/features/admin/admin-role-form";
 import { AdminNotAuthorized, getAdminUserIdOrNull } from "@/features/admin/guard";
 import { Pagination } from "@/features/admin/pagination";
 import {
@@ -15,7 +12,6 @@ import {
 } from "@/features/admin/query-params";
 import { AdminSearchForm } from "@/features/admin/search-form";
 import { formatDateTime } from "@/features/admin/status";
-import { PendingSubmitButton } from "@/features/forms/pending-submit-button";
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 
@@ -149,9 +145,7 @@ export default async function AdminUsersPage({
             <tbody>
               {users.map((user) => {
                 const isAdmin = user.roles.some((role) => role.role === "ADMIN");
-                const roleAction = isAdmin
-                  ? removeAdminRoleAction.bind(null, user.id)
-                  : grantAdminRoleAction.bind(null, user.id);
+
 
                 return (
                   <tr key={user.id}>
@@ -179,19 +173,7 @@ export default async function AdminUsersPage({
                       ) : "Never recorded"}
                     </td>
                     <td>
-                      <form action={roleAction}>
-                        <PendingSubmitButton
-                          idleLabel={isAdmin ? "Remove Admin" : "Make Admin"}
-                          pendingLabel={isAdmin ? "Removing..." : "Granting..."}
-                          statusText={
-                            isAdmin
-                              ? "Removing administrator role."
-                              : "Granting administrator role."
-                          }
-                          variant={isAdmin ? "danger" : "secondary"}
-                          size="sm"
-                        />
-                      </form>
+                      <AdminRoleForm userId={user.id} isAdmin={isAdmin} />
                     </td>
                   </tr>
                 );

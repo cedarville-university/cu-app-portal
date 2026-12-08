@@ -1,5 +1,6 @@
 "use server";
 
+import { AccessManagementError, PortalAccessError } from "@/features/portal-access/policy";
 import { withAccessAdministration } from "@/features/portal-access/transactions";
 import { revalidatePath } from "next/cache";
 import { removeAppCollaborator } from "@/features/collaboration-invites/remove-collaborator";
@@ -112,7 +113,7 @@ export async function removeAdminRoleAction(userId: string) {
       });
 
       if (adminCount <= 1) {
-        throw new Error("At least one admin must remain.");
+        throw new AccessManagementError("At least one admin must remain.");
       }
 
       await tx.userRole.delete({
@@ -274,4 +275,18 @@ export async function updateUserGithubUsernameAction(
     githubUsername,
   });
   revalidateAdminViews(undefined, { userId });
+}
+
+export type AdminRoleFormState = { error?: string; message?: string };
+export async function changeAdminRoleAction(_previous: AdminRoleFormState, form: FormData): Promise<AdminRoleFormState> {
+  try {
+    const userId = form.get("userId");
+    const operation = form.get("operation");
+    if (typeof userId !== "string" || !userId || userId.length > 100 || (operation !== "grant" && operation !== "remove")) return { error: "Choose a valid user and role action." };
+    if (operation === "grant") await grantAdminRoleAction(userId);
+    else await removeAdminRoleAction(userId);
+    return { message: operation === "grant" ? "Administrator role granted." : "Administrator role removed." };
+  } catch (error) {
+    return { error: error instanceof AccessManagementError || error instanceof PortalAccessError ? error.message : "The administrator role could not be updated. Please try again." };
+  }
 }

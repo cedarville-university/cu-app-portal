@@ -22,6 +22,7 @@ vi.mock("@/features/admin/guard", () => ({
 }));
 
 vi.mock("@/features/admin/actions", () => ({
+  changeAdminRoleAction: vi.fn(),
   grantAdminRoleAction: vi.fn(),
   removeAdminRoleAction: vi.fn(),
   updateUserGithubUsernameAction: vi.fn(),
