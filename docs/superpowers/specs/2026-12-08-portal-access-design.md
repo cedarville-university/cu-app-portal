@@ -1,6 +1,6 @@
 # CU Launch allowed users and groups
 
-Status: proposed for approval, 2026-12-08.
+Status: approved by the user, 2026-12-08. Implementation and verification are recorded in the companion plan.
 
 ## Intent
 

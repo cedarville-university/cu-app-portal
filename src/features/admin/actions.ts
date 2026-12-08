@@ -1,6 +1,6 @@
 "use server";
 
-import { Prisma } from "@prisma/client";
+import { withAccessAdministration } from "@/features/portal-access/transactions";
 import { revalidatePath } from "next/cache";
 import { removeAppCollaborator } from "@/features/collaboration-invites/remove-collaborator";
 import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
@@ -70,7 +70,7 @@ export async function grantAdminRoleAction(userId: string) {
   const actorUserId = await requireAdminUserId();
 
   await ensureUserExists(userId);
-  await prisma.userRole.upsert({
+  await withAccessAdministration(actorUserId, tx => tx.userRole.upsert({
     where: {
       userId_role: {
         userId,
@@ -82,7 +82,7 @@ export async function grantAdminRoleAction(userId: string) {
       userId,
       role: "ADMIN",
     },
-  });
+  }));
   await recordAuditEvent("ADMIN_ROLE_GRANTED", {
     actorUserId,
     targetUserId: userId,
@@ -92,7 +92,7 @@ export async function grantAdminRoleAction(userId: string) {
 
 export async function removeAdminRoleAction(userId: string) {
   const actorUserId = await requireAdminUserId();
-  const roleRemoved = await prisma.$transaction(
+  const roleRemoved = await withAccessAdministration(actorUserId,
     async (tx) => {
       const targetRole = await tx.userRole.findUnique({
         where: {
@@ -126,7 +126,6 @@ export async function removeAdminRoleAction(userId: string) {
 
       return true;
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
 
   if (!roleRemoved) {

@@ -1,3 +1,4 @@
+vi.mock("@/features/portal-access/transactions", () => ({ withPortalAdmission: async (_identity: unknown, callback: (tx: object) => Promise<unknown>) => callback({}) }));
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EnabledPortalApiConfig } from "@/features/portal-api/config";
 import { PortalApiError } from "@/features/portal-api/errors";
@@ -64,6 +65,12 @@ const enabledEnvironment = {
   PORTAL_MCP_ENTRA_SCOPE: config.requiredScope,
 };
 
+it("returns 403 without an authentication challenge for a valid but ineligible principal", async () => {
+  mocks.authenticatePortalApiRequest.mockRejectedValueOnce(new PortalApiError("FORBIDDEN", "Your account does not have access to CU Launch."));
+  const response = await POST(new Request("https://portal.example.edu/api/mcp", { method: "POST" }));
+  expect(response.status).toBe(403);
+  expect(response.headers.get("WWW-Authenticate")).toBeNull();
+});
 describe("portal MCP route authentication", () => {
   beforeEach(() => {
     vi.clearAllMocks();

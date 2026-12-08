@@ -1,5 +1,6 @@
 import type { NextAuthConfig } from "next-auth";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
+import { PortalAccessError } from "@/features/portal-access/policy";
 import { isE2EAuthBypassEnabled } from "@/auth/e2e-bypass";
 import { recordAuditEvent } from "@/lib/audit";
 import { z } from "zod/v3";
@@ -70,22 +71,43 @@ export async function authConfig() {
           return false;
         }
 
-        const { prisma } = await import("@/lib/db");
+        const identity = {
+          entraOid: profile.oid,
+          email: user.email,
+          displayName: user.name,
+        };
+        const { withPortalAdmission } = await import(
+          "@/features/portal-access/transactions"
+        );
         const lastLoginAt = new Date();
-        const syncedUser = await prisma.user.upsert({
-          where: { entraOid: profile.oid },
-          update: {
-            email: user.email,
-            displayName: user.name,
-            lastLoginAt,
-          },
-          create: {
-            entraOid: profile.oid,
-            email: user.email,
-            displayName: user.name,
-            lastLoginAt,
-          },
-        });
+        let syncedUser;
+        try {
+          syncedUser = await withPortalAdmission(
+            identity,
+            async (tx) =>
+              await tx.user.upsert({
+                where: { entraOid: identity.entraOid },
+                update: {
+                  email: identity.email,
+                  displayName: identity.displayName,
+                  lastLoginAt,
+                },
+                create: {
+                  entraOid: identity.entraOid,
+                  email: identity.email,
+                  displayName: identity.displayName,
+                  lastLoginAt,
+                },
+              }),
+          );
+        } catch (error) {
+          if (error instanceof PortalAccessError) {
+            return error.reason === "unavailable"
+              ? "/access-denied?reason=unavailable"
+              : "/access-denied";
+          }
+          throw error;
+        }
 
         user.id = syncedUser.id;
 

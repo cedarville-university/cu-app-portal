@@ -1,15 +1,13 @@
+import { withPortalAdmission } from "@/features/portal-access/transactions";
+import { PortalAccessError } from "@/features/portal-access/policy";
 import type { User } from "@prisma/client";
 import type { JWTVerifyGetKey } from "jose";
 import { userHasAdminRole } from "@/features/app-requests/access";
-import { prisma } from "@/lib/db";
 import {
   validatePortalApiBearerToken,
   type ValidatedEntraPrincipal,
 } from "./auth";
-import {
-  loadPortalApiConfig,
-  type EnabledPortalApiConfig,
-} from "./config";
+import { loadPortalApiConfig, type EnabledPortalApiConfig } from "./config";
 import { PortalApiError } from "./errors";
 
 type PortalUser = Pick<User, "id" | "entraOid" | "email" | "displayName">;
@@ -41,26 +39,36 @@ type AuthenticationDependencies = PrincipalDependencies & {
   jwks?: JWTVerifyGetKey;
 };
 
-const defaultUserStore = prisma.user as unknown as PortalUserStore;
-
 export async function resolvePortalActor(
   principal: ValidatedEntraPrincipal,
   dependencies: PrincipalDependencies = {},
 ): Promise<PortalActor> {
-  const users = dependencies.users ?? defaultUserStore;
   const hasAdminRole = dependencies.hasAdminRole ?? userHasAdminRole;
-  const user = await users.upsert({
-    where: { entraOid: principal.entraOid },
-    update: {
-      email: principal.email,
-      displayName: principal.displayName,
-    },
-    create: {
-      entraOid: principal.entraOid,
-      email: principal.email,
-      displayName: principal.displayName,
-    },
-  });
+  let user: PortalUser;
+  try {
+    user = await withPortalAdmission(principal, async (tx) =>
+      (dependencies.users ?? tx.user).upsert({
+        where: { entraOid: principal.entraOid },
+        update: {
+          email: principal.email,
+          displayName: principal.displayName,
+        },
+        create: {
+          entraOid: principal.entraOid,
+          email: principal.email,
+          displayName: principal.displayName,
+        },
+      }),
+    );
+  } catch (error) {
+    if (error instanceof PortalAccessError) {
+      throw new PortalApiError(
+        error.reason === "denied" ? "FORBIDDEN" : "PROVIDER_FAILURE",
+        error.message,
+      );
+    }
+    throw error;
+  }
 
   return {
     userId: user.id,
