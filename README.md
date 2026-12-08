@@ -22,6 +22,10 @@ Azure deployments keep the Next.js runtime cache in writable `/home/cu-app-porta
 
 CU Launch is Cedarville's internal portal for staff to launch managed GitHub repositories from approved templates and publish them through CU Launch.
 
+## Portal access
+
+Administrators can manage allowed Cedarville users and Entra groups under **Admin → Access**. The website and Codex plugin share the same policy. Restrictions begin in review mode; first activation preserves every existing user exactly once. At least one admin remains explicitly allowed. See [access setup, activation and verification](docs/portal/portal-access.md).
+
 ## What It Does
 
 Published browser apps can have a stable, memorable share link. In App Details → Overview, an owner or administrator chooses a link name; owners and collaborators can then copy the link. The public `/launch/{alias}` endpoint redirects to the managed Azure app, where normal app sign-in still applies. Names remain reserved after deletion. See [share links and the Fastly handoff](docs/portal/launch-links.md) for migration and rollout instructions.

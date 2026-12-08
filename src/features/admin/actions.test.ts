@@ -1,3 +1,6 @@
+import { AccessManagementError } from "@/features/portal-access/policy";
+import { withAccessAdministration } from "@/features/portal-access/transactions";
+vi.mock("@/features/portal-access/transactions", () => ({ withAccessAdministration: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { revalidatePath } from "next/cache";
 import { removeAppCollaborator } from "@/features/collaboration-invites/remove-collaborator";
@@ -5,6 +8,7 @@ import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import {
+  changeAdminRoleAction,
   addAppCollaboratorAction,
   grantAdminRoleAction,
   reassignAppOwnerAction,
@@ -89,6 +93,7 @@ function mockApp(userId = ownerUserId) {
 describe("admin actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(withAccessAdministration).mockImplementation(async (_actor, callback) => callback(prisma as never));
     vi.mocked(safeNotifyAppEvent).mockReset();
     vi.mocked(requireAdminUserId).mockResolvedValue(adminUserId);
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
@@ -100,6 +105,11 @@ describe("admin actions", () => {
     });
   });
 
+  it("returns an actionable role-removal safeguard instead of a masked server error", async () => {
+    vi.mocked(withAccessAdministration).mockRejectedValueOnce(new AccessManagementError("At least one admin must remain explicitly allowed."));
+    const form = new FormData(); form.set("userId", targetUserId); form.set("operation", "remove");
+    expect(await changeAdminRoleAction({}, form)).toEqual({ error: "At least one admin must remain explicitly allowed." });
+  });
   it("grantAdminRoleAction requires an admin, ensures the target user exists, upserts ADMIN role, records audit, and revalidates admin views", async () => {
     mockUser();
 
@@ -148,10 +158,7 @@ describe("admin actions", () => {
     await removeAdminRoleAction(targetUserId);
 
     expect(requireAdminUserId).toHaveBeenCalled();
-    expect(prisma.$transaction).toHaveBeenCalledWith(
-      expect.any(Function),
-      { isolationLevel: "Serializable" },
-    );
+    expect(withAccessAdministration).toHaveBeenCalledWith(adminUserId, expect.any(Function));
     expect(prisma.userRole.findUnique).toHaveBeenCalledWith({
       where: {
         userId_role: {
@@ -191,7 +198,7 @@ describe("admin actions", () => {
     expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 
-  it("removeAdminRoleAction uses a serializable transaction, deletes ADMIN by compound key otherwise, records audit, and revalidates admin views", async () => {
+  it("removeAdminRoleAction uses shared access administration, deletes ADMIN by compound key otherwise, records audit, and revalidates admin views", async () => {
     vi.mocked(prisma.userRole.findUnique).mockResolvedValueOnce({
       id: "role-123",
       userId: targetUserId,
@@ -204,10 +211,7 @@ describe("admin actions", () => {
     await removeAdminRoleAction(targetUserId);
 
     expect(requireAdminUserId).toHaveBeenCalled();
-    expect(prisma.$transaction).toHaveBeenCalledWith(
-      expect.any(Function),
-      { isolationLevel: "Serializable" },
-    );
+    expect(withAccessAdministration).toHaveBeenCalledWith(adminUserId, expect.any(Function));
     expect(prisma.userRole.findUnique).toHaveBeenCalledWith({
       where: {
         userId_role: {

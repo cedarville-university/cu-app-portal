@@ -85,6 +85,7 @@ async function handle(request: Request) {
       }
     }
 
+    if (error instanceof PortalApiError && error.code === "FORBIDDEN") return errorResponse(error, 403);
     return errorResponse(error, 500);
   }
 }

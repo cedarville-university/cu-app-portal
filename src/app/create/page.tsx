@@ -1,3 +1,4 @@
+import { requirePortalPageAccess } from "@/features/portal-access/page-guard";
 import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
@@ -9,6 +10,7 @@ import { getTemplatePolicy } from "@/features/templates/policy";
 export const metadata: Metadata = { title: "Launch New App" };
 
 export default async function CreatePage() {
+  await requirePortalPageAccess();
   const templateGroups = getActiveTemplateGroups();
 
   return (

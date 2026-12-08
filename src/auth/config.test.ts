@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const admissionMock = vi.hoisted(() => vi.fn());
+vi.mock("@/features/portal-access/transactions", () => ({
+  withPortalAdmission: admissionMock,
+}));
 const recordAuditEventMock = vi.hoisted(() => vi.fn());
 const prismaUserUpsertMock = vi.hoisted(() => vi.fn());
 const ensureInitialAdminRoleMock = vi.hoisted(() => vi.fn());
@@ -22,6 +26,11 @@ vi.mock("@/features/admin/roles", () => ({
 
 describe("authConfig", () => {
   beforeEach(() => {
+    admissionMock
+      .mockReset()
+      .mockImplementation(async (_identity, callback) =>
+        callback({ user: { upsert: prismaUserUpsertMock } }),
+      );
     vi.resetModules();
     vi.stubEnv("DATABASE_URL", "postgresql://localhost:5432/portal");
     vi.stubEnv("AUTH_SECRET", "test-secret");
@@ -41,6 +50,34 @@ describe("authConfig", () => {
     ensureInitialAdminRoleMock.mockReset();
   });
 
+  it("rejects an ineligible first sign-in before creating a user", async () => {
+    const { PortalAccessError } = await import(
+      "@/features/portal-access/policy"
+    );
+    admissionMock.mockRejectedValueOnce(new PortalAccessError("denied"));
+    const config = await (await import("./config")).authConfig();
+    const result = await config.callbacks?.signIn?.({
+      user: { email: "new@cedarville.edu", name: "New User" },
+      profile: { oid: "new-oid" },
+    } as never);
+    expect(result).toBe("/access-denied");
+    expect(prismaUserUpsertMock).not.toHaveBeenCalled();
+    expect(ensureInitialAdminRoleMock).not.toHaveBeenCalled();
+  });
+  it("distinguishes unavailable membership verification from a denied sign-in", async () => {
+    const { PortalAccessError } = await import(
+      "@/features/portal-access/policy"
+    );
+    admissionMock.mockRejectedValueOnce(new PortalAccessError("unavailable"));
+    const config = await (await import("./config")).authConfig();
+    expect(
+      await config.callbacks?.signIn?.({
+        user: { email: "new@cedarville.edu", name: "New" },
+        profile: { oid: "new-oid" },
+      } as never),
+    ).toBe("/access-denied?reason=unavailable");
+    expect(prismaUserUpsertMock).not.toHaveBeenCalled();
+  });
   it("uses jwt sessions and microsoft entra id provider", async () => {
     const { authConfig } = await import("./config");
     const config = await authConfig();

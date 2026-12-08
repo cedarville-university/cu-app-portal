@@ -1,9 +1,8 @@
+import { AdminRoleForm } from "@/features/admin/admin-role-form";
 import type { Metadata } from "next";
 import Link from "next/link";
 import React from "react";
 import {
-  grantAdminRoleAction,
-  removeAdminRoleAction,
   updateUserGithubUsernameAction,
 } from "@/features/admin/actions";
 import { AdminNotAuthorized, getAdminUserIdOrNull } from "@/features/admin/guard";
@@ -127,9 +126,6 @@ export default async function AdminUserDetailPage({
   }
 
   const isAdmin = user.roles.some((role) => role.role === "ADMIN");
-  const roleAction = isAdmin
-    ? removeAdminRoleAction.bind(null, user.id)
-    : grantAdminRoleAction.bind(null, user.id);
   const collaborations = user.appAccess.map((access) => access.appRequest);
 
   return (
@@ -203,19 +199,7 @@ export default async function AdminUserDetailPage({
             </div>
           </form>
 
-          <form action={roleAction} style={{ marginTop: "1rem" }}>
-            <PendingSubmitButton
-              idleLabel={isAdmin ? "Remove Admin" : "Make Admin"}
-              pendingLabel={isAdmin ? "Removing..." : "Granting..."}
-              statusText={
-                isAdmin
-                  ? "Removing administrator role."
-                  : "Granting administrator role."
-              }
-              variant={isAdmin ? "danger" : "secondary"}
-              size="sm"
-            />
-          </form>
+          <div style={{ marginTop: "1rem" }}><AdminRoleForm userId={user.id} isAdmin={isAdmin} /></div>
         </section>
       </div>
 

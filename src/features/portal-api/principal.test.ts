@@ -1,3 +1,13 @@
+const admissionMock = vi.hoisted(() => vi.fn());
+vi.mock("@/features/portal-access/transactions", () => ({
+  withPortalAdmission: admissionMock,
+}));
+import { PortalAccessError } from "@/features/portal-access/policy";
+beforeEach(() => {
+  admissionMock
+    .mockReset()
+    .mockImplementation(async (_identity, callback) => callback({}));
+});
 import {
   SignJWT,
   createLocalJWKSet,
@@ -5,7 +15,15 @@ import {
   generateKeyPair,
   type JWTVerifyGetKey,
 } from "jose";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { PortalApiError } from "./errors";
 import {
   authenticatePortalApiRequest,
@@ -25,8 +43,7 @@ const enabledEnvironment = {
   PORTAL_APP_URL: "https://portal.example.edu",
   PORTAL_MCP_RESOURCE_URL: "https://portal.example.edu/api/mcp",
   PORTAL_MCP_ENTRA_TENANT_ID: "tenant-1",
-  PORTAL_MCP_ENTRA_ISSUER:
-    "https://login.microsoftonline.com/tenant-1/v2.0",
+  PORTAL_MCP_ENTRA_ISSUER: "https://login.microsoftonline.com/tenant-1/v2.0",
   PORTAL_MCP_ENTRA_AUDIENCE: "api://portal-mcp",
   PORTAL_MCP_ENTRA_SCOPE: "Portal.Codex",
 };
@@ -68,10 +85,35 @@ afterEach(() => {
 });
 
 describe("resolvePortalActor", () => {
+  it("denies plugin access before creating or refreshing an actor", async () => {
+    const { store, users } = createInMemoryUserStore();
+    admissionMock.mockRejectedValueOnce(new PortalAccessError("denied"));
+    await expect(
+      resolvePortalActor(
+        { entraOid: "new", email: "new@cedarville.edu", displayName: "New" },
+        { users: store },
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(users.size).toBe(0);
+  });
+  it("returns a safe provider failure when group verification is unavailable", async () => {
+    const { store } = createInMemoryUserStore();
+    admissionMock.mockRejectedValueOnce(new PortalAccessError("unavailable"));
+    await expect(
+      resolvePortalActor(
+        { entraOid: "new", email: "new@cedarville.edu", displayName: "New" },
+        { users: store },
+      ),
+    ).rejects.toMatchObject({ code: "PROVIDER_FAILURE" });
+  });
   it("refreshes admin roles on every resolution so removal revokes later access", async () => {
     const { store } = createInMemoryUserStore();
     let isAdmin = true;
-    const principal = { entraOid: "admin", email: "admin@cedarville.edu", displayName: "Admin" };
+    const principal = {
+      entraOid: "admin",
+      email: "admin@cedarville.edu",
+      displayName: "Admin",
+    };
     const deps = { users: store, hasAdminRole: async () => isAdmin };
     expect((await resolvePortalActor(principal, deps)).isAdmin).toBe(true);
     isAdmin = false;

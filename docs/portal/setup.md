@@ -1,5 +1,9 @@
 # CU Launch Setup
 
+## Portal allowed users and groups
+
+Apply migration `20261208120000_portal_access` before deploying this portal version. Restrictions initially remain off. An admin reviews **Admin → Access** and explicitly activates them; activation adds every existing user to Allowed Users once, including plugin-only users. Both website and plugin enforce individual-or-group eligibility on subsequent requests, with membership evidence cached for at most four minutes. At least one admin must remain explicitly allowed. Group name search and user resolution reuse the directory registration; verify its Graph application read permissions before rollout. See [the complete access runbook](portal-access.md) for permissions, activation, pause, propagation limits and isolated tests.
+
 ## Editable display names
 
 Migration `20261202160000_stable_app_infrastructure_name` freezes each current app name as `infrastructureName` without changing existing target fields. An insert trigger initializes it for every creation path, and updates cannot change it. The portal's `appName` becomes an editable display label; owners/admins can change it in App Details → Overview, with old/new names recorded atomically in the audit log.

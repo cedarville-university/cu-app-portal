@@ -6,6 +6,7 @@ import React from "react";
 
 const TABS = [
   { href: "/admin", label: "Overview", exact: true },
+  { href: "/admin/access", label: "Access", exact: false },
   { href: "/admin/users", label: "Users", exact: false },
   { href: "/admin/apps", label: "Apps", exact: false },
   { href: "/admin/events", label: "Events", exact: false },

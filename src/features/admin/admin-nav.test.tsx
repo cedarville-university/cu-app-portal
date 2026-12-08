@@ -18,6 +18,7 @@ describe("AdminNav", () => {
       "href",
       "/admin",
     );
+    expect(screen.getByRole("link", { name: "Access" })).toHaveAttribute("href", "/admin/access");
     expect(screen.getByRole("link", { name: "Users" })).toHaveAttribute(
       "href",
       "/admin/users",

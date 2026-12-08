@@ -658,3 +658,24 @@ model AuditLog {
   @@index([createdAt])
   @@index([event])
 }
+
+// One server-owned policy. Absence fails closed; migration initializes review mode.
+model PortalAccessPolicy {
+  id String @id
+  enabled Boolean @default(false)
+  firstActivatedAt DateTime?
+  revision Int @default(0)
+  updatedAt DateTime @default(now()) @updatedAt
+}
+model PortalAllowedUser {
+  entraOid String @id
+  email String
+  displayName String
+  source String @default("manual")
+  createdAt DateTime @default(now())
+}
+model PortalAllowedGroup {
+  groupId String @id
+  displayName String
+  createdAt DateTime @default(now())
+}

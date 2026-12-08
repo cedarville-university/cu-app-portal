@@ -1,3 +1,4 @@
+import { requirePortalPageAccess } from "@/features/portal-access/page-guard";
 import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
@@ -22,6 +23,7 @@ export default async function TemplatePage({
 }: {
   params: Promise<{ templateSlug: string }>;
 }) {
+  await requirePortalPageAccess();
   const { templateSlug } = await params;
   const template = getActiveTemplateBySlug(templateSlug);
 
