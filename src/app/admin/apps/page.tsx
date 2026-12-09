@@ -14,7 +14,7 @@ import { createdDate, StatusBadge, userLabel } from "@/features/admin/status";
 import { getLaunchShareUrl } from "@/features/launch-links/links";
 import { prisma } from "@/lib/db";
 
-type SortKey = "app" | "owner" | "status" | "created";
+type SortKey = "app" | "alias" | "owner" | "status" | "created";
 
 function sortableHeader(
   key: SortKey,
@@ -52,6 +52,7 @@ export default async function AdminAppsPage({
   const q = parseSearch(params.q) ?? "";
   const sortOptions = {
     app: true,
+    alias: true,
     owner: true,
     status: true,
     created: true,
@@ -71,7 +72,9 @@ export default async function AdminAppsPage({
         ? { user: { displayName: direction as "asc" | "desc" } }
         : sort === "status"
           ? { generationStatus: direction as "asc" | "desc" }
-          : { createdAt: direction as "asc" | "desc" };
+          : sort === "alias"
+            ? { launchAlias: { alias: direction as "asc" | "desc" } }
+            : { createdAt: direction as "asc" | "desc" };
   const where = q
     ? {
         OR: [
@@ -135,7 +138,7 @@ export default async function AdminAppsPage({
             <thead>
               <tr>
                 <th>{sortableHeader("app", "App", sort, direction, q)}</th>
-                <th>Alias</th>
+                <th>{sortableHeader("alias", "Alias", sort, direction, q)}</th>
                 <th>{sortableHeader("owner", "Owner", sort, direction, q)}</th>
                 <th>{sortableHeader("status", "Status", sort, direction, q)}</th>
                 <th>{sortableHeader("created", "Created", sort, direction, q)}</th>
@@ -201,7 +204,7 @@ export default async function AdminAppsPage({
         page={page}
         totalCount={totalCount}
         basePath="/admin/apps"
-        params={q ? { q } : {}}
+        params={{ ...(q ? { q } : {}), sort, direction }}
       />
     </>
   );

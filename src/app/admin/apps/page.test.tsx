@@ -103,21 +103,32 @@ describe("AdminAppsPage", () => {
     });
   });
 
-  it("sorts by owner and preserves the search query in sortable headers", async () => {
+  it.each([
+    { sort: "owner", label: "Owner", direction: "asc", orderBy: { user: { displayName: "asc" } } },
+    { sort: "alias", label: "Alias", direction: "asc", orderBy: { launchAlias: { alias: "asc" } } },
+    { sort: "alias", label: "Alias", direction: "desc", orderBy: { launchAlias: { alias: "desc" } } },
+  ])("sorts by $sort $direction and preserves search and paging", async ({ sort, label, direction, orderBy }) => {
     mockApps();
+    vi.mocked(prisma.appRequest.count).mockResolvedValue(75);
 
     render(
       await AdminAppsPage({
-        searchParams: Promise.resolve({ q: "dash", sort: "owner", direction: "asc" }),
+        searchParams: Promise.resolve({ q: "dash", sort, direction, page: "2" }),
       }),
     );
 
     expect(prisma.appRequest.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ orderBy: { user: { displayName: "asc" } } }),
+      expect.objectContaining({ orderBy, skip: 25, take: 25 }),
     );
-    expect(screen.getByRole("link", { name: "Owner ↑" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: `${label} ${direction === "asc" ? "↑" : "↓"}` })).toHaveAttribute(
       "href",
-      "/admin/apps?q=dash&sort=owner&direction=desc",
+      `/admin/apps?q=dash&sort=${sort}&direction=${direction === "asc" ? "desc" : "asc"}`,
+    );
+    expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
+      "href", `/admin/apps?q=dash&sort=${sort}&direction=${direction}&page=3`,
+    );
+    expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute(
+      "href", `/admin/apps?q=dash&sort=${sort}&direction=${direction}&page=1`,
     );
   });
 
