@@ -1,4 +1,5 @@
 import { DefaultAzureCredential } from "@azure/identity";
+import { buildAppDirectorySettings } from "@/features/app-directory/config";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { maintenanceAvailableWhere } from "@/features/app-operations/state";
 
@@ -1417,7 +1418,7 @@ export async function repairPublishingSetup(
         publishUrl: effectivePublishUrl,
         entraLogin,
         runtime: appServiceRuntime,
-      }), ...mcpSettings, CU_LAUNCH_APP_ID: appRequest.id },
+      }), ...mcpSettings, CU_LAUNCH_APP_ID: appRequest.id, ...buildAppDirectorySettings(appRequest.id, entraLogin) },
     });
 
     if (entraLogin) {

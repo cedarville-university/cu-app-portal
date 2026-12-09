@@ -1,5 +1,9 @@
 # CU Launch Setup
 
+## Managed app Access directory lookup
+
+The optional managed-app directory API resolves email addresses and group names centrally for app Access administrators. Keep `PORTAL_DIRECTORY_LOOKUP_ENABLED=false` until its dedicated Entra v2 API registration, migration and worker configuration are ready. The API authenticates each app's runtime managed identity; Graph directory credentials remain in CU Launch. See [setup, trust boundary and verification](app-directory-lookup.md). A plugin update or app setting alone does not establish deployed lookup.
+
 ## Portal allowed users and groups
 
 Apply migration `20261208120000_portal_access` before deploying this portal version. Restrictions initially remain off. An admin reviews **Admin → Access** and explicitly activates them; activation adds every existing user to Allowed Users once, including plugin-only users. Both website and plugin enforce individual-or-group eligibility on subsequent requests, with membership evidence cached for at most four minutes. At least one admin must remain explicitly allowed. Group name search and user resolution reuse the directory registration; verify its Graph application read permissions before rollout. See [the complete access runbook](portal-access.md) for permissions, activation, pause, propagation limits and isolated tests.

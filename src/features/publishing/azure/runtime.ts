@@ -33,6 +33,7 @@ import {
 } from "../github-oidc";
 import { appServiceDeploymentSettings } from "./app-settings";
 import { ensureDefaultMcpIdentity } from "@/features/mcp-servers/default-identity";
+import { buildAppDirectorySettings } from "@/features/app-directory/config";
 import { verifyMcpDeployment } from "@/features/mcp-servers/verify-deployment";
 import {
   configureAppSecretStore,
@@ -645,6 +646,7 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
         ...secretStore.settings,
         NODE_ENV: "production",
         CU_LAUNCH_APP_ID: appRequest.id,
+        ...buildAppDirectorySettings(appRequest.id, selectedEntraLogin(appRequest)),
         ...appServiceDeploymentSettings(appServiceRuntime),
         ...mcpSettings,
       };
