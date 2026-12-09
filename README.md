@@ -28,6 +28,8 @@ Administrators can manage allowed Cedarville users and Entra groups under **Admi
 
 ## What It Does
 
+The CU Launch Utilities plugin skill includes a standard in-app Access page recipe with reusable JavaScript/TypeScript and Python policy services. App administrators can allow specific verified users or the Employees, Staff, Faculty and Students groups. See [the utility](plugins/cedarville-app-portal/skills/cu-launch-utilities/references/access-control.md). Installation requires integration and verification in the selected app; a plugin update alone does not change deployed apps.
+
 Published browser apps can have a stable, memorable share link. In App Details → Overview, an owner or administrator chooses a link name; owners and collaborators can then copy the link. The public `/launch/{alias}` endpoint redirects to the managed Azure app, where normal app sign-in still applies. Names remain reserved after deletion. See [share links and the Fastly handoff](docs/portal/launch-links.md) for migration and rollout instructions.
 
 App owners and administrators can also change the **CU Launch name** from App Details → Overview. This updates the portal label while preserving the app's identity, share link, published address, collaborators, repository, settings, authentication, data, and publishing history. Branding inside the app is edited separately in its code. See [display names and stable infrastructure](docs/portal/app-display-names.md) for the coordinated portal/worker rollout.

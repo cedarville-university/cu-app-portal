@@ -1,0 +1,19 @@
+/* Scoped structural styles. Inherit the host app's fonts, colors and controls. */
+[data-access-control] { max-inline-size: 72ch; overflow-wrap: anywhere; }
+[data-access-control] form { display: grid; gap: 1rem; }
+[data-access-control] fieldset { min-inline-size: 0; margin: 0; padding: 1rem; }
+[data-access-control] legend { font-weight: 600; padding-inline: .25rem; }
+[data-access-control] label { display: flex; align-items: center; gap: .5rem; min-block-size: 2.75rem; }
+[data-access-control] input[type="search"] { flex: 1; min-inline-size: 0; font: inherit; }
+[data-access-control] input[type="checkbox"] { flex: none; inline-size: 1.1rem; block-size: 1.1rem; }
+[data-access-control] [data-review] { padding-block: 1rem; }
+[data-access-control] [hidden] { display: none; }
+[data-access-control] button { min-block-size: 2.75rem; max-inline-size: 100%; font: inherit; padding: .5rem 1rem; cursor: pointer; }
+[data-access-control] button + button { margin-inline-start: .5rem; }
+[data-access-control] :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+[data-access-control] :disabled { cursor: default; }
+@media (max-width: 32rem) {
+  [data-access-control] button { inline-size: 100%; }
+  [data-access-control] button + button { margin-inline-start: 0; margin-block-start: .5rem; }
+  [data-access-control] form > label { flex-wrap: wrap; }
+}

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildManagedAppPortalSkill } from "@/features/generation/portal-skill";
@@ -325,6 +325,18 @@ describe("existing-project adoption guidance", () => {
 
 describe("CU Launch Utilities skill", () => {
   const utilitiesRoot = resolve(pluginRoot, "skills/cu-launch-utilities");
+
+  it("packages every relative utility reference and access runtime dependency", () => {
+    for (const relative of readdirSync(utilitiesRoot, { recursive: true }).map(String).filter(file => file.endsWith(".md"))) {
+      const file = resolve(utilitiesRoot, relative);
+      for (const match of readFileSync(file, "utf8").matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
+        if (!match[1].includes(":")) expect(existsSync(resolve(file, "..", match[1]))).toBe(true);
+      }
+    }
+    for (const file of ["access-control.mjs", "access-control.d.mts", "access_control.py", "audiences.mjs", "access-page.html", "access-page.mjs", "access-page.d.mts", "access-page.css", "migration.sql", "README.md"]) {
+      expect(existsSync(resolve(utilitiesRoot, "assets/access-control", file))).toBe(true);
+    }
+  });
 
   it("ships discoverable utilities with the same verified WebJob guidance as app skills", () => {
     const skill = readFileSync(resolve(utilitiesRoot, "SKILL.md"), "utf8");

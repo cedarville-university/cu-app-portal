@@ -9,7 +9,7 @@ Operate portal records with the CU Launch tools. This workspace skill is not the
 
 ## App utilities
 
-For Azure WebJobs, scheduled background work, user-defined schedules, execution verification and pause/resume, use [CU Launch Utilities](../cu-launch-utilities/SKILL.md). Its references describe app-specific workflow extensions using the app's existing deployment identity. Follow the existing app access and secure local Git workflow before customization.
+For an in-app Access page, individual-user or Entra group restrictions (`auth_employee`, `auth_staff`, `auth_faculty`, `auth_student`), access administrators, Azure WebJobs, scheduled background work, execution verification and pause/resume, use [CU Launch Utilities](../cu-launch-utilities/SKILL.md). Its references describe app-specific implementations; access control includes reusable policy/UI assets and durable settings. WebJob workflow extensions use the app's existing deployment identity. Follow the existing app access and secure local Git workflow before customization.
 
 ## Security review
 

@@ -1,6 +1,6 @@
 ---
 name: cu-launch-utilities
-description: Use when a CU Launch app needs Azure WebJobs, scheduled or recurring background work, user-defined schedules, job verification, pause/resume, or another documented app utility.
+description: Use when a CU Launch app needs user or group access restrictions, an in-app Access administration page, employee/staff/faculty/student audiences, Azure WebJobs, recurring schedules, execution checks, or pause/resume.
 ---
 
 # CU Launch Utilities
@@ -11,6 +11,7 @@ Use the utility references here to extend a CU Launch app in its own managed rep
 
 | Utility | Reference |
 | --- | --- |
+| Standard Access page, individual users, auth_employee/auth_staff/auth_faculty/auth_student, group restrictions and access administrators | [Access control](references/access-control.md) |
 | Azure WebJobs, cron schedules, user-selected time zones, execution checks, and pause/resume | [WebJobs and scheduling](references/webjobs.md) |
 
 ## Work in the correct app
@@ -20,6 +21,8 @@ For a named app, use the workspace skill's app discovery and access rules to ide
 The WebJob recipe extends the app's existing GitHub deployment workflow using its existing app-scoped identity. Explain the deployment effect before an authorized default-branch push. Use CU Launch's normal workflow for first publish and app lifecycle operations. Keep ordinary portal settings changes within the existing tool contract. A requested utility can use the provider operations documented in its reference for the verified app target. Keep credentials in the existing secure authentication mechanism and respect provider access denials.
 
 ## Verify the requested outcome
+
+For access control, verify actual protected page/API/action entry points, separate administrator authority, database persistence, concurrent edits and outage denial. The [Access assets contract](assets/access-control/README.md) defines the UI, policy, identity and transaction behavior. Copying assets alone is not installation.
 
 Implement and test the utility through its normal app entry point. For a scheduled job, confirm scheduled executions and actual output, then verify pause or resume when requested. Distinguish local changes, pushed code, deployed code, job registration and successful execution. Record the app-specific setup, timestamps and verification in its publishing lessons. Describe limitations using the checks actually performed.
 

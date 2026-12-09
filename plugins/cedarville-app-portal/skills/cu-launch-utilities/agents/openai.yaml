@@ -1,6 +1,6 @@
 interface:
   display_name: "CU Launch Utilities"
   short_description: "Set up and verify utilities for CU Launch apps."
-  default_prompt: "Help me set up a scheduled WebJob or another utility for my CU Launch app."
+  default_prompt: "Help me add an Access page with user or group restrictions, a scheduled WebJob, or another utility to my CU Launch app."
 policy:
   allow_implicit_invocation: true
