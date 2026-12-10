@@ -333,7 +333,7 @@ describe("CU Launch Utilities skill", () => {
         if (!match[1].includes(":")) expect(existsSync(resolve(file, "..", match[1]))).toBe(true);
       }
     }
-    for (const file of ["access-control.mjs", "access-control.d.mts", "access_control.py", "audiences.mjs", "access-page.html", "access-page.mjs", "access-page.d.mts", "access-page.css", "migration.sql", "README.md"]) {
+    for (const file of ["access-control.mjs", "access-control.d.mts", "access_control.py", "directory-client.mjs", "directory-client.d.mts", "directory_client.py", "audiences.mjs", "access-page.html", "access-page.mjs", "access-page.d.mts", "access-page.css", "migration.sql", "README.md"]) {
       expect(existsSync(resolve(utilitiesRoot, "assets/access-control", file))).toBe(true);
     }
   });

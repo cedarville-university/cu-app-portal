@@ -7,7 +7,7 @@ import {
 } from "./validation";
 
 describe("validateEnvVarKey", () => {
-  it.each(["MCP_RESOURCE_URL", "MCP_ENTRA_TENANT_ID", "MCP_ENTRA_ISSUER", "MCP_ENTRA_AUDIENCE", "MCP_ENTRA_SCOPE", "MCP_ALLOWED_ORIGINS"])("keeps identity setting %s portal-managed", (key) => {
+  it.each(["CU_LAUNCH_DIRECTORY_URL", "CU_LAUNCH_DIRECTORY_AUDIENCE", "MCP_RESOURCE_URL", "MCP_ENTRA_TENANT_ID", "MCP_ENTRA_ISSUER", "MCP_ENTRA_AUDIENCE", "MCP_ENTRA_SCOPE", "MCP_ALLOWED_ORIGINS"])("keeps identity setting %s portal-managed", (key) => {
     expect(validateEnvVarKey(key).ok).toBe(false);
     expect(validateEnvVarKey(key.toLowerCase()).ok).toBe(false);
   });

@@ -242,6 +242,25 @@ function createDeps(
 }
 
 describe("publishing setup service", () => {
+  it("refreshes the managed directory URL and audience during authorized Entra app repair", async () => {
+    for (const [key, value] of Object.entries({
+      PORTAL_DIRECTORY_LOOKUP_ENABLED: "true",
+      PORTAL_DIRECTORY_LOOKUP_AUDIENCE: "77777777-7777-7777-7777-777777777777",
+      PORTAL_APP_URL: "https://launch.cedarville.edu",
+      AZURE_PUBLISH_TENANT_ID: "81c32413-015d-4ba8-a93b-e1c28e355738",
+      ENTRA_DIRECTORY_TENANT_ID: "81c32413-015d-4ba8-a93b-e1c28e355738",
+      AZURE_PUBLISH_SUBSCRIPTION_ID: "88888888-8888-8888-8888-888888888888",
+      AZURE_PUBLISH_RESOURCE_GROUP: "rg-cu-apps-published",
+    })) vi.stubEnv(key, value);
+    try {
+      const deps = createDeps();
+      await repairPublishingSetup("req_123", deps);
+      expect(vi.mocked(deps.arm.putAppSettings).mock.calls[0][0].settings).toMatchObject({
+        CU_LAUNCH_DIRECTORY_URL: "https://launch.cedarville.edu/api/managed-apps/req_123/directory",
+        CU_LAUNCH_DIRECTORY_AUDIENCE: "77777777-7777-7777-7777-777777777777",
+      });
+    } finally { vi.unstubAllEnvs(); }
+  });
   it("repairs a renamed app using saved targets and the frozen vault fallback", async () => {
     findAppRequest.mockResolvedValue({
       ...appRequest, appName: "New Display Name", infrastructureName: "Campus Dashboard",

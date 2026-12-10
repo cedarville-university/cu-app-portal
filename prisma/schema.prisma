@@ -112,6 +112,24 @@ model AppRequest {
   securityReview AppSecurityReview?
   dependencyReviews AppDependencyReview[]
   launchAlias AppLaunchAlias?
+  directoryLookupEvents DirectoryLookupEvent[]
+}
+
+// Workload-authenticated lookups only. Actor IDs are attested by the app server.
+// No query, email, directory result or credential is retained in this ledger.
+model DirectoryLookupEvent {
+  id String @id @default(cuid())
+  appId String
+  appReportedActorTenantId String @db.Uuid
+  appReportedActorObjectId String @db.Uuid
+  workloadObjectId String @db.Uuid
+  kind String @db.VarChar(8)
+  outcome String @default("PENDING") @db.VarChar(40)
+  resultCount Int @default(0)
+  startedAt DateTime @default(now()) @db.Timestamptz(3)
+  completedAt DateTime? @db.Timestamptz(3)
+  app AppRequest @relation(fields: [appId], references: [id], onDelete: Cascade)
+  @@index([appId, startedAt])
 }
 
 // Keep the alias reserved when its app is removed, so old links cannot be reused.

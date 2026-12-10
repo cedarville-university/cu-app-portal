@@ -15,6 +15,14 @@ CREATE TABLE IF NOT EXISTS cu_launch_access_identity (
   last_seen_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, object_id)
 );
+-- Trusted directory result labels only; rows here do not authorize membership.
+CREATE TABLE IF NOT EXISTS cu_launch_access_group (
+  tenant_id uuid NOT NULL,
+  group_id uuid NOT NULL,
+  display_name text NOT NULL,
+  resolved_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, group_id)
+);
 -- Email/name are mutable display labels, never authorization keys.
 CREATE TABLE IF NOT EXISTS cu_launch_access_audit (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
