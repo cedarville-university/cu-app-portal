@@ -11,6 +11,7 @@
     "shortDescription": "Launch and publish Cedarville-managed apps from Codex.",
     "longDescription": "Adopt an existing local or GitHub app with compatibility checks and approved migration, or launch from a template. Prepare its managed repository and explicitly publish to Azure in a separate operation.",
     "developerName": "Cedarville University",
+    "websiteURL": "https://launch.cedarville.edu/",
     "category": "Developer Tools",
     "capabilities": [
       "Interactive",
