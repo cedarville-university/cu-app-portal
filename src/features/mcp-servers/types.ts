@@ -3,6 +3,7 @@ export type McpIdentityRecord = {
   applicationObjectId: string | null; applicationClientId: string | null;
   servicePrincipalId: string | null; scopeId: string | null;
   setupStatus: string; failureCode?: string | null; checkedAt: Date | null;
+  leaseToken?: string | null; chatGptCallback?: string | null; callbackManaged?:boolean; callbackRegisteredAt?:Date|null;
   probeStatus?: string; probeAttemptId?: string | null; probeCommitSha?: string | null; probeCheckedAt?: Date | null;
 };
 export type McpIdentityLease = {

@@ -194,6 +194,8 @@ batch with a different key. Respect quiet not-found and permission denials.
 
 ## MCP Servers and Plugin Creator
 
+For an owner connecting a published server, read `get_app` and use `mcp.chatGpt` for the exact predefined public client and scopes. Follow the cloud connection steps below. When the owner asks to connect, use `register_mcp_callback` with the exact callback from their ChatGPT connection settings, or direct them to Connect your plugin in CU Launch. Never collect sign-in codes or tokens. Verify the registered App and harmless tool before claiming success.
+
 Use CU Launch when a user wants an Azure-hosted MCP backend for their own plugin. Read `references/mcp-server-plugin-creator.md` for the workflow. CU Launch hosts and publishes the server; Plugin Creator packages and installs the user's plugin connected to that server.
 
 For ChatGPT cloud, distinguish a portable MCP package from a registered cloud connection. Follow the reference's cloud-connection steps, bind only verified App IDs, and preserve the user's existing plugin identity and sharing. A detail page offering only Open in desktop app is not a successful ChatGPT cloud installation.

@@ -124,6 +124,12 @@ export function classifyPublishingSetupError({
 }: ClassificationInput): PublishingSetupErrorClassification {
   const message = errorMessage(error);
   if (step === "mcp_identity" && error instanceof McpSetupRequired) {
+    if (error.failureCode === "MCP_OWNER_ENROLLMENT_ACTION_REQUIRED") return {
+      setupStatus: "BLOCKED",
+      summary: "Owner access could not be verified. Retry publishing setup in a few minutes.",
+      operatorDetail: "Check the isolated enrollment worker, the registered owner and any unexpected Entra assignments.",
+      providerRequestId: null,
+    };
     if (error.failureCode === "MCP_SERVICE_PRINCIPAL_HTTP_403") return {
       setupStatus: "BLOCKED",
       summary: "Microsoft Entra denied enterprise application setup. Contact IT with the support reference.",

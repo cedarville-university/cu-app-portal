@@ -30,3 +30,4 @@ infra/publish-worker/main.json
 
 # Build-time release notes (outside src)
 /.generated/
+workers/mcp-enrollment/dist/

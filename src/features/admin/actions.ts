@@ -211,6 +211,14 @@ export async function reassignAppOwnerAction(
   const oldOwnerUserId = appRequest.userId;
 
   await prisma.$transaction(async (tx) => {
+    if (oldOwnerUserId !== newOwnerUserId) {
+      // Serialize with enrollment. A portal transfer alone cannot move Entra access.
+      const active = await tx.$queryRaw<{ blocked: boolean }[]>`
+        SELECT ("setupStatus" <> 'REMOVED' AND ("enrollmentOwner" IS NOT NULL
+            OR "leaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC'))) AS blocked
+        FROM "AppMcpConfiguration" WHERE "appRequestId" = ${appRequestId} FOR UPDATE`;
+      if (active[0]?.blocked) throw new Error("Reconcile the MCP server's Entra access before transferring ownership.");
+    }
     await tx.appRequest.update({
       where: { id: appRequestId },
       data: { userId: newOwnerUserId },

@@ -1,5 +1,7 @@
 # CU Launch Setup
 
+For owner-only MCP enrollment, follow [the isolated worker setup](mcp-enrollment.md). Leave `AZURE_PUBLISH_MCP_SELF_SERVICE` unset until the worker, its restricted database login, and client permissions are verified.
+
 ## Managed app Access directory lookup
 
 The optional managed-app directory API resolves email addresses and group names centrally for app Access administrators. Keep `PORTAL_DIRECTORY_LOOKUP_ENABLED=false` until its dedicated Entra v2 API registration, migration and worker configuration are ready. The API authenticates each app's runtime managed identity; Graph directory credentials remain in CU Launch. See [setup, trust boundary and verification](app-directory-lookup.md). A plugin update or app setting alone does not establish deployed lookup.

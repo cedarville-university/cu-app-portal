@@ -2,6 +2,8 @@
 
 Add tools in `src/mcp/server.ts` or focused modules imported there. Each request receives its own frozen validated principal. Authorize the requested data/action server-side; never trust caller-supplied user IDs or forward the incoming MCP access token to another API.
 
+When your app overview offers Connect your plugin, use its public OAuth settings in ChatGPT Work. Copy the callback from your private connection into CU Launch, register it, then sign in and run `get_server_info`. Plugin Creator can bind the verified registered App ID to your existing plugin. Never put sign-in codes or credentials in a plugin package.
+
 Keep `/api/health` and OAuth discovery public. Every MCP dispatch requires a per-server delegated Entra token. No browser-cookie, app-only, or API-key fallback. Resource identity and endpoint changes require an operator-reviewed migration.
 
 Requests are limited to 256 KiB, 20 seconds, and 60/minute per principal per process. The starter uses stateless JSON Streamable HTTP and does not advertise long-lived streams. Honor cancellation for any new upstream work. The local rate limit is not a distributed quota.

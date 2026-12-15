@@ -10,6 +10,7 @@ export type McpIdentityDependencies = {
   enabled: boolean; tenantId: string; now(): Date;
   store: { claim(appId: string, endpointUrl: string, tenantId: string): Promise<McpIdentityLease> };
   graph: McpIdentityGraph;
+  enrollOwner?: (lease:McpIdentityLease)=>Promise<void>;
 };
 async function ensurePrincipal(graph: McpIdentityGraph, lease: McpIdentityLease, clientId: string, created: boolean) {
   // A newly created registration's ownership may not yet be visible to Graph.
@@ -46,6 +47,10 @@ export async function ensureMcpIdentity(input: { appId: string; endpointUrl: str
       record = await lease.save({ servicePrincipalId });
       stage = "READINESS";
       const ready = await deps.graph.isReady(application.applicationObjectId, servicePrincipalId, application.scopeId);
+      if (ready && deps.enrollOwner) {
+        stage = "OWNER_ENROLLMENT";
+        await deps.enrollOwner(lease);
+      }
       return await lease.save({ setupStatus: ready ? "READY" : "ACTION_REQUIRED", failureCode: ready ? null : "MCP_CLIENT_ENROLLMENT_REQUIRED", checkedAt: deps.now() });
     } catch (error) {
       const graph = error instanceof McpGraphError ? error : null;

@@ -63,6 +63,10 @@ Addition results include `additionOutcome`: `PROVISIONED` (newly enabled setup),
 
 The initial database-addition release used package `1.0.7+codex.20261130` and MCP server `1.4.0`. The database-state/outcome/refresh follow-up uses package `1.0.8+codex.20261201`, MCP server `1.5.0`, and catalog revision `2026-12-01.database-p0`. Deploy the portal and sync the managed plugin source through the existing release process without changing plugin identity or sharing. Refresh connection metadata. Before claiming live availability, verify a disposable no-database app, an already-ready no-op, a denied user/revoked-access replay, an unsupported static import, safe partial failure/recovery, and local application integration. Local tests are source verification, not rollout evidence.
 
+## Connect a private ChatGPT plugin
+
+Server 1.9.0 and plugin 1.0.16 add `register_mcp_callback` for the owner of a published, verified MCP server. Read `get_app` for `mcp.chatGpt` settings. Use the exact connection callback, app ID and UUID idempotency key. Only the matching owner can register it. Six requests per ten minutes are allowed by default. The tool reports Entra readback, never host sign-in or data access. See [self-service setup](mcp-enrollment.md).
+
 ## Tool catalog release gates
 
 `src/features/portal-mcp/tool-catalog.ts` owns approved tool registration, names, server version and catalog revision. The verifier reads actual local protocol discovery, checks packaged/operator coverage, and hashes normalized tool names, titles, descriptions, input/output schemas and risk annotations. Tool/object ordering does not change the digest. It uses the repository's current `2026-07-28` MCP protocol; it does not upgrade the deployed protocol or invent a legacy fallback.

@@ -82,3 +82,13 @@ describe("MCP resource reconciliation", () => {
     expect(f.deps.graph.ensureApplication).not.toHaveBeenCalled();
   });
 });
+
+it("does not report READY when the owner assignment cannot be verified",async()=>{
+ const f=fixture();
+ f.deps.graph.isReady.mockResolvedValue(true);
+ const enrollOwner=vi.fn().mockRejectedValue(new Error("raw provider data"));
+ const result=await ensureMcpIdentity({appId:"request-a",endpointUrl},{...f.deps,enrollOwner} as never);
+ expect(result).toMatchObject({setupStatus:"ACTION_REQUIRED",failureCode:"MCP_OWNER_ENROLLMENT_ACTION_REQUIRED"});
+ expect(f.release).toHaveBeenCalledOnce();
+ expect(JSON.stringify(result)).not.toContain("raw provider data");
+});

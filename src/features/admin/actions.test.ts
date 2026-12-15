@@ -41,6 +41,7 @@ vi.mock("./roles", () => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(async()=>[]),
     user: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -96,6 +97,7 @@ describe("admin actions", () => {
     vi.mocked(withAccessAdministration).mockImplementation(async (_actor, callback) => callback(prisma as never));
     vi.mocked(safeNotifyAppEvent).mockReset();
     vi.mocked(requireAdminUserId).mockResolvedValue(adminUserId);
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([]);
     vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
       if (typeof callback !== "function") {
         throw new Error("Expected interactive transaction callback.");
@@ -409,6 +411,14 @@ describe("admin actions", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/admin");
     expect(revalidatePath).toHaveBeenCalledWith("/apps");
     expect(revalidatePath).toHaveBeenCalledWith(`/download/${appRequestId}`);
+  });
+
+  it("does not transfer an enrolled server while its Entra assignment belongs to the old owner",async()=>{
+    mockUser("new-owner");
+    mockApp(ownerUserId);
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{blocked:true}]);
+    await expect(reassignAppOwnerAction(appRequestId,"new-owner")).rejects.toThrow(/Entra access/);
+    expect(prisma.appRequest.update).not.toHaveBeenCalled();
   });
 
   it("reassignAppOwnerAction accepts a FormData userId for admin page forms", async () => {

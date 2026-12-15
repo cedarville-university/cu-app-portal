@@ -23,11 +23,17 @@ test("lists the advanced MCP template and shows the published app’s Plugin Cre
   const id="e2e-mcp-connection";
   await prisma.appRequest.deleteMany({where:{id}});
   try {
-    await prisma.appRequest.create({data:{id,userId:user.id,templateId:template.id,templateVersion:"1.0.0",appName:"MCP connection fixture",submittedConfig:{templateSlug:"mcp-server",entraLogin:true,databaseProvider:"none"},generationStatus:"SUCCEEDED",repositoryStatus:"READY",publishStatus:"SUCCEEDED",sourceOfTruth:"PORTAL_MANAGED_REPO",supportReference:"E2E-MCP",mcpConfiguration:{create:{endpointUrl:"https://fixture.azurewebsites.net/api/mcp",tenantId:"fixture-tenant",setupStatus:"READY"}}}});
+    await prisma.appRequest.create({data:{id,userId:user.id,templateId:template.id,templateVersion:"1.0.0",appName:"MCP connection fixture",submittedConfig:{templateSlug:"mcp-server",entraLogin:true,databaseProvider:"none"},generationStatus:"SUCCEEDED",repositoryStatus:"READY",publishStatus:"SUCCEEDED",sourceOfTruth:"PORTAL_MANAGED_REPO",supportReference:"E2E-MCP",mcpConfiguration:{create:{endpointUrl:"https://fixture.azurewebsites.net/api/mcp",tenantId:"fixture-tenant",setupStatus:"READY",probeStatus:"PASSED"}}}});
     await page.goto(`/download/${id}`);
     await expect(page.getByRole("heading",{name:"Connect your plugin"})).toBeVisible();
     await expect(page.getByRole("link",{name:"https://fixture.azurewebsites.net/api/mcp"})).toBeVisible();
     await expect(page.getByText(/Sites is not required/)).toBeVisible();
+    if (process.env.AZURE_PUBLISH_MCP_SELF_SERVICE === "true") {
+      await expect(page.getByText("https://fixture.azurewebsites.net/api/mcp/mcp.access",{exact:true})).toBeVisible();
+      await page.getByLabel("ChatGPT callback URL").fill("https://example.invalid/redirect");
+      await page.getByRole("button",{name:"Register callback"}).click();
+      await expect(page.getByText(/Copy the exact ChatGPT callback URL/)).toBeVisible();
+    }
   } finally { await prisma.appRequest.deleteMany({where:{id}}); }
 });
 

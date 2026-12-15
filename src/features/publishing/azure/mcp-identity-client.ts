@@ -10,7 +10,7 @@ function scopeUuid(appId: string) {
 }
 type Application = { id: string; appId: string; notes: string; identifierUris?: string[]; signInAudience?: string; api?: { requestedAccessTokenVersion?: number; oauth2PermissionScopes?: Array<{ id: string; value: string; isEnabled: boolean; type: string }>; preAuthorizedApplications?: Array<{ appId: string; delegatedPermissionIds: string[] }> } };
 type Principal = { id: string; appId: string; appRoleAssignmentRequired?: boolean };
-type Options = { tokenProvider(): Promise<string>; clientIds: string[]; fetchImpl?: typeof fetch; authorizeMutation?: () => Promise<void> };
+type Options = { autoEnrollClient?: string; tokenProvider(): Promise<string>; clientIds: string[]; fetchImpl?: typeof fetch; authorizeMutation?: () => Promise<void> };
 export function createMcpIdentityClient(options: Options): McpIdentityGraph & { deleteOwnedApplication(appId: string, applicationObjectId: string): Promise<void> } {
   const fetchImpl = options.fetchImpl ?? fetch;
   async function request<T>(path: string, method = "GET", body?: unknown, authorizeMutation?: () => Promise<void>): Promise<T | null> {
@@ -44,8 +44,21 @@ export function createMcpIdentityClient(options: Options): McpIdentityGraph & { 
         const scope = app.api?.oauth2PermissionScopes?.find(s => s.value === "mcp.access" && s.isEnabled && s.type === "Admin");
         if (!scope || (input.scopeId && scope.id !== input.scopeId) || app.signInAudience !== "AzureADMyOrg" || app.api?.requestedAccessTokenVersion !== 2 || !app.identifierUris?.includes(endpoint)) throw new Error("MCP resource identity drift requires operator review.");
         scopeId = scope.id;
+        if (options.autoEnrollClient) {
+          const existing = app.api.preAuthorizedApplications ?? [];
+          if (!existing.length) {
+            await request("applications/"+encodeURIComponent(app.id), "PATCH", {
+              api: { preAuthorizedApplications: [{appId:options.autoEnrollClient,delegatedPermissionIds:[scopeId]}] },
+            }, input.authorizeMutation);
+          } else if (existing.length !== 1 || existing[0].appId !== options.autoEnrollClient ||
+              existing[0].delegatedPermissionIds.length !== 1 || existing[0].delegatedPermissionIds[0] !== scopeId) {
+            throw new Error("Unexpected MCP client enrollment.");
+          }
+        }
       } else {
-        app = await request<Application>("applications", "POST", { displayName, notes: marker, signInAudience: "AzureADMyOrg", identifierUris: [endpoint], api: { requestedAccessTokenVersion: 2, oauth2PermissionScopes: [{ id: scopeId, value: "mcp.access", type: "Admin", isEnabled: true, adminConsentDisplayName: "Access this Cedarville MCP server", adminConsentDescription: "Use this server's tools as the signed-in Cedarville user." }] } }, input.authorizeMutation);
+        app = await request<Application>("applications", "POST", { displayName, notes: marker, signInAudience: "AzureADMyOrg", identifierUris: [endpoint], api: { requestedAccessTokenVersion: 2,
+          ...(options.autoEnrollClient ? {preAuthorizedApplications:[{appId:options.autoEnrollClient,delegatedPermissionIds:[scopeId]}]} : {}),
+          oauth2PermissionScopes: [{ id: scopeId, value: "mcp.access", type: "Admin", isEnabled: true, adminConsentDisplayName: "Access this Cedarville MCP server", adminConsentDescription: "Use this server's tools as the signed-in Cedarville user." }] } }, input.authorizeMutation);
       }
       if (!app?.id || !app.appId) throw new Error("MCP identity creation did not return identifiers.");
       return { applicationObjectId: app.id, applicationClientId: app.appId, scopeId, created };

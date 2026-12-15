@@ -245,6 +245,13 @@ model AppMcpConfiguration {
   checkedAt DateTime?
   leaseToken String?
   leaseExpiresAt DateTime?
+  enrollmentRequest String?
+  enrollmentOperation String?
+  enrollmentOwner String?
+  enrollmentResult String?
+  chatGptCallback String? @unique
+  callbackManaged Boolean @default(false)
+  callbackRegisteredAt DateTime?
   probeStatus String @default("NOT_CHECKED")
   probeAttemptId String?
   probeCommitSha String?

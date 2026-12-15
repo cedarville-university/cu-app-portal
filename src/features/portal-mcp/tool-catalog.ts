@@ -5,6 +5,7 @@ import { registerListAppTemplatesTool } from "./tools/list-app-templates";
 import { registerListMyAppsTool } from "./tools/list-my-apps";
 import { registerCreateAppTool } from "./tools/create-app";
 import { registerGetAppTool } from "./tools/get-app";
+import { registerMcpCallbackTool } from "./tools/register-mcp-callback";
 import { registerSetAppSecurityFindingReviewedTool } from "./tools/set-app-security-finding-reviewed";
 import { registerGetAppSecurityReviewTool } from "./tools/get-app-security-review";
 import { registerRequestGitHubAccessTool } from "./tools/request-github-access";
@@ -25,8 +26,8 @@ import { registerAdminFindUsersTool } from "./tools/admin-find-users";
 import { registerAdminGetAppLogsTool } from "./tools/admin-get-app-logs";
 import type { PortalMcpServer, PortalMcpToolContext } from "./server";
 
-export const PORTAL_MCP_SERVER_VERSION = "1.8.0";
-export const PORTAL_CATALOG_REVISION = "2026-12-15.finding-review";
+export const PORTAL_MCP_SERVER_VERSION = "1.9.0";
+export const PORTAL_CATALOG_REVISION = "2026-12-15.mcp-enrollment";
 export const PORTAL_MCP_PROTOCOL_VERSION = "2026-07-28";
 
 // The inventory and registration order travel together. Protocol-level tests
@@ -39,6 +40,7 @@ const registrations = [
   { names: ["list_my_apps"], register: registerListMyAppsTool },
   { names: ["create_app"], register: registerCreateAppTool },
   { names: ["get_app"], register: registerGetAppTool },
+  { names: ["register_mcp_callback"], register: registerMcpCallbackTool },
   { names: ["get_app_security_review"], register: registerGetAppSecurityReviewTool },
   { names: ["set_app_security_finding_reviewed"], register: registerSetAppSecurityFindingReviewedTool },
   { names: ["request_github_access"], register: registerRequestGitHubAccessTool },

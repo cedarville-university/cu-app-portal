@@ -20,3 +20,12 @@ describe("owned MCP identity removal",()=>{
     expect(save).not.toHaveBeenCalled(); expect(release).toHaveBeenCalledOnce();
   });
 });
+
+it("retains the resource if a managed callback cannot be removed",async()=>{
+ const record={appRequestId:"a",endpointUrl:"https://a.azurewebsites.net/api/mcp",tenantId:"tenant",applicationObjectId:"app",callbackManaged:true};
+ const lease={record,assertCurrent:vi.fn(),release:vi.fn(),save:vi.fn()};
+ const graph={deleteOwnedApplication:vi.fn()};
+ await expect(deleteMcpIdentity(record as never,{store:{claim:async()=>lease},graph,removeCallback:async()=>{throw Error("unavailable")}} as never)).rejects.toThrow(/unavailable/);
+ expect(graph.deleteOwnedApplication).not.toHaveBeenCalled();
+ expect(lease.release).toHaveBeenCalledOnce();
+});

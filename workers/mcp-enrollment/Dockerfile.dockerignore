@@ -1,0 +1,11 @@
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!prisma
+!src
+!workers
+workers/*
+!workers/publish
+workers/publish/*
+!workers/publish/package*.json

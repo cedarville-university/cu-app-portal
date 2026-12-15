@@ -1,0 +1,197 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  CEDARVILLE_TENANT,
+  CHATGPT_CLIENT_ID,
+  validCallback,
+} from "../../features/mcp-servers/enrollment-policy";
+
+const clientObject = "cf99cad3-b75a-48d2-8aa0-4888dca5502f";
+const defaultRole = "00000000-0000-0000-0000-000000000000";
+const publishers = new Set(["7bc4c952-3eb8-40b2-bbb6-651f0edb32b4", "2a4cafec-578d-40b3-9968-31372d9403bb"]);
+const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+
+export type Job = {
+  appRequestId: string;
+  tenantId: string;
+  endpointUrl: string;
+  applicationObjectId: string;
+  applicationClientId: string;
+  servicePrincipalId: string;
+  scopeId: string;
+  entraOid: string;
+  enrollmentOperation: "ASSIGN" | "REGISTER" | "REMOVE";
+  enrollmentRequest: string;
+  chatGptCallback: string | null;
+  callbackManaged: boolean;
+};
+type Page<T> = { value: T[]; "@odata.nextLink"?: string };
+type Principal = {
+  appId: string;
+  appRoleAssignmentRequired: boolean;
+  accountEnabled: boolean;
+  servicePrincipalType: string;
+};
+type Assignment = { principalId: string; principalType: string; appRoleId: string };
+type Resource = {
+  appId: string;
+  notes: string;
+  identifierUris: string[];
+  signInAudience: string;
+  api: {
+    oauth2PermissionScopes: { id: string; value: string; type: string; isEnabled: boolean }[];
+    preAuthorizedApplications: { appId: string; delegatedPermissionIds: string[] }[];
+  };
+};
+type Client = { appId: string; signInAudience: string; publicClient: { redirectUris: string[] } };
+function check(value: unknown, reason: string): asserts value {
+  if (!value) throw new Error(reason);
+}
+export async function enroll(
+  job: Job,
+  deps: {
+    token: () => Promise<string>;
+    current: () => Promise<void>;
+    reserve: () => Promise<void>;
+    fetchImpl?: typeof fetch;
+  },
+) {
+  const {
+    applicationObjectId,
+    applicationClientId,
+    servicePrincipalId,
+    scopeId,
+    entraOid,
+    chatGptCallback: callback,
+    enrollmentOperation: op,
+  } = job;
+  check(
+    job.tenantId === CEDARVILLE_TENANT &&
+      [applicationObjectId, applicationClientId, servicePrincipalId, scopeId, entraOid].every((id) =>
+        uuid.test(id),
+      ) &&
+      applicationClientId !== CHATGPT_CLIENT_ID &&
+      /^https:\/\/[a-z0-9-]+\.azurewebsites\.net\/api\/mcp$/.test(job.endpointUrl),
+    "Binding",
+  );
+  check(op === "ASSIGN" || ((op === "REGISTER" || op === "REMOVE") && validCallback(callback)), "Operation");
+  async function request<T>(path: string, method = "GET", body?: unknown, retries = 2): Promise<T> {
+    const token = await deps.token();
+    if (method !== "GET") await deps.current();
+    const response = await (deps.fetchImpl ?? fetch)("https://graph.microsoft.com/v1.0/" + path, {
+      method,
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: "error",
+      signal: AbortSignal.timeout(6000),
+    });
+    if (method === "GET" && response.status === 404 && retries > 0) {
+      await sleep(1000);
+      await deps.current();
+      return request<T>(path, method, body, retries - 1);
+    }
+    if (!response.ok) {
+      const id = response.headers.get("request-id");
+      console.warn("MCP enrollment Graph failure", {
+        method,
+        resource: path.split("/")[0],
+        status: response.status,
+        requestId: id && uuid.test(id) ? id : null,
+      });
+      throw new Error("Graph");
+    }
+    return response.status === 204 ? (undefined as T) : response.json();
+  }
+  async function list<T>(path: string) {
+    const page = await request<Page<T>>(path);
+    check(!page["@odata.nextLink"] && Array.isArray(page.value), "Incomplete list");
+    return page.value;
+  }
+  const app = "applications/" + applicationObjectId;
+  const principal = "servicePrincipals/" + servicePrincipalId;
+  const [resource, sp, owners] = await Promise.all([
+    request<Resource>(app),
+    request<Principal>(principal),
+    list<{ id: string }>(app + "/owners?$select=id"),
+  ]);
+  check(
+    owners.some((o) => publishers.has(o.id)) &&
+      resource.notes === "cu-launch-mcp:" + job.appRequestId &&
+      resource.appId === applicationClientId &&
+      resource.signInAudience === "AzureADMyOrg" &&
+      resource.identifierUris.length === 1 &&
+      resource.identifierUris[0] === job.endpointUrl &&
+      resource.api.oauth2PermissionScopes.some(
+        (s) => s.id === scopeId && s.type === "Admin" && s.value === "mcp.access" && s.isEnabled,
+      ) &&
+      resource.api.preAuthorizedApplications.some(
+        (c) => c.appId === CHATGPT_CLIENT_ID && c.delegatedPermissionIds.includes(scopeId),
+      ) &&
+      sp.appId === applicationClientId &&
+      sp.servicePrincipalType === "Application" &&
+      sp.appRoleAssignmentRequired,
+    "Resource",
+  );
+  if (op !== "REMOVE") {
+    const user = await request<{ accountEnabled: boolean; userType: string; userPrincipalName: string }>(
+      "users/" + entraOid + "?$select=accountEnabled,userType,userPrincipalName",
+    );
+    check(
+      sp.accountEnabled &&
+        user.accountEnabled &&
+        user.userType === "Member" &&
+        /@cedarville\.edu$/i.test(user.userPrincipalName),
+      "Member",
+    );
+    const path = principal + "/appRoleAssignedTo";
+    const assignments = () => list<Assignment>(path);
+    let grants = await assignments();
+    if (!grants.length && op === "ASSIGN") {
+      await request(path, "POST", {
+        principalId: entraOid,
+        resourceId: servicePrincipalId,
+        appRoleId: defaultRole,
+      });
+      for (const delay of [0, 500, 1500, 3000]) {
+        await sleep(delay);
+        grants = await assignments();
+        if (grants.length) break;
+      }
+    }
+    check(
+      grants.length === 1 &&
+        grants[0].principalType === "User" &&
+        grants[0].principalId === entraOid &&
+        grants[0].appRoleId === defaultRole,
+      "Owner assignment",
+    );
+  }
+  if (op === "ASSIGN") return;
+  check(validCallback(callback), "Callback");
+  const path = "applications/" + clientObject;
+  async function redirects() {
+    const client = await request<Client>(path + "?$select=appId,signInAudience,publicClient");
+    check(
+      client.appId === CHATGPT_CLIENT_ID &&
+        client.signInAudience === "AzureADMyOrg" &&
+        Array.isArray(client.publicClient.redirectUris),
+      "Approved client",
+    );
+    return client.publicClient.redirectUris;
+  }
+  const existing = await redirects();
+  if (!job.callbackManaged) {
+    // Never adopt or remove a pre-existing redirect owned outside CU Launch.
+    check(op === "REGISTER" && !existing.includes(callback), "Unmanaged callback");
+    await deps.reserve();
+  }
+  const desired =
+    op === "REGISTER" ? [...new Set([...existing, callback])] : existing.filter((uri) => uri !== callback);
+  if (desired.length !== existing.length)
+    await request(path, "PATCH", { publicClient: { redirectUris: desired } });
+  for (const delay of [0, 500, 1500, 3000]) {
+    await sleep(delay);
+    const actual = await redirects();
+    if (actual.length === desired.length && desired.every((uri) => actual.includes(uri))) return;
+  }
+  throw new Error("Callback readback");
+}

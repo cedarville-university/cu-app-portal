@@ -12,6 +12,8 @@ Add tools in `src/mcp/server.ts` or focused modules. Use the validated immutable
 
 ## Identity and operator setup
 
+The following manual enrollment instructions describe the default deployment with self-service disabled. See [self-service enrollment](mcp-enrollment.md) for automated preauthorization, owner assignment and callback registration.
+
 Apply migration `20261116160000_add_app_mcp_configuration` before this portal/worker version. The new per-app record retains stable resource IDs and historical deployment probes. A fenced two-minute lease serializes setup; identifiers are persisted before dependent provider steps so interrupted reconciliation can recover.
 
 Each server has a single-tenant Entra resource application with v2 tokens and admin delegated scope `mcp.access`. Reconciliation validates an ownership marker and deterministic name. It never changes the shared browser-login application, grants consent, assigns users/groups, creates client secrets, or broadens directory permissions. Ambiguous, missing recorded, or mismatched resources require operator action.

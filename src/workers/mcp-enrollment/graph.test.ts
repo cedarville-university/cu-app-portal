@@ -1,0 +1,270 @@
+// @vitest-environment node
+import { randomUUID } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  CEDARVILLE_TENANT,
+  CHATGPT_CLIENT_ID,
+  validCallback,
+} from "../../features/mcp-servers/enrollment-policy";
+import { enroll, type Job } from "./graph";
+import { tick } from "./process";
+
+const callback = "https://chatgpt.com/connector/oauth/abc123_XYZ-0";
+const previous = "https://chatgpt.com/connector/oauth/another_conn";
+const defaultRole = "00000000-0000-0000-0000-000000000000";
+function fixture() {
+  const job: Job = {
+    appRequestId: randomUUID(),
+    tenantId: CEDARVILLE_TENANT,
+    endpointUrl: "https://example.azurewebsites.net/api/mcp",
+    applicationObjectId: randomUUID(),
+    applicationClientId: randomUUID(),
+    servicePrincipalId: randomUUID(),
+    scopeId: randomUUID(),
+    entraOid: randomUUID(),
+    enrollmentOperation: "ASSIGN",
+    enrollmentRequest: randomUUID(),
+    chatGptCallback: null,
+    callbackManaged: false,
+  };
+  const state = {
+    uris: [previous],
+    roleRequired: true,
+    member: "Member",
+    owner: "7bc4c952-3eb8-40b2-bbb6-651f0edb32b4",
+    grants: [] as { principalType: string; principalId: string; appRoleId: string }[],
+    writes: [] as string[],
+  };
+  const fetchImpl: typeof fetch = async (url, init) => {
+    const path = String(url).replace("https://graph.microsoft.com/v1.0/", "").split("?")[0];
+    const send = Response.json.bind(Response);
+    if (init?.method !== "GET") state.writes.push(path);
+    if (path === "applications/" + job.applicationObjectId)
+      return send({
+        appId: job.applicationClientId,
+        signInAudience: "AzureADMyOrg",
+        notes: "cu-launch-mcp:" + job.appRequestId,
+        identifierUris: [job.endpointUrl],
+        api: {
+          oauth2PermissionScopes: [{ id: job.scopeId, isEnabled: true, value: "mcp.access", type: "Admin" }],
+          preAuthorizedApplications: [{ appId: CHATGPT_CLIENT_ID, delegatedPermissionIds: [job.scopeId] }],
+        },
+      });
+    if (path.endsWith("/owners")) return send({ value: [{ id: state.owner }] });
+    if (path === "servicePrincipals/" + job.servicePrincipalId)
+      return send({
+        appId: job.applicationClientId,
+        accountEnabled: true,
+        appRoleAssignmentRequired: state.roleRequired,
+        servicePrincipalType: "Application",
+      });
+    if (path === "users/" + job.entraOid)
+      return send({
+        userPrincipalName: "owner@cedarville.edu",
+        userType: state.member,
+        accountEnabled: true,
+      });
+    if (path === "servicePrincipals/" + job.servicePrincipalId + "/appRoleAssignedTo") {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        expect(body).toEqual({
+          principalId: job.entraOid,
+          resourceId: job.servicePrincipalId,
+          appRoleId: defaultRole,
+        });
+        state.grants.push({ ...body, principalType: "User" });
+      }
+      return send({ value: state.grants });
+    }
+    if (path === "applications/cf99cad3-b75a-48d2-8aa0-4888dca5502f") {
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        expect(Object.keys(body)).toEqual(["publicClient"]);
+        state.uris = body.publicClient.redirectUris;
+        return new Response(null, { status: 204 });
+      }
+      return send({
+        appId: CHATGPT_CLIENT_ID,
+        signInAudience: "AzureADMyOrg",
+        publicClient: { redirectUris: state.uris },
+      });
+    }
+    throw Error("Unexpected request");
+  };
+  const deps = {
+    fetchImpl,
+    token: async () => "fixture",
+    current: vi.fn(async () => {}),
+    reserve: vi.fn(async () => {}),
+  };
+  return { job, state, deps };
+}
+
+afterEach(() => vi.unstubAllEnvs());
+describe("private MCP enrollment", () => {
+  it.each([
+    callback + "?code=secret",
+    callback + "#fragment",
+    callback + "/",
+    callback + "\n",
+    callback.replace("chatgpt.com", "chatgpt.com.example.org"),
+    callback.replace("oauth", "../oauth"),
+    callback.replace("https", "http"),
+    callback.replace("abc", "%61bc"),
+  ])("rejects noncanonical redirects", (uri) => expect(validCallback(uri)).toBe(false));
+  it.each(["foreign", "open", "guest", "group", "expired"])(
+    "denies %s without Graph writes",
+    async (kind) => {
+      const { job, state, deps } = fixture();
+      if (kind === "foreign") state.owner = randomUUID();
+      if (kind === "open") state.roleRequired = false;
+      if (kind === "guest") state.member = "Guest";
+      if (kind === "group")
+        state.grants.push({ principalType: "Group", principalId: randomUUID(), appRoleId: defaultRole });
+      if (kind === "expired") deps.current.mockRejectedValueOnce(Error("Expired"));
+      await expect(enroll(job, deps)).rejects.toThrow();
+      expect(state.writes).toEqual([]);
+    },
+  );
+  it("waits for a delayed assignment without posting twice", async () => {
+    const { job, state, deps } = fixture();
+    const original = deps.fetchImpl;
+    let stale = true;
+    deps.fetchImpl = async (url, init) => {
+      if (
+        stale &&
+        init?.method === "GET" &&
+        String(url).endsWith("/appRoleAssignedTo") &&
+        state.grants.length
+      ) {
+        stale = false;
+        return Response.json({ value: [] });
+      }
+      return original(url, init);
+    };
+    await enroll(job, deps);
+    expect(state.writes).toHaveLength(1);
+    expect(stale).toBe(false);
+  });
+  it("never claims or removes an unrelated existing callback", async () => {
+    const { job, state, deps } = fixture();
+    await enroll(job, deps);
+    job.chatGptCallback = previous;
+    for (const operation of ["REGISTER", "REMOVE"] as const) {
+      job.enrollmentOperation = operation;
+      await expect(enroll(job, deps)).rejects.toThrow("Unmanaged");
+    }
+    expect(state.writes).toHaveLength(1);
+  });
+  it("reuses owner access and the registered callback, preserving unrelated redirects on cleanup", async () => {
+    const { job, state, deps } = fixture();
+    await enroll(job, deps);
+    await enroll(job, deps);
+    job.enrollmentOperation = "REGISTER";
+    job.chatGptCallback = callback;
+    await enroll(job, deps);
+    expect(deps.reserve).toHaveBeenCalledOnce();
+    job.callbackManaged = true;
+    await enroll(job, deps);
+    expect(state.uris).toEqual([previous, callback]);
+    job.enrollmentOperation = "REMOVE";
+    await enroll(job, deps);
+    expect(state.uris).toEqual([previous]);
+    expect(state.writes).toHaveLength(3);
+  });
+});
+
+it.skipIf(!process.env.MCP_ENROLLMENT_TEST_DATABASE_URL)(
+  "round trips real leases and enrollment receipts with a restricted worker",
+  async () => {
+    const url = process.env.MCP_ENROLLMENT_TEST_DATABASE_URL!;
+    for (const value of [url, process.env.DATABASE_URL!])
+      if (new URL(value).hostname !== "127.0.0.1") throw Error("Use disposable PostgreSQL");
+    const { prisma } = await import("../../lib/db");
+    const { requestEnrollment, registerCallback } = await import("../../features/mcp-servers/enrollment");
+    const { createMcpIdentityStore } = await import("../../features/mcp-servers/identity-store");
+    const worker = new PrismaClient({ datasourceUrl: url });
+    const { job, state, deps } = fixture();
+    const id = job.appRequestId;
+    vi.stubEnv("AZURE_PUBLISH_MCP_SELF_SERVICE", "true");
+    vi.stubEnv("AZURE_PUBLISH_MCP_CLIENT_IDS", CHATGPT_CLIENT_ID);
+    vi.stubEnv("AZURE_PUBLISH_MCP_AUTOMATION_ENABLED", "true");
+    vi.stubEnv("AZURE_PUBLISH_TENANT_ID", CEDARVILLE_TENANT);
+    const owner = await prisma.user.create({
+      data: { entraOid: job.entraOid, email: id + "@cedarville.edu", displayName: "Fixture" },
+    });
+    const existing = await prisma.template.findUnique({ where: { slug: "mcp-server" } });
+    const template =
+      existing ??
+      (await prisma.template.create({
+        data: {
+          slug: "mcp-server",
+          name: "MCP",
+          description: "Fixture",
+          version: "1",
+          status: "ACTIVE",
+          inputSchema: {},
+          hostingOptions: [],
+        },
+      }));
+    try {
+      await expect(worker.user.findMany()).rejects.toThrow();
+      await prisma.appRequest.create({
+        data: {
+          id,
+          userId: owner.id,
+          templateId: template.id,
+          templateVersion: "1",
+          appName: id,
+          submittedConfig: {},
+          generationStatus: "SUCCEEDED",
+          publishStatus: "SUCCEEDED",
+          publishingSetupStatus: "READY",
+          supportReference: id,
+        },
+      });
+      const store = createMcpIdentityStore(prisma);
+      const lease = await store.claim(id, job.endpointUrl, job.tenantId);
+      await lease.save({
+        applicationObjectId: job.applicationObjectId,
+        applicationClientId: job.applicationClientId,
+        scopeId: job.scopeId,
+        servicePrincipalId: job.servicePrincipalId,
+        setupStatus: "READY",
+      });
+      const execute = async <T>(pending: Promise<T>) => {
+        const t = setInterval(() => void tick(worker, deps.token, deps.fetchImpl), 100);
+        try {
+          return await pending;
+        } finally {
+          clearInterval(t);
+        }
+      };
+      await execute(requestEnrollment(lease, "ASSIGN"));
+      await lease.release();
+      await expect(registerCallback(id, owner.id, callback)).rejects.toMatchObject({
+        code: "ACTION_REQUIRED",
+      });
+      await prisma.appMcpConfiguration.update({
+        where: { appRequestId: id },
+        data: { probeStatus: "PASSED" },
+      });
+      await expect(registerCallback(id, randomUUID(), callback)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await execute(registerCallback(id, owner.id, callback));
+      expect(state.uris).toEqual([previous, callback]);
+      await expect(registerCallback(id, owner.id, previous)).rejects.toMatchObject({ code: "CONFLICT" });
+      const remove = await store.claim(id, job.endpointUrl, job.tenantId);
+      await execute(requestEnrollment(remove, "REMOVE"));
+      await remove.release();
+      expect(state.uris).toEqual([previous]);
+      expect(await tick(worker, deps.token, deps.fetchImpl)).toBe(false);
+    } finally {
+      await prisma.appRequest.deleteMany({ where: { id } });
+      if (!existing) await prisma.template.deleteMany({ where: { id: template.id } });
+      await prisma.user.deleteMany({ where: { id: owner.id } });
+      await worker.$disconnect();
+    }
+  },
+  15000,
+);
