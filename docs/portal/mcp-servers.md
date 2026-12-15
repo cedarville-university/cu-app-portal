@@ -55,6 +55,8 @@ The tested pilot recipe uses a predefined single-tenant public OAuth client (`no
 
 ## Recovery and deletion
 
+When Graph denies `POST /servicePrincipals` immediately after registration, CU Launch retries on the creating identity after 3, 10 and 20 seconds. Each attempt looks up the principal again and checks the lease before writing. An existing registration, failed lookup, or persistent denial requires investigation. Check the MCP identity log for the operation, HTTP status and Graph request ID. Compare the registration owner with the caller in Microsoft Graph activity logs. The portal and publishing worker are separate identities with ownership-scoped privileges. If the worker created the registration, retry publishing with that worker after ownership has propagated. Portal repair may still be denied. Keep assignment required and verify intended users before client enrollment. A client enrollment block is a separate operator step.
+
 Preflight compares reserved identity settings against Azure; missing registration/enrollment requires operator action. Repair cannot replace resource identity or grant consent. The Azure deletion scope also deletes the marked resource application and its home-tenant service principal. Ownership mismatch stops deletion; shared clients are untouched. Portal-only deletion is blocked while an owned application ID remains, preserving ownership evidence until identity/Azure removal.
 
 Rollback new availability by restoring catalog DISABLED and reverting the managed plugin release if needed. Retain existing servers and identities for investigation; deletion is a separate explicitly scoped action.

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { McpIdentityGraph } from "@/features/mcp-servers/types";
 import { requireManagedMcpEndpoint } from "@/features/mcp-servers/identity-service";
+import { McpGraphError } from "@/features/mcp-servers/graph-error";
 
 export const mcpOwnership = (appId: string) => `cu-launch-mcp:${appId}`;
 function scopeUuid(appId: string) {
@@ -17,7 +18,10 @@ export function createMcpIdentityClient(options: Options): McpIdentityGraph & { 
     if (method !== "GET") { await authorizeMutation?.(); await options.authorizeMutation?.(); }
     const response = await fetchImpl(`https://graph.microsoft.com/v1.0/${path}`, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10_000) });
     if (response.status === 404 && (method === "GET" || method === "DELETE")) return null;
-    if (!response.ok) throw new Error(`MCP identity provider action required (HTTP ${response.status}).`);
+    if (!response.ok) {
+      const operation = method + " " + path.split(/[/?]/)[0];
+      throw new McpGraphError(operation, response.status, response.headers.get("request-id"));
+    }
     return response.status === 204 ? null : response.json() as Promise<T>;
   }
   const application = (id: string) => request<Application>(`applications/${encodeURIComponent(id)}`);
@@ -33,6 +37,7 @@ export function createMcpIdentityClient(options: Options): McpIdentityGraph & { 
         if (!result || result["@odata.nextLink"] || result.value.length > 1) throw new Error("Ambiguous MCP resource ownership.");
         app = result.value[0] ?? null;
       }
+      const created = !app;
       let scopeId = input.scopeId ?? scopeUuid(input.appId);
       if (app) {
         if (app.notes !== marker) throw new Error("MCP resource ownership mismatch.");
@@ -43,7 +48,7 @@ export function createMcpIdentityClient(options: Options): McpIdentityGraph & { 
         app = await request<Application>("applications", "POST", { displayName, notes: marker, signInAudience: "AzureADMyOrg", identifierUris: [endpoint], api: { requestedAccessTokenVersion: 2, oauth2PermissionScopes: [{ id: scopeId, value: "mcp.access", type: "Admin", isEnabled: true, adminConsentDisplayName: "Access this Cedarville MCP server", adminConsentDescription: "Use this server's tools as the signed-in Cedarville user." }] } }, input.authorizeMutation);
       }
       if (!app?.id || !app.appId) throw new Error("MCP identity creation did not return identifiers.");
-      return { applicationObjectId: app.id, applicationClientId: app.appId, scopeId };
+      return { applicationObjectId: app.id, applicationClientId: app.appId, scopeId, created };
     },
     async ensureServicePrincipal(applicationClientId, authorizeMutation) {
       const result = await request<{ value: Principal[] }>(`servicePrincipals?${new URLSearchParams({ "$filter": `appId eq '${applicationClientId.replaceAll("'", "''")}'`, "$top": "2" })}`);

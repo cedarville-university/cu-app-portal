@@ -1,3 +1,5 @@
+import { McpSetupRequired } from "@/features/mcp-servers/identity-service";
+
 export type PublishingSetupStatus =
   | "NOT_CHECKED"
   | "CHECKING"
@@ -121,6 +123,20 @@ export function classifyPublishingSetupError({
   repairWasReplacingPortalManagedCredential = false,
 }: ClassificationInput): PublishingSetupErrorClassification {
   const message = errorMessage(error);
+  if (step === "mcp_identity" && error instanceof McpSetupRequired) {
+    if (error.failureCode === "MCP_SERVICE_PRINCIPAL_HTTP_403") return {
+      setupStatus: "BLOCKED",
+      summary: "Microsoft Entra denied enterprise application setup. Contact IT with the support reference.",
+      operatorDetail: "Check the Graph request ID in MCP identity logs. Verify the server registration and provision its enterprise application with assignment required before enrolling the approved client.",
+      providerRequestId: null,
+    };
+    if (error.failureCode === "MCP_CLIENT_ENROLLMENT_REQUIRED") return {
+      setupStatus: "BLOCKED",
+      summary: "An administrator must verify MCP access and enroll the approved client before publishing.",
+      operatorDetail: "Verify assignment is required, confirm intended users, and check approved client preauthorization for this server's mcp.access scope. Then repair publishing setup.",
+      providerRequestId: null,
+    };
+  }
   if (step === "mcp_identity") return { setupStatus: "BLOCKED", summary: "MCP identity setup requires operator action.", operatorDetail: "Review the per-server registration, client enrollment, guest admission, and approved pilot configuration. Do not change the shared browser-login application.", providerRequestId: null };
   const graphPayload = parseGraphErrorPayload(message);
 

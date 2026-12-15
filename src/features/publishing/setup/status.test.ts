@@ -1,3 +1,4 @@
+import { McpSetupRequired } from "@/features/mcp-servers/identity-service";
 import { describe, expect, it } from "vitest";
 import {
   classifyPublishingSetupError,
@@ -27,6 +28,13 @@ describe("getEffectivePublishingSetupStatus", () => {
 });
 
 describe("classifyPublishingSetupError", () => {
+  it.each([
+    ["MCP_SERVICE_PRINCIPAL_HTTP_403", "denied enterprise application setup"],
+    ["MCP_CLIENT_ENROLLMENT_REQUIRED", "enroll the approved client"],
+  ])("distinguishes MCP enrollment from failed provisioning for %s", (code, expected) => {
+    expect(classifyPublishingSetupError({ step: "mcp_identity", error: new McpSetupRequired(code) }))
+      .toMatchObject({ setupStatus: "BLOCKED", summary: expect.stringContaining(expected) });
+  });
   it("classifies Graph Authorization_RequestDenied during stale credential repair as repairable", () => {
     const result = classifyPublishingSetupError({
       step: "github_federated_credential",

@@ -12,7 +12,7 @@ export type McpIdentityLease = {
   release(): Promise<void>;
 };
 export type McpIdentityGraph = {
-  ensureApplication(input: { appId: string; endpointUrl: string; applicationObjectId: string | null; scopeId: string | null; authorizeMutation?: () => Promise<void> }): Promise<{ applicationObjectId: string; applicationClientId: string; scopeId: string }>;
+  ensureApplication(input: { appId: string; endpointUrl: string; applicationObjectId: string | null; scopeId: string | null; authorizeMutation?: () => Promise<void> }): Promise<{ applicationObjectId: string; applicationClientId: string; scopeId: string; created?: boolean }>;
   ensureServicePrincipal(applicationClientId: string, authorizeMutation?: () => Promise<void>): Promise<string>;
   isReady(applicationObjectId: string, servicePrincipalId: string, scopeId: string): Promise<boolean>;
 };
