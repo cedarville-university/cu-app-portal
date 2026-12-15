@@ -1,6 +1,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { alertKey } from "./finding-keys";
 import { SecurityReviewPanel } from "./panel";
 import { LiveSecurityReview } from "./live-review";
 import type { SecurityUpdate } from "./update-types";
@@ -49,6 +50,18 @@ it("keeps saved checks viewable without offering a live apply", () => {
   expect(card.queryByRole("button", { name: "Apply update" })).toBeNull();
 });
 
+it("removes reviewed dependency updates and retains only the unreviewed alert in fix instructions", () => {
+  render(<SecurityReviewPanel appName="Demo" repository="https://github.com/example/demo"
+    findingControls={{ reviewed: [alertKey(alert(1)), alertKey(alert(2))] }}
+    review={{ checkedAt: new Date(checkedAt), results: { revision: null, source: null, checks: [], dependency: {
+      checkedAt, alerts: [alert(1), alert(2), alert(3)], updates: [update],
+    } } }} />);
+  expect(screen.queryByText(/Review individual security updates/)).toBeNull();
+  const prompt = (screen.getByLabelText("Instructions for Codex") as HTMLTextAreaElement).value;
+  expect(prompt).toContain("GHSA-3");
+  expect(prompt).not.toMatch(/GHSA-1|GHSA-2/);
+});
+
 it("rechecks alerts after applying an update and keeps the prior finding until GitHub confirms it", async () => {
   const repository = "https://github.com/example/demo";
   const apply = vi.fn().mockResolvedValue({ applied: true, message: "Update applied." });
@@ -76,6 +89,8 @@ it("rechecks alerts after applying an update and keeps the prior finding until G
   } }));
   fireEvent.click(screen.getByRole("button", { name: "Refresh from GitHub" }));
   expect(await screen.findByRole("heading", { name: /all findings have been addressed/i })).toBeVisible();
+  expect(screen.queryAllByLabelText(/instructions for Codex/i)).toHaveLength(0);
+  expect(screen.queryByText("Check for other Dependabot updates")).toBeNull();
 });
 
 it("starts a new GitHub read when the update completes during a manual refresh", async () => {

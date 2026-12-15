@@ -1,6 +1,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { alertKey, checkKey, sourceKey } from "./finding-keys";
 import { SecurityReviewPanel } from "./panel";
 import type { ReviewResults } from "./results";
 
@@ -141,10 +142,49 @@ it("shows parser coverage gaps even when the parsed code has no findings", () =>
   show({ source: { checkedAt, complete: false, scannedFiles: 2, scanErrors: 1, findings: [],
     coverageWarnings: [{ file: "example.ts", line: 7, kind: "parse" }] } });
   expect(screen.getByRole("heading", { name: "A security check needs a closer look" })).toBeVisible();
-  fireEvent.click(screen.getByText("Read the review instructions"));
-  expect((screen.getByRole("textbox", { name: "Instructions for Codex" }) as HTMLTextAreaElement).value).toContain("example.ts line 7");
+  expectNoRemediation();
   fireEvent.click(screen.getByText("Review the findings"));
   fireEvent.click(screen.getByRole("tab", { name: /Source warnings/ }));
-  expect(screen.getByText("Semgrep could not fully check parts of these files. Review these areas manually along with the reported findings.")).toBeVisible();
+  expect(screen.getByText("Semgrep could not fully check parts of these files.")).toBeVisible();
   expect(screen.getByText("example.ts")).toBeVisible();
+});
+
+function expectNoRemediation() {
+  expect(screen.queryByText(/Check for other Dependabot updates|Handle all updates together|Review individual security updates/)).toBeNull();
+  expect(screen.queryByText(/Paste the instructions|How to fix this|How to review this|Findings that need your help/)).toBeNull();
+  expect(screen.queryAllByLabelText(/instructions for Codex/i)).toHaveLength(0);
+  expect(screen.queryByText("Open in Codex")).toBeNull();
+}
+
+it("shows no remediation for an empty dependency check", () => {
+  show({ dependency: { checkedAt, alerts: [], updates: [] } }, "app-17");
+  expectNoRemediation();
+  expect(screen.getByText("The completed checks found no issues")).toBeVisible();
+});
+
+it("keeps evidence and restore controls without suggesting fixes for reviewed findings", () => {
+  const alert = { number: 1, package: "pkg", advisory: "GHSA-1", manifest: "package.json", severity: "critical" };
+  const warning = { file: "main.ts", line: 7, rule: "test", severity: "warning" };
+  const check = { rule: "access", component: "app", outcome: "finding" as const, checkedAt };
+  const source = { checkedAt, complete: true, findings: [warning], scannedFiles: 2 };
+  const results: ReviewResults = {
+    revision: "a".repeat(40), checks: [check], source: { ...source, mainRevision: "b".repeat(40) },
+    deployedSource: source, dependency: { checkedAt, alerts: [alert], updates: [{
+      number: 5, head: "c".repeat(40), base: "b".repeat(40), branch: "main", alerts: [1], ready: true, checks: "passed", checkNames: [],
+    }] },
+  };
+  const reviewed = [alertKey(alert), sourceKey(warning, true), checkKey(check)];
+  const panel = (keys: string[]) => <SecurityReviewPanel appName="Demo" repository={repository} ownerAppId="app-17"
+    findingControls={{ reviewed: keys, setReviewed: vi.fn() }} review={{ checkedAt: new Date(checkedAt), results }} />;
+  const { rerender } = render(panel([...reviewed, sourceKey(warning, false)]));
+  expectNoRemediation();
+  expect(screen.getByText("All current findings have been reviewed")).toBeVisible();
+  expect(screen.queryByText(/addressed|needs attention|inspect the flagged line/i)).toBeNull();
+  expect(screen.getAllByText("Restore reminders")).toHaveLength(4);
+  rerender(panel(reviewed));
+  expect(screen.queryByText(/Dependabot updates|Review individual security updates/)).toBeNull();
+  expect(screen.getByText("How to review this")).toBeVisible();
+  const prompt = (screen.getByLabelText("Instructions for Codex") as HTMLTextAreaElement).value;
+  expect(prompt).toContain("main.ts line 7");
+  expect(prompt).not.toMatch(/GHSA-1|access controls|also had these source warnings/i);
 });

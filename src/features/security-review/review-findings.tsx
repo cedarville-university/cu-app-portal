@@ -2,7 +2,7 @@
 
 import React, { useId, useRef, useState } from "react";
 import { alertKey, checkKey, sourceKey, type FindingControls } from "./finding-keys";
-import { checkNames, type ReviewResults } from "./results";
+import { checkNames, hasSecurityFindings, type ReviewResults } from "./results";
 
 type Dependency = NonNullable<ReviewResults["dependency"]>;
 type Source = NonNullable<ReviewResults["source"]>;
@@ -116,9 +116,9 @@ function SourceFindings({ source, repository, revision, deployed = false }: { de
     <p>Semgrep scanned {countText(source.scannedFiles, "file")}{source.ruleFiles !== undefined && <> using {countText(source.ruleFiles, "rule file")}</>}.
       {source.skippedFiles !== undefined && <> Files skipped in this scope: {source.skippedFiles}.</>}
       {!source.complete && <> The scan was incomplete.</>}</p>
-    <p className="review-meta">{source.findings.length ? "These warnings identify code that needs a closer look." : "The scanner found no warnings in the files it checked."}</p>
+    {!source.findings.length && <p className="review-meta">The scanner found no warnings in the files it checked.</p>}
     {!!source.coverageWarnings?.length && <div role="status">
-      <p>Semgrep could not fully check parts of these files. Review these areas manually along with the reported findings.</p>
+      <p>Semgrep could not fully check parts of these files.</p>
       <ul>{source.coverageWarnings.map((warning, index) => <li key={index}><code>{warning.file}</code> · line {warning.line}{warning.kind === "timeout" && " · Scan time limit reached"}{warning.kind === "memory" && " · Scanner memory limit reached"}</li>)}</ul>
     </div>}
     {source.findings.map((f, i) => {
@@ -127,7 +127,8 @@ function SourceFindings({ source, repository, revision, deployed = false }: { de
       return <details className="review-row" key={i}><summary><span className="review-row__body">
         <span className="review-severity" data-level="medium">{reviewed.has(key) ? "Reviewed" : "Needs review"}</span><strong>{description?.[0] ?? f.rule}</strong>
         <span className="review-meta">{f.file} · line {f.line}</span></span></summary>
-        <div className="review-row__expanded"><p>{description?.[1] ?? "Inspect the flagged line and its surrounding code to determine whether a fix is needed."}</p>
+        <div className="review-row__expanded">
+          {!reviewed.has(key) && <p>{description?.[1] ?? "Inspect the flagged line and its surrounding code to determine whether a fix is needed."}</p>}
           <p>Semgrep rule <code>{f.rule}</code> · {f.severity}</p>
           {isCommit(revision) && <a href={`${repository}/blob/${revision}/${f.file.split("/").map(encodeURIComponent).join("/")}#L${f.line}`}>View scanned source</a>}
           <FindingButton finding={key} />
@@ -153,13 +154,14 @@ const missingEvidence: Record<string, string> = {
 };
 
 function OtherChecks({ results }: { results: ReviewResults }) {
+  const { reviewed } = React.useContext(ReviewContext);
   const completed = results.checks.filter(c => c.outcome !== "coverage-gap");
   const gaps = results.checks.filter(c => c.outcome === "coverage-gap");
   return <>
     {completed.map(c => <section className="review-check" key={JSON.stringify([c.rule,c.component])}>
       <h4>{c.rule === "login" ? "Sign-in review" : checkNames[c.rule] ?? c.rule}</h4>
-      <div className={c.outcome === "finding" ? "review-priority" : undefined}>
-        <strong>{c.outcome === "pass" ? "Passed" : c.failedControls?.includes("branded-login") ? "Custom sign-in page missing" : "Needs attention"}</strong>
+      <div className={c.outcome === "finding" && !reviewed.has(checkKey(c)) ? "review-priority" : undefined}>
+        <strong>{c.outcome === "pass" ? "Passed" : reviewed.has(checkKey(c)) ? "Finding reviewed" : c.failedControls?.includes("branded-login") ? "Custom sign-in page missing" : "Needs attention"}</strong>
         {c.failedControls?.includes("branded-login") && <p>The deployed app did not pass the check for a custom sign-in page.</p>}
         <p className="review-meta"><code>{c.component}</code>{c.checkedAt && <> · <ScanTime value={c.checkedAt} /></>}</p>
         {c.outcome === "finding" && <FindingButton finding={checkKey(c)} />}
@@ -194,7 +196,7 @@ export function ReviewFindings({ results, repository, controls }: { controls?: F
   return <ReviewContext.Provider value={{ reviewed: new Set(controls?.reviewed), setReviewed: controls?.setReviewed }}>
   <details className="card security-review__findings"><summary>Review the findings</summary>
     <div className="security-review__detail">
-      {controls?.setReviewed && <p>Mark a finding reviewed to stop reminder emails to the app owner, even for critical findings. Scans continue and GitHub alerts stay open. You can restore reminders here.</p>}
+      {controls?.setReviewed && hasSecurityFindings(results) && <p>Mark a finding reviewed to stop reminder emails to the app owner, even for critical findings. Scans continue and GitHub alerts stay open. You can restore reminders here.</p>}
       {results.revision && <p className="review-meta">Reviewed deployment {isCommit(results.revision)
         ? <a href={`${repository}/commit/${results.revision}`}><code>{results.revision.slice(0,12)}</code></a> : <code>{results.revision}</code>}</p>}
       <div className="review-tabs" role="tablist" aria-label="Review results">{sections.map((section, i) =>

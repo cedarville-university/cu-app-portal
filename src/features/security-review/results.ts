@@ -51,10 +51,6 @@ export function hasCompleteSourceCoverage(source: ReviewResults["source"] | unde
   return Boolean(source?.complete && source.scannedFiles > 0 && !source.skippedFiles && !source.scanErrors && !source.coverageWarnings?.length);
 }
 
-export function needsAttention(results: ReviewResults) {
-  return hasSecurityFindings(results) || Boolean(results.source?.coverageWarnings?.length || results.deployedSource?.coverageWarnings?.length);
-}
-
 export function fixInstructions(appName: string, repositoryUrl: string, results: ReviewResults, prepareFixes = true) {
   const lines = [
     `Please review the security findings CU Launch reported for ${appName} (${repositoryUrl}).`,

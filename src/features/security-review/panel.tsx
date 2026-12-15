@@ -1,4 +1,4 @@
-import type { FindingControls } from "./finding-keys";
+import { filterFindings, type FindingControls } from "./finding-keys";
 import React from "react";
 import { securityReviewDisposition } from "./disposition";
 import type { SavedSecurityReview } from "./owner-results";
@@ -6,7 +6,7 @@ import { UpdateReview, type UpdateControls } from "./update-review";
 import { CopyFixInstructions } from "./copy-instructions";
 import { ReviewFindings } from "./review-findings";
 import { ReviewFreshness } from "./review-freshness";
-import { fixInstructions, needsAttention } from "./results";
+import { fixInstructions, hasSecurityFindings } from "./results";
 
 function codexHref(prompt: string) {
   return `codex://threads/new?${new URLSearchParams({ prompt })}`;
@@ -46,14 +46,24 @@ export function SecurityReviewPanel({ appName, repository, review, controls, sho
   appName: string; repository: string | null; review: SavedSecurityReview | null;
 }) {
   const savedRead = ownerAppId
-    ? `Use CU Launch’s get_app_security_review to read the saved security findings for ${appName} (app ID ${ownerAppId}). Follow nextCursor through the last page. If the tool is unavailable, use the findings I supplied or ask me to copy them from App details → Security review.`
+    ? `Use CU Launch’s get_app_security_review to read the saved security findings for ${appName} (app ID ${ownerAppId}). Follow nextCursor through the last page. Exclude findings marked reviewed from suggested fixes. If the tool is unavailable, use the findings I supplied or ask me to copy them from App details → Security review.`
     : undefined;
   const reviewLink = savedRead && <a className="btn btn--secondary" href={codexHref(
     `${savedRead} Tell me the saved resolution message, when the checks ran, what needs attention first, and what they could have missed. If no review is saved, say so. Keep this review read-only. Get my approval before editing files, committing or pushing changes, merging updates, or publishing.`
   )}>Review in Codex</a>;
-  const resolution = securityReviewDisposition(repository ? review : null);
-  if (!review || !repository) return <div className="card"><p>{resolution.message}</p><p>{resolution.detail}</p>{reviewLink}</div>;
-  const { results } = review;
+  if (!review || !repository) {
+    const resolution = securityReviewDisposition(null);
+    return <div className="card"><p>{resolution.message}</p><p>{resolution.detail}</p>{reviewLink}</div>;
+  }
+  const reviewed = new Set(findingControls?.reviewed);
+  const results = filterFindings(review.results, key => !reviewed.has(key));
+  // A dismissal is a reminder decision, never evidence of a passing rescan.
+  const allReviewed = hasSecurityFindings(review.results) && !hasSecurityFindings(results);
+  const resolution = allReviewed ? {
+    state: "REVIEWED",
+    message: "All current findings have been reviewed",
+    detail: "Email reminders are off for these findings. Scans continue, and you can still see the original results below.",
+  } : securityReviewDisposition({ ...review, results });
   const alerts = results.dependency?.alerts ?? [];
   const updates = (results.dependency?.updates ?? []).filter(u => alerts.some(a => u.alerts.includes(a.number)));
   const covered = new Set(updates.flatMap(u => u.alerts));
@@ -75,11 +85,11 @@ export function SecurityReviewPanel({ appName, repository, review, controls, sho
           <summary>Review individual security updates ({updates.length})</summary>
           {updates.map(update => <UpdateReview key={update.number + update.head} appName={appName} repository={repository} update={update} alerts={alerts} {...controls} />)}
         </details>
-      </> : results.dependency && <details>
+      </> : alerts.length > 0 && <details>
         <summary>Check for other Dependabot updates</summary>
         <DependabotHandoff appName={appName} repository={repository} savedRead={savedRead} />
       </details>}
-      {needsAttention(remaining) ? <>
+      {hasSecurityFindings(remaining) ? <>
         <p>{updates.length ? "Some findings still need a closer look. Codex can help you with those separately." : alerts.length ? "Some software in your app’s project has known security issues. Ask Codex to check which updates your app needs." :
           "Ask Codex to check the findings against your app’s code."}</p>
         {results.dependency?.updates?.length === 0 && alerts.length > 0 && <p>Dependabot hasn’t linked an open update to these findings yet.</p>}
@@ -92,6 +102,6 @@ export function SecurityReviewPanel({ appName, repository, review, controls, sho
         ].filter(Boolean).join("\n\n")} />
       </> : null}
     </section>
-    <ReviewFindings controls={findingControls} results={results} repository={repository} />
+    <ReviewFindings controls={findingControls} results={review.results} repository={repository} />
   </div>;
 }
