@@ -103,6 +103,59 @@ function fixture() {
 
 afterEach(() => vi.unstubAllEnvs());
 describe("private MCP enrollment", () => {
+  it.each(["ASSIGN", "REGISTER", "REMOVE"] as const)("waits for delayed %s visibility with one write", async operation => {
+    const { job, state, deps } = fixture();
+    job.enrollmentOperation = operation;
+    if (operation !== "ASSIGN") {
+      job.chatGptCallback = callback;
+      state.grants.push({ principalType: "User", principalId: job.entraOid, appRoleId: defaultRole });
+    }
+    if (operation === "REMOVE") {
+      job.callbackManaged = true;
+      state.uris.push(callback);
+    }
+    const before = [...state.uris];
+    const original = deps.fetchImpl;
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      deps.fetchImpl = async (url, init) => {
+        if (init?.method === "GET" && state.writes.length && Date.now() - start < 20_000) {
+          return Response.json(operation === "ASSIGN" ? { value: [] } : {
+            appId: CHATGPT_CLIENT_ID, signInAudience: "AzureADMyOrg", publicClient: { redirectUris: before },
+          });
+        }
+        return original(url, init);
+      };
+      const pending = enroll(job, deps);
+      await vi.runAllTimersAsync();
+      await pending;
+      expect(Date.now() - start).toBe(20_000);
+      expect(state.writes).toHaveLength(1);
+      expect(state.uris).toEqual(operation === "REGISTER" ? [previous, callback] : [previous]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["timeout", "expired", "conflict"])("stops assignment verification on %s", async outcome => {
+    const { job, state, deps } = fixture();
+    const original = deps.fetchImpl;
+    deps.fetchImpl = async (url, init) => {
+      if (state.writes.length && init?.method === "GET") {
+        return Response.json({ value: outcome === "conflict" ? [{ principalType: "Group" }] : [] });
+      }
+      return original(url, init);
+    };
+    if (outcome === "expired") deps.current.mockResolvedValueOnce(undefined).mockRejectedValue(Error("expired"));
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      const pending = expect(enroll(job, deps)).rejects.toThrow(outcome === "expired" ? "expired" : "Owner assignment");
+      await vi.runAllTimersAsync();
+      await pending;
+      expect(state.writes).toHaveLength(1);
+      expect(Date.now() - start).toBe(outcome === "timeout" ? 30_000 : outcome === "expired" ? 500 : 0);
+    } finally { vi.useRealTimers(); }
+  });
   it.each([
     callback + "?code=secret",
     callback + "#fragment",

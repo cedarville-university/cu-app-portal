@@ -22,6 +22,8 @@ One server supports one private callback. Repeat the same URL after an uncertain
 
 ## Recovery and rollback
 
+Self-service publishing automatically rechecks client readiness, owner assignment and callback changes while Entra synchronizes. Each check allows up to eight additional reads with up to 30 seconds of waiting, subject to the remaining operation time and lease. These checks never repeat an assignment or redirect write. A conflicting assignment, lost lease or permission error stops verification. If a change is still pending, check the existing registration and retry the same server and callback.
+
 The worker receives only active requests through a database view. It verifies the registered application, approved client, assigned principal and owner before writing. Each provider write rechecks the request and lease. If Graph readback is slow, retry the same operation after the lease clears. Check for prior changes before retrying with another URL. Never add arbitrary URLs, turn off assignment, or bypass consent.
 
 Admin ownership transfer is blocked during MCP setup and while an enrolled resource still has an owner binding. Reconcile Entra assignments and managed callbacks before a transfer. Deleting the Azure identity removes only the callback reserved by this server. If removal fails, resolve it before discarding the binding. To roll back, disable the self-service flag on the portal and both jobs, drain active requests and retain the worker for managed callback cleanup. Disabling the flag does not revoke access or remove existing registrations.

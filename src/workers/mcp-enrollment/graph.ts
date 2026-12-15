@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { waitForGraphReadback } from "../../features/mcp-servers/graph-readback";
 import {
   CEDARVILLE_TENANT,
   CHATGPT_CLIENT_ID,
@@ -55,6 +56,8 @@ export async function enroll(
     fetchImpl?: typeof fetch;
   },
 ) {
+  // Leave time to record the receipt inside the 40-second database transaction.
+  const deadline = Date.now() + 34_000;
   const {
     applicationObjectId,
     applicationClientId,
@@ -77,12 +80,14 @@ export async function enroll(
   async function request<T>(path: string, method = "GET", body?: unknown, retries = 2): Promise<T> {
     const token = await deps.token();
     if (method !== "GET") await deps.current();
+    const remaining = deadline - Date.now();
+    check(remaining > 0, "Enrollment deadline");
     const response = await (deps.fetchImpl ?? fetch)("https://graph.microsoft.com/v1.0/" + path, {
       method,
       headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
       redirect: "error",
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(Math.min(6000, remaining)),
     });
     if (method === "GET" && response.status === 404 && retries > 0) {
       await sleep(1000);
@@ -151,11 +156,11 @@ export async function enroll(
         resourceId: servicePrincipalId,
         appRoleId: defaultRole,
       });
-      for (const delay of [0, 500, 1500, 3000]) {
-        await sleep(delay);
+      await waitForGraphReadback(async () => {
         grants = await assignments();
-        if (grants.length) break;
-      }
+        // An unexpected assignment must fail the owner check immediately.
+        return grants.length > 0;
+      }, deps.current, deadline);
     }
     check(
       grants.length === 1 &&
@@ -188,10 +193,9 @@ export async function enroll(
     op === "REGISTER" ? [...new Set([...existing, callback])] : existing.filter((uri) => uri !== callback);
   if (desired.length !== existing.length)
     await request(path, "PATCH", { publicClient: { redirectUris: desired } });
-  for (const delay of [0, 500, 1500, 3000]) {
-    await sleep(delay);
+  const verified = await waitForGraphReadback(async () => {
     const actual = await redirects();
-    if (actual.length === desired.length && desired.every((uri) => actual.includes(uri))) return;
-  }
-  throw new Error("Callback readback");
+    return actual.length === desired.length && desired.every((uri) => actual.includes(uri));
+  }, deps.current, deadline);
+  check(verified, "Callback readback");
 }

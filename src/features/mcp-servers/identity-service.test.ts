@@ -21,6 +21,25 @@ function fixture(created = false) {
   return { deps, record, save, release, assertCurrent };
 }
 describe("MCP resource reconciliation", () => {
+  it.each(["visible", "timeout", "expired"])("rechecks self-service readiness without replaying writes: %s", async outcome => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture(true);
+      const enrollOwner = vi.fn();
+      const start = Date.now();
+      f.deps.graph.isReady.mockImplementation(async () => outcome === "visible" && Date.now() - start >= 20_000);
+      if (outcome === "expired") f.assertCurrent.mockRejectedValueOnce(Error("lost lease"));
+      const pending = ensureMcpIdentity({ appId: "request-a", endpointUrl }, { ...f.deps, enrollOwner } as never);
+      await vi.runAllTimersAsync();
+      const result = await pending;
+      expect(result.setupStatus).toBe(outcome === "visible" ? "READY" : "ACTION_REQUIRED");
+      expect(f.deps.graph.ensureApplication).toHaveBeenCalledOnce();
+      expect(f.deps.graph.ensureServicePrincipal).toHaveBeenCalledOnce();
+      expect(f.deps.graph.isReady).toHaveBeenCalledTimes(outcome === "expired" ? 1 : outcome === "visible" ? 7 : 9);
+      expect(enrollOwner).toHaveBeenCalledTimes(outcome === "visible" ? 1 : 0);
+      expect(f.release).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
   it.each(["recovered", "denied", "expired"])("bounds retries after new registration, outcome %s", async outcome => {
     vi.useFakeTimers();
     try {

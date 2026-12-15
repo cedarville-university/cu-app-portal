@@ -1,5 +1,6 @@
 import type { McpIdentityGraph, McpIdentityLease, McpIdentityRecord } from "./types";
 import { McpGraphError } from "./graph-error";
+import { waitForGraphReadback } from "./graph-readback";
 
 export function requireManagedMcpEndpoint(value: string) {
   const url = new URL(value);
@@ -31,6 +32,8 @@ async function ensurePrincipal(graph: McpIdentityGraph, lease: McpIdentityLease,
 export async function ensureMcpIdentity(input: { appId: string; endpointUrl: string }, deps: McpIdentityDependencies): Promise<McpIdentityRecord> {
   if (!deps.enabled) throw new Error("MCP identity automation requires the approved live pilot. Ask an operator to complete MCP setup.");
   const endpointUrl = requireManagedMcpEndpoint(input.endpointUrl);
+  // Reserve the last minute of the two-minute lease for Graph latency and owner enrollment.
+  const readinessDeadline = Date.now() + 60_000;
   const lease = await deps.store.claim(input.appId, endpointUrl, deps.tenantId);
   let record = lease.record;
   try {
@@ -46,7 +49,10 @@ export async function ensureMcpIdentity(input: { appId: string; endpointUrl: str
       if (record.servicePrincipalId && record.servicePrincipalId !== servicePrincipalId) throw new Error("MCP identity changed.");
       record = await lease.save({ servicePrincipalId });
       stage = "READINESS";
-      const ready = await deps.graph.isReady(application.applicationObjectId, servicePrincipalId, application.scopeId);
+      const checkReady = () => deps.graph.isReady(application.applicationObjectId, servicePrincipalId, application.scopeId);
+      const ready = deps.enrollOwner
+        ? await waitForGraphReadback(checkReady, () => lease.assertCurrent(), readinessDeadline)
+        : await checkReady();
       if (ready && deps.enrollOwner) {
         stage = "OWNER_ENROLLMENT";
         await deps.enrollOwner(lease);
