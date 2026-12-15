@@ -110,6 +110,7 @@ model AppRequest {
   environmentVariables AppEnvironmentVariable[]
   mcpConfiguration AppMcpConfiguration?
   securityReview AppSecurityReview?
+  reviewedFindings ReviewedFinding[]
   dependencyReviews AppDependencyReview[]
   launchAlias AppLaunchAlias?
   directoryLookupEvents DirectoryLookupEvent[]
@@ -138,6 +139,19 @@ model AppLaunchAlias {
   appRequestId String?     @unique
   createdAt    DateTime    @default(now())
   appRequest   AppRequest? @relation(fields: [appRequestId], references: [id], onDelete: SetNull)
+}
+
+model ReviewedFinding {
+  appRequestId String
+  fingerprint String
+  ownerId String
+  repository String
+  findingKey String
+  reviewedBy String
+  reviewedAt DateTime @default(now())
+  appRequest AppRequest @relation(fields: [appRequestId], references: [id], onDelete: Cascade)
+
+  @@id([appRequestId, fingerprint])
 }
 
 model AppSecurityReview {

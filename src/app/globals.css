@@ -2976,3 +2976,12 @@ h1, h2, h3, h4, h5,
 .security-update__body .btn { margin: 0 .5rem .35rem 0; }
 .security-update__apply { border-left: 3px solid var(--link-accent); padding-left: .85rem; margin-top: 1rem; }
 .security-update__link { font-size: .9rem; }
+
+.finding-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: .5rem 0;
+}
+.finding-action .btn { font-size: .85rem; padding: .4rem .75rem; }

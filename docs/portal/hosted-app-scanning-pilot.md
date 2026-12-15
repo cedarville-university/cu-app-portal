@@ -119,7 +119,11 @@ The scheduled publishing recovery job groups findings from saved scans and cache
 
 Each email includes a read-only Codex request with the name and ID of each affected app. Owners can paste one request into a new chat or choose **Review in Codex** on the app’s Security review page. They can also copy findings from the portal if the plugin is unavailable. A local project is needed when Codex prepares code changes.
 
-Owners can turn off **Security review emails** in Settings. Critical findings are included even if that option or the email master switch is off. The seven-day limit also applies to critical findings.
+Owners can turn off **Security review emails** in Settings. Unreviewed critical findings are included even if that option or the email master switch is off. The seven-day limit also applies to critical findings.
+
+For a false positive, open **App details → Security review → Review the findings**. Owners and admins can choose **Mark reviewed** on an individual alert, warning or failed check, including critical findings. **Restore reminders** makes it eligible for future emails under the usual preferences and weekly limit. Reviewing a finding leaves the scan evidence, Codex review and GitHub status intact.
+
+Decisions apply to the app, owner and repository. Repeat scans match a dependency by alert number, package, advisory, manifest and severity. Source warnings match by rule, file, line and severity, separately for main and the reviewed deployment. A warning can stay muted if the code changes at the same location. Other checks match by rule, component and failed controls. A changed match starts a new review.
 
 Admins can track delivery attempts in **Admin → Notification Log**. Select **Security review** in the category filter and open **View details** to see failure details or the mail server message ID when available. These attempts are stored in `NotificationDelivery` as `SECURITY_REVIEW_DIGEST`. A definite SMTP rejection can retry after one hour. If acceptance is unknown, the delivery holds its weekly slot to prevent a duplicate.
 

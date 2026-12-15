@@ -59,7 +59,7 @@ describe("SettingsPage", () => {
     expect(screen.getByLabelText("CU Launch email notifications")).toBeChecked();
     expect(
       screen.getByText(
-        "Turns optional CU Launch email notifications on or off. Critical security findings are emailed regardless of your settings.",
+        "Turns optional CU Launch email notifications on or off. Unreviewed critical security findings are emailed regardless of your settings.",
       ),
     ).toBeInTheDocument();
     expect(

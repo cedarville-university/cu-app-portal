@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { alertKey, sourceKey, checkKey } from "../security-review/finding-keys";
 import type { PrismaClient } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendSecurityReviewDigests } from "./security-review-digest";
@@ -18,6 +19,8 @@ const dependency = {
 };
 const app = {
   id: "app-1",
+  userId: "owner",
+  reviewedFindings: [] as { ownerId: string; repository: string; findingKey: string }[],
   appName: "Demo & Co",
   repositoryUrl: repository,
   repositoryOwner: "example",
@@ -90,6 +93,41 @@ function fixture({
 describe("security review digests", () => {
   beforeEach(() => vi.stubEnv("DEPENDABOT_REVIEW_REPOSITORIES", undefined));
   afterEach(() => vi.unstubAllEnvs());
+
+  const marked = (findingKey: string) => ({ ownerId: "owner", repository, findingKey });
+  it("omits reviewed alerts even when critical while retaining unrelated findings", async () => {
+    const { run, send } = fixture({ apps: [{ ...app, reviewedFindings: [
+      marked(alertKey(dependency.alerts[0])), marked(sourceKey(nightly.source.findings[0], false)),
+    ] }] });
+    await run();
+    const { text, html } = send.mock.calls[0][0];
+    expect(text).toContain("other-lib");
+    expect(text + html).not.toMatch(/demo-lib|App code|GHSA-critical/);
+  });
+
+  it("rechecks review decisions before reserving delivery and skips fully reviewed apps", async () => {
+    const check = { rule: "login", component: "app", outcome: "finding" as const, checkedAt: lastWeek };
+    const current = { ...app, securityReview: { checkedAt: now, repositoryUrl: repository,
+      results: { revision: sha, dependency: null, source: null, checks: [check] } },
+      reviewedFindings: [...dependency.alerts.map(a => marked(alertKey(a))),
+        marked(sourceKey(nightly.source.findings[0], false)), marked(checkKey(check))] };
+    const { run, send, delivery, db } = fixture({ currentApps: [current] });
+    await run();
+    expect(db.$transaction).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect(delivery.create).not.toHaveBeenCalled();
+  });
+
+  it("honors explicit review for critical-only email without carrying it to another owner", async () => {
+    const reviewedFindings = [marked(alertKey(dependency.alerts[0]))];
+    const preference = { ...preferences, emailNotificationsEnabled: false };
+    const muted = fixture({ preference, apps: [{ ...app, reviewedFindings }] });
+    await muted.run();
+    expect(muted.send).not.toHaveBeenCalled();
+    const transferred = fixture({ preference, apps: [{ ...app, reviewedFindings, userId: "new" }] });
+    await transferred.run();
+    expect(transferred.send).toHaveBeenCalledOnce();
+  });
 
   it("rechecks the chosen stale dependency observation before reserving a reminder", async () => {
     const pilot = { checkedAt: now, repositoryUrl: repository, results: { revision: sha, source: null, checks: [],

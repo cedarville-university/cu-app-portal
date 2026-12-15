@@ -49,6 +49,8 @@ import { buildMcpConnectionSummary } from "@/features/mcp-servers/connection-sum
 import { SecurityReviewPanel } from "@/features/security-review/panel";
 import { LiveSecurityReview } from "@/features/security-review/live-review";
 import { ReviewFreshness } from "@/features/security-review/review-freshness";
+import { setFindingReviewed } from "@/features/security-review/finding-action";
+import { reviewedFields, reviewedKeys } from "@/features/security-review/finding-keys";
 import { applySecurityUpdate } from "@/features/security-review/update-action";
 import { OverviewSecurityNotice } from "@/features/security-review/overview-notice";
 import { LoginUpdateNotice } from "@/features/app-details/login-update-notice";
@@ -1518,14 +1520,19 @@ export default async function DownloadPage({
       break;
     }
     case "security": {
-      const appRequest = await readSection({ ...securityReviewFields, deploymentTriggerMode: true });
+      const appRequest = await readSection({ ...securityReviewFields, ...reviewedFields, deploymentTriggerMode: true });
       const { canRefresh, dependency, savedReview } = await getAppSecurityData(appRequest, "security");
+      const findingControls = {
+        reviewed: reviewedKeys(appRequest),
+        setReviewed: canDeleteAppRequest && appRequest.repositoryUrl
+          ? setFindingReviewed.bind(null, app.id, appRequest.userId, appRequest.repositoryUrl) : undefined,
+      };
       const ownerAppId = app.userId === userId ? app.id : undefined;
       content = appRequest.repositoryUrl && canRefresh ? (
         <LiveSecurityReview
           key={`${app.id}:${appRequest.repositoryUrl}`}
           appId={app.id}
-          ownerAppId={ownerAppId}
+          ownerAppId={ownerAppId} findingControls={findingControls}
           appName={app.appName}
           repository={appRequest.repositoryUrl}
           savedReview={savedReview}
@@ -1538,7 +1545,7 @@ export default async function DownloadPage({
         <>
           <ReviewFreshness asOf={Date.now()} githubCheckedAt={dependency?.checkedAt}
             scanCheckedAt={savedReview?.scanCheckedAt} />
-          <SecurityReviewPanel ownerAppId={ownerAppId} appName={app.appName} repository={appRequest.repositoryUrl}
+          <SecurityReviewPanel ownerAppId={ownerAppId} findingControls={findingControls} appName={app.appName} repository={appRequest.repositoryUrl}
             review={withDependencyReview(savedReview, dependency)} showDate={false} />
         </>
       );

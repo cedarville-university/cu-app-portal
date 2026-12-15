@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { filterFindings, reviewedFields, reviewedKeys } from "../security-review/finding-keys";
 import { refreshDependencyReview } from "@/features/security-review/dependency-cache";
 import { securityReviewDisposition } from "@/features/security-review/disposition";
 import { ownerSecurityReview, withDependencyReview } from "@/features/security-review/owner-results";
@@ -20,6 +21,7 @@ const refreshConcurrency = 2;
 
 const appFields = {
   ...securityReviewFields,
+  ...reviewedFields,
   appName: true,
   dependencyReviews: { select: { repository: true, dependency: true } },
 } satisfies Prisma.AppRequestSelect;
@@ -69,7 +71,9 @@ function affectedApps(apps: DigestRegistration[], scans: Map<string, NightlyScan
     const cached = app.dependencyReviews.find(review => review.repository === repository);
     const review = withDependencyReview(saved, savedDependencyObservation(cached ?? null));
     if (!review) return [];
-    const results = permitted ? review.results : criticalFindings(review.results);
+    const reviewed = new Set(reviewedKeys(app));
+    const open = filterFindings(review.results, key => !reviewed.has(key));
+    const results = permitted ? open : criticalFindings(open);
     const candidate = {
       id: app.id, name: app.appName, repository: app.repositoryUrl, checkedAt: review.checkedAt,
       lastPublishedAt: review.lastPublishedAt, results, github: enrolledRepository(app),

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useId, useRef, useState } from "react";
+import { alertKey, checkKey, sourceKey, type FindingControls } from "./finding-keys";
 import { checkNames, type ReviewResults } from "./results";
 
 type Dependency = NonNullable<ReviewResults["dependency"]>;
@@ -21,7 +22,32 @@ function ScanTime({ value }: { value: string }) {
   }).format(new Date(value))} ET</time>;
 }
 
+const ReviewContext = React.createContext<{ reviewed: Set<string>; setReviewed?: FindingControls["setReviewed"] }>({ reviewed: new Set() });
+
+function FindingButton({ finding }: { finding: string }) {
+  const { reviewed, setReviewed } = React.useContext(ReviewContext);
+  const [pending, startTransition] = React.useTransition();
+  const [error, setError] = useState(false);
+  const marked = reviewed.has(finding);
+  if (!setReviewed) return marked ? <p>Reviewed · Email reminders off</p> : null;
+  return <div className="finding-action">
+    <button className="btn btn--secondary" type="button" disabled={pending} onClick={() => {
+      setError(false);
+      startTransition(async () => {
+        try {
+          setError(!await setReviewed(finding, !marked));
+        } catch {
+          setError(true);
+        }
+      });
+    }}>{pending ? "Saving…" : marked ? "Restore reminders" : "Mark reviewed"}</button>
+    <span className="review-meta" role="status">{marked ? "Reviewed · Email reminders off" : "Stops CU Launch emails for this finding"}</span>
+    {error && <span role="alert">Couldn’t save this change. Refresh the review and try again.</span>}
+  </div>;
+}
+
 function DependencyFindings({ dependency, repository }: { dependency: Dependency | null; repository: string }) {
+  const { reviewed } = React.useContext(ReviewContext);
   const alerts = dependency?.alerts ?? [];
   const levels = [...new Set([...severities, ...alerts.map(a => a.severity)])];
   const [severity, setSeverity] = useState(levels.find(level => alerts.some(a => a.severity === level)) ?? "all");
@@ -37,7 +63,7 @@ function DependencyFindings({ dependency, repository }: { dependency: Dependency
   const groups = [...buckets.values()].sort(([a], [b]) =>
     levels.indexOf(a.severity) - levels.indexOf(b.severity) || a.package.localeCompare(b.package)
     || (a.summary ?? a.advisory).localeCompare(b.summary ?? b.advisory));
-  const critical = groups.filter(([first]) => first.severity === "critical");
+  const critical = groups.filter(group => group[0].severity === "critical" && group.some(a => !reviewed.has(alertKey(a))));
   const criticalPackages = new Set(critical.map(([first]) => first.package));
   const priority = criticalPackages.size === 1 ? `critical ${critical[0][0].package}` : "critical";
   const visible = groups.filter(([first]) => severity === "all" || first.severity === severity);
@@ -57,14 +83,16 @@ function DependencyFindings({ dependency, repository }: { dependency: Dependency
       <p className="review-meta" aria-live="polite">{countText(total, "alert")} across {countText(visible.length, "package advisory", "package advisories")}</p>
       {visible.map(group => {
         const first = group[0];
+        const marked = group.filter(a => reviewed.has(alertKey(a))).length;
         const title = group.find(alert => alert.summary)?.summary ?? first.advisory;
         return <details className="review-row" key={first.number}>
           <summary><span className="review-row__body"><span className="review-row__meta">
             <span className="review-severity" data-level={first.severity}>{titleCase(first.severity)}</span> <code>{first.package}</code></span>
-            <strong>{title}</strong></span><span className="review-row__count">{countText(group.length, "alert")}</span></summary>
+            <strong>{title}</strong></span><span className="review-row__count">{countText(group.length, "alert")}{marked > 0 && ` · ${marked} reviewed`}</span></summary>
           <div className="review-row__expanded"><ul>{[...group].sort((a,b) => a.manifest.localeCompare(b.manifest) || a.number - b.number).map(a =>
             <li key={a.number}><code>{a.manifest}</code> · <a href={`${repository}/security/dependabot/${a.number}`}>GitHub alert #{a.number}</a>
-              {a.patchedVersion && <> · First patched version <strong>{a.patchedVersion}</strong></>}</li>)}</ul>
+              {a.patchedVersion && <> · First patched version <strong>{a.patchedVersion}</strong></>}
+              <FindingButton finding={alertKey(a)} /></li>)}</ul>
             <a href={`https://github.com/advisories/${encodeURIComponent(first.advisory)}`}>Read advisory {first.advisory}</a>
           </div>
         </details>;
@@ -79,10 +107,11 @@ const sourceDescriptions: Record<string, [string, string]> = {
   "html-in-template-string": ["HTML is assembled in a template string", "Review the values inserted into the HTML and check how the app handles content supplied by users."],
 };
 
-function SourceFindings({ source, repository, revision, title = "Source warnings" }: { title?: string; source: Source | null; repository: string; revision: string | null }) {
+function SourceFindings({ source, repository, revision, deployed = false }: { deployed?: boolean; source: Source | null; repository: string; revision: string | null }) {
+  const { reviewed } = React.useContext(ReviewContext);
   if (!source) return <p>No source scan results are available for this review.</p>;
   return <>
-    <h4>{title}</h4>
+    <h4>{deployed ? "Warnings from the last reviewed deployment" : "Source warnings"}</h4>
     {source.mainRevision && <p>Nightly scan of <a href={`${repository}/commit/${source.mainRevision}`}>main at <code>{source.mainRevision.slice(0,12)}</code></a>.</p>}
     <p>Semgrep scanned {countText(source.scannedFiles, "file")}{source.ruleFiles !== undefined && <> using {countText(source.ruleFiles, "rule file")}</>}.
       {source.skippedFiles !== undefined && <> Files skipped in this scope: {source.skippedFiles}.</>}
@@ -93,13 +122,15 @@ function SourceFindings({ source, repository, revision, title = "Source warnings
       <ul>{source.coverageWarnings.map((warning, index) => <li key={index}><code>{warning.file}</code> · line {warning.line}{warning.kind === "timeout" && " · Scan time limit reached"}{warning.kind === "memory" && " · Scanner memory limit reached"}</li>)}</ul>
     </div>}
     {source.findings.map((f, i) => {
+      const key = sourceKey(f, deployed || !source.mainRevision);
       const description = sourceDescriptions[f.rule.split(".").pop() ?? f.rule];
       return <details className="review-row" key={i}><summary><span className="review-row__body">
-        <span className="review-severity" data-level="medium">Needs review</span><strong>{description?.[0] ?? f.rule}</strong>
+        <span className="review-severity" data-level="medium">{reviewed.has(key) ? "Reviewed" : "Needs review"}</span><strong>{description?.[0] ?? f.rule}</strong>
         <span className="review-meta">{f.file} · line {f.line}</span></span></summary>
         <div className="review-row__expanded"><p>{description?.[1] ?? "Inspect the flagged line and its surrounding code to determine whether a fix is needed."}</p>
           <p>Semgrep rule <code>{f.rule}</code> · {f.severity}</p>
           {isCommit(revision) && <a href={`${repository}/blob/${revision}/${f.file.split("/").map(encodeURIComponent).join("/")}#L${f.line}`}>View scanned source</a>}
+          <FindingButton finding={key} />
         </div>
       </details>;
     })}
@@ -131,6 +162,7 @@ function OtherChecks({ results }: { results: ReviewResults }) {
         <strong>{c.outcome === "pass" ? "Passed" : c.failedControls?.includes("branded-login") ? "Custom sign-in page missing" : "Needs attention"}</strong>
         {c.failedControls?.includes("branded-login") && <p>The deployed app did not pass the check for a custom sign-in page.</p>}
         <p className="review-meta"><code>{c.component}</code>{c.checkedAt && <> · <ScanTime value={c.checkedAt} /></>}</p>
+        {c.outcome === "finding" && <FindingButton finding={checkKey(c)} />}
       </div>
     </section>)}
     {(gaps.length > 0 || results.healthObservationMissing) && <section className="review-check"><h4>Checks awaiting evidence</h4>
@@ -144,7 +176,7 @@ function OtherChecks({ results }: { results: ReviewResults }) {
   </>;
 }
 
-export function ReviewFindings({ results, repository }: { results: ReviewResults; repository: string }) {
+export function ReviewFindings({ results, repository, controls }: { controls?: FindingControls; results: ReviewResults; repository: string }) {
   const initial = results.dependency ? "dependencies" : results.source ? "source" : "checks";
   const [tab, setTab] = useState<Section>(initial);
   const id = useId();
@@ -159,8 +191,10 @@ export function ReviewFindings({ results, repository }: { results: ReviewResults
     buttons.current[sections[next]]?.focus();
   }
   const counts = { dependencies: results.dependency?.alerts.length, source: results.source ? results.source.findings.length + (results.deployedSource?.findings.length ?? 0) : undefined, checks: undefined };
-  return <details className="card security-review__findings"><summary>Review the findings</summary>
+  return <ReviewContext.Provider value={{ reviewed: new Set(controls?.reviewed), setReviewed: controls?.setReviewed }}>
+  <details className="card security-review__findings"><summary>Review the findings</summary>
     <div className="security-review__detail">
+      {controls?.setReviewed && <p>Mark a finding reviewed to stop reminder emails to the app owner, even for critical findings. Scans continue and GitHub alerts stay open. You can restore reminders here.</p>}
       {results.revision && <p className="review-meta">Reviewed deployment {isCommit(results.revision)
         ? <a href={`${repository}/commit/${results.revision}`}><code>{results.revision.slice(0,12)}</code></a> : <code>{results.revision}</code>}</p>}
       <div className="review-tabs" role="tablist" aria-label="Review results">{sections.map((section, i) =>
@@ -174,9 +208,10 @@ export function ReviewFindings({ results, repository }: { results: ReviewResults
         {section === "dependencies" && <DependencyFindings dependency={results.dependency} repository={repository} />}
         {section === "source" && <SourceFindings source={results.source} repository={repository} revision={results.source?.mainRevision ?? results.revision} />}
         {section === "source" && results.deployedSource &&
-          <SourceFindings title="Warnings from the last reviewed deployment" source={results.deployedSource} repository={repository} revision={results.revision} />}
+          <SourceFindings deployed source={results.deployedSource} repository={repository} revision={results.revision} />}
         {section === "checks" && <OtherChecks results={results} />}
       </div>)}
     </div>
-  </details>;
+  </details>
+  </ReviewContext.Provider>;
 }

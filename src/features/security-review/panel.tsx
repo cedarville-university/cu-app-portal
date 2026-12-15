@@ -1,3 +1,4 @@
+import type { FindingControls } from "./finding-keys";
 import React from "react";
 import { securityReviewDisposition } from "./disposition";
 import type { SavedSecurityReview } from "./owner-results";
@@ -37,10 +38,11 @@ function DependabotHandoff({ appName, repository, savedRead }: { appName: string
   </>;
 }
 
-export function SecurityReviewPanel({ appName, repository, review, controls, showDate = true, ownerAppId }: {
+export function SecurityReviewPanel({ appName, repository, review, controls, showDate = true, findingControls, ownerAppId }: {
   controls?: UpdateControls;
   showDate?: boolean;
   ownerAppId?: string;
+  findingControls?: FindingControls;
   appName: string; repository: string | null; review: SavedSecurityReview | null;
 }) {
   const savedRead = ownerAppId
@@ -90,6 +92,6 @@ export function SecurityReviewPanel({ appName, repository, review, controls, sho
         ].filter(Boolean).join("\n\n")} />
       </> : null}
     </section>
-    <ReviewFindings results={results} repository={repository} />
+    <ReviewFindings controls={findingControls} results={results} repository={repository} />
   </div>;
 }

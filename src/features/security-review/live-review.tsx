@@ -1,5 +1,6 @@
 "use client";
 
+import type { FindingControls } from "./finding-keys";
 import React from "react";
 import { GitHubRefreshButton, useGitHubReviewRefresh } from "./github-refresh";
 import { withDependencyReview, type SavedSecurityReview } from "./owner-results";
@@ -11,6 +12,7 @@ import type { UpdateControls } from "./update-review";
 export function LiveSecurityReview({
   appId,
   ownerAppId,
+  findingControls,
   appName,
   repository,
   savedReview,
@@ -21,6 +23,7 @@ export function LiveSecurityReview({
 }: {
   appId: string;
   ownerAppId?: string;
+  findingControls?: FindingControls;
   appName: string;
   repository: string;
   savedReview: SavedSecurityReview | null;
@@ -51,7 +54,7 @@ export function LiveSecurityReview({
         />
         <GitHubRefreshButton loading={loading} unavailable={unavailable} refresh={refresh} />
       </div>
-      <SecurityReviewPanel ownerAppId={ownerAppId} appName={appName} repository={repository} review={review} showDate={false} controls={{
+      <SecurityReviewPanel findingControls={findingControls} ownerAppId={ownerAppId} appName={appName} repository={repository} review={review} showDate={false} controls={{
         live: review?.dependencyEvidence === "cached_github" && !loading && !unavailable,
         automaticPublishing,
         apply: applyAndRefresh,

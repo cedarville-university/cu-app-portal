@@ -115,7 +115,7 @@ export default async function SettingsPage() {
                 id="email-notifications-help"
                 style={{ color: "var(--text-secondary)", margin: 0 }}
               >
-                Turns optional CU Launch email notifications on or off. Critical
+                Turns optional CU Launch email notifications on or off. Unreviewed critical
                 security findings are emailed regardless of your settings.
               </p>
             </fieldset>
