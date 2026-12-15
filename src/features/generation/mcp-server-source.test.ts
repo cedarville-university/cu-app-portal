@@ -7,14 +7,17 @@ export const mcpInput = { templateSlug: "mcp-server", appName: 'Tools " <test>',
 describe("MCP generated source", () => {
   it("generates a separate bearer-authenticated engine with no browser credentials", async () => {
     const files = await buildSourceSnapshot(mcpInput);
-    expect(JSON.parse(files["package.json"]).dependencies).toMatchObject({ "@modelcontextprotocol/sdk": "1.30.0", jose: "6.2.10" });
+    const pkg = JSON.parse(files["package.json"]);
+    expect(pkg.dependencies).toMatchObject({ "@modelcontextprotocol/sdk": "1.32.2", jose: "6.3.1" });
     expect(files["src/mcp/handler.ts"]).toBeTruthy();
     expect(files["src/auth.ts"]).toBeUndefined();
     expect(files[".env.example"]).not.toMatch(/AUTH_SECRET|CLIENT_SECRET/);
-    expect(files["package-lock.json"]).toBeTruthy();
+    const lock = JSON.parse(files["package-lock.json"]);
+    expect(lock.packages[""].dependencies).toEqual(pkg.dependencies);
+    expect(lock.packages[""].devDependencies).toEqual(pkg.devDependencies);
     expect(files["docs/plugin-creator-handoff.md"]).toMatch(/existing MCP server/i);
     expect(files[".github/workflows/deploy-azure-app-service.yml"]).toContain("workflow_dispatch");
-    expect(JSON.parse(files["package.json"]).dependencies).not.toHaveProperty("@prisma/client");
+    expect(pkg.dependencies).not.toHaveProperty("@prisma/client");
     expect(files["prisma/schema.prisma"]).toBeUndefined();
     expect(files["src/lib/db.ts"]).toBeUndefined();
     expect(files[".env.example"]).not.toContain("DATABASE_URL");
@@ -22,10 +25,17 @@ describe("MCP generated source", () => {
   it("generates PostgreSQL dependencies, a migration, and secure runtime configuration only when selected", async () => {
     const files=await buildSourceSnapshot({...mcpInput,databaseProvider:"postgresql"});
     const pkg=JSON.parse(files["package.json"]);
-    expect(pkg.dependencies).toMatchObject({"@prisma/client":"6.19.3",prisma:"6.19.3"});
+    expect(pkg.dependencies).toMatchObject({
+      "@prisma/adapter-pg": "7.10.1",
+      "@prisma/client": "7.10.1",
+      prisma: "7.10.1",
+    });
     expect(pkg.dependencies).not.toHaveProperty("next-auth");
     expect(pkg.scripts).toMatchObject({prebuild:"prisma generate",start:"prisma migrate deploy && next start","db:migrate":"prisma migrate dev"});
-    expect(JSON.parse(files["package-lock.json"]).packages[""].dependencies).toEqual(pkg.dependencies);
+    const lock = JSON.parse(files["package-lock.json"]);
+    expect(lock.packages[""].dependencies).toEqual(pkg.dependencies);
+    expect(lock.packages[""].devDependencies).toEqual(pkg.devDependencies);
+    expect(lock.packages["node_modules/effect"].version).toEqual(pkg.overrides["@prisma/config"].effect);
     expect(files["prisma/schema.prisma"]).toContain('provider = "postgresql"');
     expect(files["prisma/migrations/00000000000000_init/migration.sql"]).toContain('CREATE TABLE "AppSetting"');
     expect(files["src/lib/db.ts"]).toContain("PrismaClient");

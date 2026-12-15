@@ -88,6 +88,8 @@ Use `generatedOverrides` when generation code intentionally owns a path that cou
 
 Generated overrides are intentional. When an entry file and generated override resolve to the same output path, the entry file is skipped and the generated content wins. This lets shared generation logic produce runtime-aware docs, deployment manifests, package files, and publishing skills while keeping static template assets for the parts that do not vary.
 
+Update the Web App package template and the FastAPI requirements template to refresh their base dependency pins. The generators select the dependencies needed for the requested database and sign-in options. The optional pins for FastAPI and Prisma are in `src/features/generation/python-fastapi-source.ts` and `src/features/generation/database-files.ts`, respectively. For MCP updates, regenerate the lockfile for each database variant from its rendered package manifest and verify both with `npm ci`.
+
 ## Publishing Bundle
 
 Push-to-deploy is the default for new managed app requests. Keep generated workflow assets manual-only at creation: the Azure publishing runtime adds the default-branch push trigger after resources and secrets are ready during the first explicitly requested publish. Its workflow commit uses `[skip ci]` to avoid a duplicate push deployment alongside manual dispatch. Generated documentation and app-local Codex guidance must describe automatic deployment as the default after first publish, with **Disable Auto-Deploy** for manual publishing and **Enable Auto-Deploy** to restore it.
@@ -117,9 +119,9 @@ Publishing-capable templates should assume this direction:
 
 ## Cedarville Login Pages
 
-Next.js starters and presets are version 1.1.0 as of the custom-login update. When Cedarville sign-in is selected, include `src/app/login/page.tsx` and `src/lib/login-redirect.ts` through the template's `entraLogin` conditional entries. Public apps do not receive these files. FastAPI keeps its existing login flow.
+The custom login was introduced in version 1.1.0 of the Next.js starters and presets. When Cedarville sign-in is selected, include `src/app/login/page.tsx` and `src/lib/login-redirect.ts` through the template's `entraLogin` conditional entries. Public apps do not receive these files. FastAPI keeps its existing login flow.
 
-Auth.js must set `pages.signIn` to `/login`. Exclude only the exact `/login` page from authentication middleware, alongside the existing required auth routes, public health check, and framework assets; `/login/private` and similarly named paths remain protected. The login button calls the server-side `signIn("microsoft-entra-id", { redirectTo })` in a Next.js server action. Keep the existing `/api/auth/callback/microsoft-entra-id` callback, secure sessions, and audience checks. Validate return destinations against `AUTH_URL`/`NEXTAUTH_URL`, fall back to `/`, and exclude login/auth destinations. Catch `AuthError` for a friendly retry message and rethrow other errors so framework redirects work.
+Auth.js must set `pages.signIn` to `/login`. Exclude the exact `/login` page from the authentication proxy in `src/proxy.ts`, alongside the required auth routes, public health check, and framework assets. Keep `/login/private` and similarly named paths protected. The login button calls the server-side `signIn("microsoft-entra-id", { redirectTo })` in a Next.js server action. Keep the existing `/api/auth/callback/microsoft-entra-id` callback, secure sessions, and audience checks. Validate return destinations against `AUTH_URL`/`NEXTAUTH_URL`, fall back to `/`, and exclude login/auth destinations. Catch `AuthError` for a friendly retry message and rethrow other errors so framework redirects work.
 
 Keep this pattern in the generated app skill and both generated/imported Codex handoffs. A browser link or form submission to `/api/auth/signin/microsoft-entra-id` reintroduces the warning-prone flow. A custom login page is a mitigation; production Chrome verification is still required before claiming a warning is resolved.
 
@@ -141,7 +143,7 @@ Both use `/me/transitiveMemberOf` for direct and nested memberships, follow pagi
 
 Next.js retains the access token and expiry inside Auth.js's encrypted HttpOnly JWT cookie, never the public session JSON. FastAPI encrypts credentials in separate chunked HttpOnly cookies bound to the profile session; signed Starlette sessions alone cannot protect token confidentiality. Production `AUTH_URL` must be HTTPS and FastAPI requires a strong random `AUTH_SECRET` of at least 32 characters. Missing or expired credentials require sign-in again; no refresh token is requested. Graph errors propagate without granting access. These files are omitted when login is disabled. Existing repositories and sessions need a code update and fresh sign-in respectively; publishing repair does not rewrite app code.
 
-`starter-groups.test.ts` exercises generated Next.js code. To run its generated FastAPI integration checks too, create a temporary Python virtual environment, install `fastapi==0.115.6 httpx==0.28.1 cryptography==46.0.3 authlib==1.3.2 itsdangerous==2.2.0`, then run `STARTER_PYTHON=/absolute/path/to/venv/bin/python npm test -- src/features/generation/starter-groups.test.ts`. The Python fixture uses the real ASGI app and a controlled Graph transport; it does not sign in to Entra or access live user memberships.
+`starter-groups.test.ts` exercises generated Next.js code. To run its generated FastAPI integration checks too, create a temporary Python virtual environment, install the requirements from a FastAPI starter generated with Cedarville sign-in, then run `STARTER_PYTHON=/absolute/path/to/venv/bin/python npm test -- src/features/generation/starter-groups.test.ts`. The Python fixture uses the real ASGI app and a controlled Graph transport without signing in to Entra or accessing live user memberships.
 
 ## Database Sync
 
@@ -149,7 +151,7 @@ Run `npm run prisma:seed` after catalog changes so the database template rows st
 
 ### MCP database variants
 
-The MCP template declares PostgreSQL optional with `defaultProvider: "none"`. Conditional PostgreSQL assets contain its schema, migration, and server-only client. `mcp-server-source.ts` supplies database-aware package files, the matching pinned lockfile, and local env examples via generated overrides. No-database output excludes these Prisma assets/dependencies. Publishing and repair reuse existing database and Key Vault support; bearer authentication stays separate from browser login.
+The MCP template declares PostgreSQL optional with `defaultProvider: "none"`. Web App and MCP starters with PostgreSQL use the shared Prisma 7 schema, CLI configuration, and server-only PostgreSQL client in `templates/shared/prisma`. Both run `prisma migrate deploy` at startup. `mcp-server-source.ts` supplies the database-aware package files, matching pinned lockfile, and local environment examples. Starters without a database omit the Prisma files and dependencies. MCP bearer authentication stays separate from browser login.
 
 
 ## WebJob guidance in app skills

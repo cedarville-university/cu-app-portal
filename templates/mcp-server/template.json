@@ -1,6 +1,6 @@
 {
   "slug": "mcp-server",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "entryFiles": [
     ".env.example.template",
     ".github/workflows/deploy-azure-app-service.yml.template",
@@ -39,9 +39,7 @@
   ],
   "conditionalEntryFiles": {
     "databasePostgresql": [
-      "prisma/schema.prisma.template",
-      "prisma/migrations/00000000000000_init/migration.sql",
-      "src/lib/db.ts"
+      "prisma/migrations/00000000000000_init/migration.sql"
     ]
   }
 }

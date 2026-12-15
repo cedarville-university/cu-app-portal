@@ -18,7 +18,7 @@ import { buildMcpServerGeneratedFiles } from "./mcp-server-source";
 import { renderTemplateString } from "./render-template";
 import { buildTokenMap } from "./token-replacements";
 import { getTemplateBySlug } from "@/features/templates/catalog";
-import { buildDatabaseProbeFiles } from "./database-probe-files";
+import { buildGeneratedDatabaseFiles, prismaPackages } from "./database-files";
 
 type TemplateManifest = {
   slug: string;
@@ -75,6 +75,7 @@ function assertTemplateManifestMatchesCatalog(
 
 async function buildGeneratedTemplateFiles(
   input: CreateAppRequestInput,
+  sourceTemplateSlug: string,
 ): Promise<Record<string, string>> {
   const instructionFiles = buildInstructionFiles(input);
 
@@ -92,12 +93,14 @@ async function buildGeneratedTemplateFiles(
   )}\n`;
   const pythonFastApiFiles =
     input.templateSlug === "python-fastapi"
-      ? buildPythonFastApiGeneratedFiles(input)
+      ? await buildPythonFastApiGeneratedFiles(input)
       : {};
 
   return {
     ...instructionFiles,
-    "package.json": buildPackageJsonFile(input),
+    ...(sourceTemplateSlug === "web-app"
+      ? { "package.json": await buildPackageJsonFile(input) }
+      : {}),
     ".env.example": buildEnvExampleFile(input),
     "src/app/page.tsx": buildPageFile(input),
     "src/lib/app-data.ts": buildAppDataFile(input),
@@ -110,55 +113,32 @@ async function buildGeneratedTemplateFiles(
   };
 }
 
-function buildPackageJsonFile(input: CreateAppRequestInput) {
-  const hasDatabase = input.databaseProvider === "postgresql";
-  const hasEntraLogin = input.entraLogin;
-  const scripts = {
-    ...(hasDatabase ? { predev: "prisma generate" } : {}),
-    dev: "next dev",
-    ...(hasDatabase ? { prebuild: "prisma generate" } : {}),
-    build: "next build",
-    start: hasDatabase ? "prisma migrate deploy && next start" : "next start",
-    ...(hasDatabase
-      ? {
-          "db:generate": "prisma generate",
-          "db:deploy": "prisma migrate deploy",
-          pretypecheck: "prisma generate",
-        }
-      : {}),
-    typecheck: "tsc --noEmit",
-    test: "npm run typecheck",
-  };
-  const dependencies = {
-    ...(hasDatabase ? { "@prisma/client": "^6.19.3" } : {}),
-    next: "15.5.19",
-    ...(hasEntraLogin ? { "next-auth": "^5.0.0-beta.25" } : {}),
-    ...(hasEntraLogin ? { "server-only": "^0.0.1" } : {}),
-    ...(hasDatabase ? { prisma: "^6.19.3" } : {}),
-    react: "19.0.0",
-    "react-dom": "19.0.0",
-  };
+async function buildPackageJsonFile(input: CreateAppRequestInput) {
+  const source = await readFile(
+    path.join(process.cwd(), "templates/web-app/files/package.json.template"),
+    "utf8",
+  );
+  const packageJson = JSON.parse(renderTemplateString(source, buildTokenMap(input)));
 
-  return `${JSON.stringify(
-    {
-      name: toSlug(input.appName),
-      version: "0.1.0",
-      private: true,
-      scripts,
-      dependencies,
-      devDependencies: {
-        "@types/node": "22.10.2",
-        "@types/react": "19.0.2",
-        "@types/react-dom": "19.0.2",
-        typescript: "5.7.2",
-      },
-      engines: {
-        node: ">=24",
-      },
-    },
-    null,
-    2,
-  )}\n`;
+  if (input.databaseProvider === "postgresql") {
+    Object.assign(packageJson.dependencies, prismaPackages.dependencies);
+    packageJson.overrides = prismaPackages.overrides;
+  } else {
+    for (const script of ["predev", "prebuild", "pretypecheck", "db:generate", "db:deploy"]) {
+      delete packageJson.scripts[script];
+    }
+    packageJson.scripts.start = "next start";
+  }
+
+  if (!input.entraLogin) {
+    delete packageJson.dependencies["next-auth"];
+  }
+
+  if (!input.entraLogin && input.databaseProvider !== "postgresql") {
+    delete packageJson.dependencies["server-only"];
+  }
+
+  return `${JSON.stringify(packageJson, null, 2)}\n`;
 }
 
 function buildEnvExampleFile(input: CreateAppRequestInput) {
@@ -269,7 +249,11 @@ async function signOutAction() {
         )}
 `
     : "";
-  const prelude = [imports.join("\n"), authActions.trim()]
+  const prelude = [
+    imports.join("\n"),
+    hasDatabase ? 'export const dynamic = "force-dynamic";' : "",
+    authActions.trim(),
+  ]
     .filter(Boolean)
     .join("\n\n");
   const leadingContent = prelude ? `${prelude}\n\n` : "";
@@ -304,21 +288,11 @@ function buildAppDataFile(input: CreateAppRequestInput) {
 `;
   }
 
-  return `import { PrismaClient } from "@prisma/client";
-
-const globalForPrisma = globalThis as unknown as {
-  prisma?: PrismaClient;
-};
-
-const prisma = globalForPrisma.prisma ?? new PrismaClient();
-
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+  return `import { db } from "@/lib/db";
 
 export async function getAppDataStatus() {
   try {
-    await prisma.appSetting.upsert({
+    await db.appSetting.upsert({
       where: { key: "starter.dataStatus" },
       update: { value: "Ready for app data" },
       create: {
@@ -433,7 +407,7 @@ export async function buildSourceSnapshot(
   const sourceTemplateSlug = template.sourceTemplateSlug ?? input.templateSlug;
   const manifest = await loadTemplateManifest(sourceTemplateSlug);
   assertTemplateManifestMatchesCatalog(sourceTemplateSlug, manifest);
-  const generatedTemplateFiles = await buildGeneratedTemplateFiles(input);
+  const generatedTemplateFiles = await buildGeneratedTemplateFiles(input, sourceTemplateSlug);
   const templateRoot = path.join(
     process.cwd(),
     "templates",
@@ -466,7 +440,7 @@ export async function buildSourceSnapshot(
     files[filePath] = content;
   }
 
-  Object.assign(files, await buildDatabaseProbeFiles(input));
+  Object.assign(files, await buildGeneratedDatabaseFiles(input));
   return files;
 }
 

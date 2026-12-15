@@ -105,8 +105,8 @@ describe("buildSourceSnapshot", () => {
     }
     expect(getLoginRedirect("/records?view=mine", "https://campus.example")).toBe("/records?view=mine");
     expect(getLoginRedirect("https://campus.example/records", "https://campus.example")).toBe("/records");
-    const middleware = executeGeneratedModule(files["src/middleware.ts"]!, { "@/auth": { auth: () => undefined } });
-    const config = middleware.config as { matcher: string[] };
+    const proxy = executeGeneratedModule(files["src/proxy.ts"]!, { "@/auth": { auth: () => undefined } });
+    const config = proxy.config as { matcher: string[] };
     expect(unstable_doesMiddlewareMatch({ config, url: "https://campus.example/login" })).toBe(false);
     for (const path of ["/", "/login/private", "/login-help", "/api/private"]) {
       expect(unstable_doesMiddlewareMatch({ config, url: `https://campus.example${path}` })).toBe(true);
@@ -176,7 +176,7 @@ describe("buildSourceSnapshot", () => {
       "handlers",
     );
     expect(files["src/auth.ts"]).toContain("MicrosoftEntraID");
-    expect(files["src/middleware.ts"]).toContain("export { auth as middleware }");
+    expect(files["src/proxy.ts"]).toContain("export { auth as proxy }");
     expect(files["app-portal/deployment-manifest.json"]).toContain(
       "DATABASE_URL",
     );
@@ -187,7 +187,9 @@ describe("buildSourceSnapshot", () => {
       'await signIn("microsoft-entra-id")',
     );
     expect(files["src/app/page.tsx"]).toContain("getAppDataStatus");
-    expect(files["src/lib/app-data.ts"]).toContain("PrismaClient");
+    expect(files["src/lib/app-data.ts"]).toContain('import { db } from "@/lib/db"');
+    expect(files["src/lib/db.ts"]).toContain("PrismaPg");
+    expect(files["prisma.config.ts"]).toContain("process.env.DATABASE_URL");
   });
 
   it("denies anonymous generated-app requests and allows signed-in users", async () => {
@@ -261,11 +263,11 @@ describe("buildSourceSnapshot", () => {
       databaseProvider: "none",
       entraLogin: true,
     });
-    const middlewareModule = executeGeneratedModule(
-      files["src/middleware.ts"]!,
+    const proxyModule = executeGeneratedModule(
+      files["src/proxy.ts"]!,
       { "@/auth": { auth: () => undefined } },
     );
-    const config = middlewareModule.config as { matcher: string[] };
+    const config = proxyModule.config as { matcher: string[] };
 
     expect(
       unstable_doesMiddlewareMatch({
@@ -348,7 +350,7 @@ describe("buildSourceSnapshot", () => {
     ).toBeUndefined();
     expect(files["src/app/api/auth/[...nextauth]/route.ts"]).toBeUndefined();
     expect(files["src/auth.ts"]).toBeUndefined();
-    expect(files["src/middleware.ts"]).toBeUndefined();
+    expect(files["src/proxy.ts"]).toBeUndefined();
     expect(files["app-portal/deployment-manifest.json"]).not.toContain(
       "DATABASE_URL",
     );
@@ -358,6 +360,7 @@ describe("buildSourceSnapshot", () => {
     expect(files[".env.example"]).not.toContain("DATABASE_URL");
     expect(files[".env.example"]).not.toContain("AUTH_");
     expect(files["package.json"]).not.toContain("prisma");
+    expect(files["prisma.config.ts"]).toBeUndefined();
     expect(files["package.json"]).not.toContain("next-auth");
     expect(files["src/app/page.tsx"]).not.toContain("@/auth");
     expect(files["src/app/page.tsx"]).not.toContain("getAppDataStatus");

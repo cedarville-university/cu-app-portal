@@ -9,8 +9,8 @@ const baseInput = {
 };
 
 describe("buildPythonFastApiGeneratedFiles", () => {
-  it("keeps the default FastAPI starter compact", () => {
-    const files = buildPythonFastApiGeneratedFiles({
+  it("keeps the default FastAPI starter compact", async () => {
+    const files = await buildPythonFastApiGeneratedFiles({
       ...baseInput,
       databaseProvider: "none",
       entraLogin: false,
@@ -28,8 +28,8 @@ describe("buildPythonFastApiGeneratedFiles", () => {
     expect(files["main.py"]).not.toContain("/api/data-status");
   });
 
-  it("adds PostgreSQL helper code when selected", () => {
-    const files = buildPythonFastApiGeneratedFiles({
+  it("adds PostgreSQL helper code when selected", async () => {
+    const files = await buildPythonFastApiGeneratedFiles({
       ...baseInput,
       databaseProvider: "postgresql",
       entraLogin: false,
@@ -42,8 +42,8 @@ describe("buildPythonFastApiGeneratedFiles", () => {
     expect(files["README.md"]).toContain("PostgreSQL");
   });
 
-  it("adds browser Entra login routes when selected", () => {
-    const files = buildPythonFastApiGeneratedFiles({
+  it("adds browser Entra login routes when selected", async () => {
+    const files = await buildPythonFastApiGeneratedFiles({
       ...baseInput,
       databaseProvider: "none",
       entraLogin: true,

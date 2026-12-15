@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { CreateAppRequestInput } from "@/features/app-requests/types";
 import {
   LEGACY_PUBLISH_SKILL_PATH,
@@ -21,7 +23,7 @@ function toSlug(value: string) {
   );
 }
 
-export function buildPythonFastApiGeneratedFiles(
+export async function buildPythonFastApiGeneratedFiles(
   input: CreateAppRequestInput,
 ) {
   const options = {
@@ -30,7 +32,7 @@ export function buildPythonFastApiGeneratedFiles(
   };
 
   return {
-    "requirements.txt": buildRequirements(options),
+    "requirements.txt": await buildRequirements(options),
     ".env.example": buildEnvExample(input, options),
     "main.py": buildMainPy(input, options),
     "README.md": buildReadme(input, options),
@@ -41,17 +43,19 @@ export function buildPythonFastApiGeneratedFiles(
   };
 }
 
-function buildRequirements({
+async function buildRequirements({
   hasDatabase,
   hasEntraLogin,
 }: FastApiFeatureOptions) {
+  const baseRequirements = await readFile(
+    path.join(process.cwd(), "templates/python-fastapi/files/requirements.txt.template"),
+    "utf8",
+  );
   return [
-    "fastapi==0.115.6",
-    "gunicorn==23.0.0",
-    "uvicorn[standard]==0.32.1",
-    ...(hasDatabase ? ["psycopg[binary]==3.2.13"] : []),
-    ...(hasDatabase && !hasEntraLogin ? ["httpx==0.28.1"] : []),
-    ...(hasEntraLogin ? ["authlib==1.3.2", "itsdangerous==2.2.0", "httpx==0.28.1", "cryptography==46.0.3"] : []),
+    baseRequirements.trimEnd(),
+    ...(hasDatabase ? ["psycopg[binary]==3.3.10"] : []),
+    ...(hasDatabase || hasEntraLogin ? ["httpx==0.29.0"] : []),
+    ...(hasEntraLogin ? ["authlib==1.9.11", "itsdangerous==2.2.0", "cryptography==51.0.1"] : []),
     "",
   ].join("\n");
 }

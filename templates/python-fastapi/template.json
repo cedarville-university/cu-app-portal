@@ -1,6 +1,6 @@
 {
   "slug": "python-fastapi",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "entryFiles": [
     "README.md.template",
     "requirements.txt.template",

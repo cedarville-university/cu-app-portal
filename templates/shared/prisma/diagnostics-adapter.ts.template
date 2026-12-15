@@ -1,0 +1,30 @@
+import "server-only";
+import { PrismaPg } from "@prisma/adapter-pg";
+import type { DiagnosticConnection } from "./cu-launch-diagnostics.mjs";
+import { PrismaClient } from "../generated/prisma/client";
+
+export async function connect(connectionString: string): Promise<DiagnosticConnection> {
+  const schema = new URL(connectionString).searchParams.get("schema");
+  const adapter = new PrismaPg(
+    { connectionString, max: 1, connectionTimeoutMillis: 3000 },
+    { schema: schema ?? undefined },
+  );
+  const db = new PrismaClient({ adapter });
+
+  // Each call uses its own pool. READ uses a different connection from the
+  // committed INSERT in the synthetic persistence check.
+  return {
+    async query(command, args = []) {
+      return db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '3000ms'");
+        if (command === "PING") return tx.$queryRaw`SELECT 1 AS ok`;
+        if (command === "INSERT") return tx.$executeRaw`INSERT INTO cu_launch_diagnostics (operation_id, value, expires_at) VALUES (${args[0]}::uuid, ${args[1]}, now() + interval '1 hour')`;
+        if (command === "READ") return tx.$queryRaw`SELECT value FROM cu_launch_diagnostics WHERE operation_id = ${args[0]}::uuid`;
+        if (command === "DELETE") return tx.$executeRaw`DELETE FROM cu_launch_diagnostics WHERE operation_id = ${args[0]}::uuid`;
+        if (command === "EXPIRED") return tx.$executeRaw`DELETE FROM cu_launch_diagnostics WHERE operation_id IN (SELECT operation_id FROM cu_launch_diagnostics WHERE expires_at < now() ORDER BY expires_at LIMIT 100)`;
+        throw new Error("Unsupported diagnostic command");
+      }, { maxWait: 3000, timeout: 4000 });
+    },
+    close: () => db.$disconnect(),
+  };
+}

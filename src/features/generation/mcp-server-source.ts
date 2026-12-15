@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { CreateAppRequestInput } from "@/features/app-requests/types";
+import { prismaPackages } from "./database-files";
 import { buildTokenMap } from "./token-replacements";
 import { renderTemplateString } from "./render-template";
 
@@ -12,7 +13,8 @@ export async function buildMcpServerGeneratedFiles(input: CreateAppRequestInput)
   const render = (source: string) => renderTemplateString(source, tokens);
   const packageJson = JSON.parse(render(await readFile(path.join(root, "files/package.json.template"), "utf8")));
   if (hasDatabase) {
-    Object.assign(packageJson.dependencies, { "@prisma/client": "6.19.3", prisma: "6.19.3", "server-only": "0.0.1" });
+    Object.assign(packageJson.dependencies, prismaPackages.dependencies, { "server-only": "0.0.1" });
+    packageJson.overrides = prismaPackages.overrides;
     Object.assign(packageJson.scripts, {
       predev: "prisma generate", prebuild: "prisma generate", pretypecheck: "prisma generate",
       start: "prisma migrate deploy && next start",

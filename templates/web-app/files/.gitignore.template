@@ -1,6 +1,7 @@
 node_modules/
 .next/
 out/
+src/generated/prisma/
 
 .env
 .env.local

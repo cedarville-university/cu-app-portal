@@ -1,0 +1,16 @@
+import "server-only";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../generated/prisma/client";
+
+const connectionString = process.env.DATABASE_URL;
+const schema = connectionString ? new URL(connectionString).searchParams.get("schema") : null;
+const adapter = new PrismaPg(
+  { connectionString, connectionTimeoutMillis: 5000 },
+  { schema: schema ?? undefined },
+);
+
+const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+export const db = globalForPrisma.prisma ?? new PrismaClient({ adapter });
+if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = db;
+
+// Authorize each server-side action before reading or writing app data.
