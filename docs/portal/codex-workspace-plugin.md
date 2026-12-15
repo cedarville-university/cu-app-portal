@@ -29,7 +29,9 @@ After a successful **Apply update**, the portal requests current dependency aler
 
 The remediation skill guides local verification and proposed fixes once requested. It covers secure repository access, checking the app's existing toolchain, and binding an authorized PR merge to the reviewed head. A default-branch push or merge can deploy a published app when push-to-deploy is enabled. [CU Launch security remediation skill](../../plugins/cedarville-app-portal/skills/cu-launch-security-remediation/SKILL.md)
 
-The source package is `1.0.10+codex.20261203`, with MCP server `1.7.0` and catalog revision `2026-12-03.security-review`. At rollout, apply migration `20261203150000_security_finding_history` before deploying the portal and the publishing/recovery worker. The worker uses the shared review logic and email template to send scheduled security digests. Verify authenticated discovery, sync the package and refresh the host. Then verify the tool and both skills in a fresh Codex chat with an owner read and a separate non-owner `NOT_FOUND` check.
+For owner-authorized false positives, `set_app_security_finding_reviewed` takes `{ appId, findingId, reviewed, idempotencyKey }`. Use the opaque ID from the current review, a boolean and a fresh UUID per decision. Only owners can write through MCP. A changed evidence snapshot requires a fresh read and assessment. Reuse the same inputs for uncertain retries. Read again after writing to verify current status. The default limit is 60 writes per ten minutes per actor, adjustable downward with `PORTAL_MCP_RATE_FINDING_REVIEW_MAX`. Marking a finding reviewed mutes its CU Launch reminders even for critical alerts. Setting reviewed to false restores normal eligibility. Scan evidence and GitHub stay unchanged.
+
+The source package is `1.0.15+codex.20261215`, with MCP server `1.8.0` and catalog revision `2026-12-15.finding-review`. At rollout, apply migrations through `20261215120000_reviewed_findings` before deploying the publishing/recovery worker and then the portal. The worker uses the shared review logic and email template to send scheduled security digests. Verify authenticated discovery, sync the package and refresh the host. Then verify the tool and both skills in a fresh Codex chat with an owner read and a separate non-owner `NOT_FOUND` check.
 
 ## Owner diagnostics and restart
 
@@ -157,6 +159,7 @@ The supported tool list is deliberately narrow:
 26. `restart_app`
 27. `verify_app_database`
 28. `get_app_security_review`
+29. `set_app_security_finding_reviewed`
 
 `request_github_access` accepts only the signed-in actor's GitHub username already saved in CU Launch settings. The portal records the app, actor, and normalized username before asking GitHub to grant access so later collaborator removal can revoke every recorded identity even if the profile changes.
 

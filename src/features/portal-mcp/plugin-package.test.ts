@@ -92,6 +92,14 @@ describe("CU Launch workspace plugin package", () => {
     const skillPath = "../cu-launch-security-remediation/SKILL.md";
     const skill = readFileSync(resolve(skillRoot, skillPath), "utf8");
 
+    it("requires evidence and authorization to mute individual false positives", () => {
+      expect(skill).toContain("set_app_security_finding_reviewed");
+      expect(skill).toContain("owner has authorized muting");
+      expect(skill).toContain("applicable and uncertain findings open");
+      expect(skill).toContain("reviewed: false");
+      expect(skill).toContain("verify each returned `reviewed` value");
+    });
+
     it("routes a named or identified app to the owner's saved review from any chat", () => {
       expect(workspace).toContain(`(${skillPath})`);
       expect(skill).toContain("name: cu-launch-security-remediation");

@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerSetAppSecurityFindingReviewedTool } from "./set-app-security-finding-reviewed";
 import { prisma } from "@/lib/db";
 import { registerGetAppSecurityReviewTool } from "./get-app-security-review";
 import type { PortalMcpServer, PortalMcpToolContext } from "../server";
 
+vi.mock("@/lib/audit", () => ({ recordAuditEvent: vi.fn() }));
 vi.mock("@/lib/db", () => ({
   prisma: {
     appRequest: { findFirst: vi.fn() },
+    reviewedFinding: { upsert: vi.fn(), deleteMany: vi.fn() },
     nightlyRepositoryScan: { findUnique: vi.fn() },
     appDependencyReview: { findUnique: vi.fn() },
   },
@@ -14,7 +17,7 @@ vi.mock("@/lib/db", () => ({
 const repositoryUrl = "https://github.com/cedarville/app";
 const sha = "a".repeat(40);
 const checkedAt = "2026-12-03T12:00:00Z";
-const app = { id: "app-1", appName: "Example", repositoryUrl, repositoryStatus: "READY",
+const app = { userId: "owner-1", id: "app-1", appName: "Example", repositoryUrl, repositoryStatus: "READY",
   repositoryOwner: "cedarville", repositoryName: "app", securityReview: null };
 const alert = { number: 2, package: "sample", advisory: "GHSA-test", manifest: "package-lock.json", severity: "high" };
 const update = { number: 5, head: sha, base: sha, branch: "dependabot/npm/sample", alerts: [2],
@@ -245,5 +248,67 @@ describe("get_app_security_review", () => {
     await expect(call({ appId: app.id, cursor: first.nextCursor })).resolves.toMatchObject({
       isError: true, structuredContent: { code: "CONFLICT" },
     });
+  });
+});
+
+describe("set_app_security_finding_reviewed", () => {
+  const idempotencyKey = "53b6240b-2f6f-4ab8-bf70-3458b861bf3f";
+  function writer() {
+    const registerTool = vi.fn();
+    const claimPortalRateLimit = vi.fn();
+    const executeIdempotentMutation = vi.fn(async ({ claimRateLimit, execute }) => {
+      await claimRateLimit();
+      return execute();
+    });
+    registerSetAppSecurityFindingReviewedTool({ registerTool } as unknown as PortalMcpServer, {
+      actor: { userId: app.userId, isAdmin: true }, claimPortalRateLimit, executeIdempotentMutation,
+    } as unknown as PortalMcpToolContext);
+    const [name, config, write] = registerTool.mock.calls[0];
+    expect(name).toBe("set_app_security_finding_reviewed");
+    expect(config.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+    return { write, claimPortalRateLimit, executeIdempotentMutation };
+  }
+
+  it("round trips a single review through the portal store and restores eligibility", async () => {
+    findDependency.mockResolvedValue({ dependency: { checkedAt, alerts: [alert], updates: [update] } } as never);
+    const { call } = fixture();
+    const { write, claimPortalRateLimit } = writer();
+    const read = async () => (await call({ appId: app.id })).structuredContent.findings;
+    const [first, pr] = await read();
+    expect(first.reviewed).toBe(false);
+    expect(pr).not.toHaveProperty("findingId");
+    const input = { appId: app.id, findingId: first.findingId, reviewed: true, idempotencyKey };
+    expect(await write(input)).toMatchObject({ structuredContent: { reviewed: true } });
+    expect(claimPortalRateLimit).toHaveBeenCalledWith(app.userId, "set_app_security_finding_reviewed");
+    const { create } = vi.mocked(prisma.reviewedFinding.upsert).mock.calls[0][0];
+    expect(create).toMatchObject({ reviewedBy: app.userId, ownerId: app.userId, repository: repositoryUrl });
+    findApp.mockResolvedValue({ ...app, reviewedFindings: [create] } as never);
+    expect((await read())[0]).toMatchObject({ reviewed: true, findingId: first.findingId });
+    expect(await write({ ...input, reviewed: false, idempotencyKey: "53b6240b-2f6f-4ab8-bf70-3458b861bf3e" }))
+      .toMatchObject({ structuredContent: { reviewed: false } });
+    expect(prisma.reviewedFinding.deleteMany).toHaveBeenCalledWith({
+      where: { appRequestId: app.id, fingerprint: create.fingerprint },
+    });
+  });
+
+  it("rejects a different revision even at the same source location", async () => {
+    findScan.mockResolvedValue({ successfulSha: sha, source } as never);
+    const { call } = fixture();
+    const [{ findingId }] = (await call({ appId: app.id })).structuredContent.findings;
+    const next = "b".repeat(40);
+    findScan.mockResolvedValue({ successfulSha: next, source: { ...source, mainRevision: next } } as never);
+    expect(await writer().write({ appId: app.id, findingId, reviewed: true, idempotencyKey }))
+      .toMatchObject({ isError: true, structuredContent: { code: "CONFLICT" } });
+    expect(prisma.reviewedFinding.upsert).not.toHaveBeenCalled();
+  });
+
+  it("denies non-owner admins before replay and rejects caller-supplied owner IDs", async () => {
+    const { write, executeIdempotentMutation } = writer();
+    const input = { appId: app.id, findingId: "a".repeat(64), reviewed: true, idempotencyKey };
+    findApp.mockResolvedValue(null);
+    expect(await write({ ...input, ownerId: "other" })).toMatchObject({ structuredContent: { code: "INVALID_INPUT" } });
+    expect(await write(input)).toMatchObject({ structuredContent: { code: "NOT_FOUND" } });
+    expect(findApp).toHaveBeenCalledWith(expect.objectContaining({ where: { id: app.id, userId: app.userId } }));
+    expect(executeIdempotentMutation).not.toHaveBeenCalled();
   });
 });
