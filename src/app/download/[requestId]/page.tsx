@@ -1598,7 +1598,15 @@ export default async function DownloadPage({
             publishStatus={appRequest.publishStatus}
             audience={getAppAudience(appRequest.submittedConfig)}
           />
-          {mcp ? <McpConnectionCard ownerAppId={app.userId===userId?app.id:undefined} connection={buildMcpConnectionSummary(mcp.mcpConfiguration, { published: app.publishStatus === "SUCCEEDED" })} /> : null}
+          {mcp ? (
+            <McpConnectionCard
+              ownerAppId={app.userId === userId ? app.id : undefined}
+              adminView={isAdmin && app.userId !== userId ? {
+                callbackRegisteredAt: mcp.mcpConfiguration?.callbackRegisteredAt ?? null,
+              } : undefined}
+              connection={buildMcpConnectionSummary(mcp.mcpConfiguration, { published: app.publishStatus === "SUCCEEDED" })}
+            />
+          ) : null}
           {canDeleteAppRequest ? <RenameAppPanel appRequestId={app.id} appName={app.appName} /> : null}
           {appRequest.template.slug !== "mcp-server" ? (
             <ShareLinkPanel

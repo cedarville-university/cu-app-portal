@@ -3,9 +3,11 @@ import React from "react";
 import type { McpConnectionSummary } from "@/features/mcp-servers/connection-summary";
 export function McpConnectionCard({
   ownerAppId,
+  adminView,
   connection,
 }: {
   ownerAppId?: string;
+  adminView?: { callbackRegisteredAt: Date | null };
   connection: McpConnectionSummary | null;
 }) {
   return (
@@ -28,7 +30,35 @@ export function McpConnectionCard({
         {connection?.deploymentProbe.checkedAt ? ` at ${connection.deploymentProbe.checkedAt}` : ""}. Recorded
         checks are historical.
       </p>
-      {ownerAppId && connection?.chatGpt ? (
+      {adminView ? (
+        <>
+          <h3>Connect to ChatGPT</h3>
+          <p>Read-only admin view. Only the app owner can register a callback.</p>
+          {adminView.callbackRegisteredAt ? (
+            <p>
+              CU Launch registered the callback on{" "}
+              <time dateTime={adminView.callbackRegisteredAt.toISOString()}>
+                {adminView.callbackRegisteredAt.toUTCString()}
+              </time>. The owner still needs to verify the connection in ChatGPT.
+            </p>
+          ) : (
+            <p>
+              CU Launch has no recorded callback registration.{" "}
+              {connection?.chatGpt
+                ? "The owner can register the callback from ChatGPT here on the Overview tab."
+                : "Callback registration is currently unavailable."}
+            </p>
+          )}
+          {connection?.chatGpt ? (
+            <details>
+              <summary>OAuth settings</summary>
+              <p>Public client ID <code>{connection.chatGpt.clientId}</code> (no client secret)</p>
+              <p>Default scope <code style={{ overflowWrap: "anywhere" }}>{connection.chatGpt.defaultScope}</code></p>
+              <p>Base scopes <code>{connection.chatGpt.baseScopes.join(" ")}</code></p>
+            </details>
+          ) : null}
+        </>
+      ) : ownerAppId && connection?.chatGpt ? (
         <>
           <h3>Connect to ChatGPT</h3>
           <ol>

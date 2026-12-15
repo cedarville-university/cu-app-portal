@@ -50,7 +50,14 @@ type AppFixture = Pick<AppRequest,
   | "isPubliclyListed"
 > & Partial<AppRequest> & {
   template: { slug: string };
-  mcpConfiguration: null;
+  mcpConfiguration: null | {
+    endpointUrl: string;
+    tenantId: string;
+    setupStatus: string;
+    checkedAt: Date | null;
+    probeStatus: string;
+    callbackRegisteredAt: Date | null;
+  };
   securityReview?: { checkedAt: Date; repositoryUrl: string; results: Prisma.JsonValue } | null;
   launchAlias?: { alias: string } | null;
   user: { displayName: string; email: string };
@@ -885,4 +892,40 @@ describe("DownloadPage share links", () => {
     await renderPage({ publishStatus: "SUCCEEDED", template: { slug: "mcp-server" } }, "overview");
     expect(screen.queryByRole("region", { name: "App share link" })).not.toBeInTheDocument();
   });
+});
+
+describe("DownloadPage MCP connections", () => {
+  it.each(["admin", "owner-admin", "collaborator", "registered", "unavailable"])(
+    "limits ChatGPT callback access in the MCP overview for %s",
+    async viewer => {
+      vi.stubEnv("AZURE_PUBLISH_MCP_SELF_SERVICE", "true");
+      try {
+        if (viewer !== "collaborator") vi.mocked(prisma.userRole.findFirst).mockResolvedValue({ role: "ADMIN" } as never);
+        await renderPage({
+          userId: viewer === "owner-admin" ? "user-123" : "another-owner",
+          publishStatus: "SUCCEEDED",
+          template: { slug: "mcp-server" },
+          mcpConfiguration: {
+            endpointUrl: "https://tools.azurewebsites.net/api/mcp",
+            tenantId: "tenant",
+            setupStatus: "READY",
+            checkedAt: null,
+            probeStatus: viewer === "unavailable" ? "FAILED" : "PASSED",
+            callbackRegisteredAt: viewer === "registered" ? new Date("2026-12-15T12:00:00Z") : null,
+          },
+        }, "overview");
+        const card = within(screen.getByRole("region", { name: "MCP server connection" }));
+        expect(Boolean(card.queryByRole("heading", { name: "Connect to ChatGPT" }))).toBe(viewer !== "collaborator");
+        expect(Boolean(card.queryByRole("button", { name: "Register callback" }))).toBe(viewer === "owner-admin");
+        expect(Boolean(card.queryByRole("textbox"))).toBe(viewer === "owner-admin");
+        if (viewer === "admin" || viewer === "registered" || viewer === "unavailable") {
+          expect(card.getByText(/Only the app owner/)).toBeVisible();
+          expect(card.queryByText("OAuth settings") !== null).toBe(viewer !== "unavailable");
+        }
+        if (viewer === "admin") expect(card.getByText(/no recorded callback/)).toBeVisible();
+        if (viewer === "registered") expect(card.getByText(/15 Dec 2026/)).toBeVisible();
+        if (viewer === "unavailable") expect(card.getByText(/currently unavailable/)).toBeVisible();
+      } finally { vi.unstubAllEnvs(); }
+    },
+  );
 });
