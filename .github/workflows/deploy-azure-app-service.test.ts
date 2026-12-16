@@ -22,6 +22,8 @@ describe("portal deployment checks", () => {
     for (const job of [verify, deploy]) {
       const checkout = job.steps.find((step: Step) => step.uses?.startsWith("actions/checkout@"));
       expect(checkout.with.ref).toBe("${{ github.sha }}");
+      // Both the Playwright dev server and the deployment build generate release notes.
+      expect(checkout.with["fetch-depth"]).toBe(0);
     }
     expect(deploy.permissions["id-token"]).toBe("write");
     expect(deploy.env?.DATABASE_URL).toBeUndefined();

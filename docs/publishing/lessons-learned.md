@@ -23,6 +23,8 @@ Use this file to capture the operational details that make the next publish easi
 
 [Run 49911424539](https://github.com/cedarville-university/cu-app-portal/actions/runs/49911424539) passed the database tests and stopped before portal deployment with `Playwright does not support chromium on ubuntu26.04-x64`. The GitHub `ubuntu-latest` runner had moved beyond the dependency list in Playwright 1.59.1. Pin the verification job to `ubuntu-24.04` and rerun the full portal workflow. Check Chromium dependency support before moving the runner again. This change leaves the worker images and production migration intact.
 
+[Run 49912139969](https://github.com/cedarville-university/cu-app-portal/actions/runs/49912139969) installed Chromium and then stopped with `Release-note generation requires full Git history; the checkout is shallow`. Both Playwright and the deployment build start npm scripts that generate release notes. Keep `fetch-depth: 0` on both portal checkouts and keep the worker builds independent of release notes.
+
 ## 2026-04-24 Live Publish Attempt
 
 - Azure subscription used: `TechPros-PAYG`
