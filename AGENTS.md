@@ -119,6 +119,7 @@ The most natural next features are:
 
 - Preserve existing user changes; do not revert unrelated work.
 - Prefer targeted tests and `npm run build` before claiming success.
+- Before pushing changes that trigger a worker deployment, run `npm run preflight:workers` for the affected images. Pass `-- repository-import`, `-- publish`, or `-- mcp-enrollment` to select one.
 - If you touch auth, create flow, repository setup, seeding, or e2e config, rerun the relevant checks.
 - If you change local setup behavior, update the docs in `README.md` and `docs/portal/`.
 

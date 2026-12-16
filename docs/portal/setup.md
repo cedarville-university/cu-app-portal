@@ -356,6 +356,12 @@ If Microsoft Graph returns `Authorization_RequestDenied`, first check whether th
 - `npm test`
 - `npm run build`
 
+### Worker preflight before pushing
+
+With Docker and Buildx running, execute `npm run preflight:workers` before pushing a change that triggers a worker rollout. It builds the full publishing and repository import images for Linux amd64, even on Apple Silicon, with an uncached build so Debian package installation runs again. The local Trivy scan uses the same high and critical severity threshold and fix-available filter as the deployment workflows. A build or scan failure makes the command exit nonzero. The command uses outbound access to pull images and update Trivy's advisory database.
+
+To check just one image, run `npm run preflight:workers -- repository-import` or `npm run preflight:workers -- publish`. For the separately deployed enrollment worker, run `npm run preflight:workers -- mcp-enrollment`. Allow a few minutes for the uncached builds, especially on Apple Silicon. Run the command from the checkout you intend to push and close to the push because Debian packages and advisory data can change between runs. The deployment workflows still scan their own artifacts before promotion.
+
 ### Repository import worker deployment
 
 External GitHub repositories are mirrored by a dedicated Azure Container Apps Job, not by the portal App Service. Provision its ACR, Service Bus queue, identities, Key Vault, logs, and alerts from `infra/repository-import-worker/` after reviewing an Azure what-if. Populate the generated vault's `repository-import-database-url` and `github-app-private-key` secrets outside CI.
