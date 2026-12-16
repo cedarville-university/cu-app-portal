@@ -5,7 +5,10 @@ const text = z.string().min(1).max(4096);
 const time = z.string().datetime({ offset: true });
 export const advisoryMetadata = { summary: text.optional(), patchedVersion: text.optional() };
 const alert = z.object({ number: z.number().int().positive(), package: text, advisory: text, manifest: text, severity: text, ...advisoryMetadata });
-const warning = z.object({ file: text, line: z.number().int().positive(), rule: text, severity: text });
+const warning = z.object({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  occurrence: time.optional(),
+  file: text, line: z.number().int().positive(), rule: text, severity: text });
 const sourceResult = z.object({ checkedAt: time, scannedFiles: z.number().int().nonnegative(), complete: z.boolean(), findings: z.array(warning),
     mainRevision: z.string().regex(/^[0-9a-f]{40}$/).optional(), version: text.optional(), rulesRevision: text.optional(), ruleFiles: z.number().int().positive().optional(),
     skippedFiles: z.number().int().nonnegative().optional(), scanErrors: z.number().int().nonnegative().optional(),

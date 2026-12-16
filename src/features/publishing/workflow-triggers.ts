@@ -58,3 +58,13 @@ export function supportsReviewedCommitCheckout(workflow: string, manualOnly = fa
     return checkouts.length === 1 && checkouts[0].with?.ref === "${{ inputs.cu_launch_commit_sha || github.sha }}";
   } catch { return false; }
 }
+
+export function supportsDispatchCorrelation(workflow: string) {
+  try {
+    const document = parseDocument(workflow);
+    if (document.errors.length) return false;
+    const value = document.toJS({ maxAliasCount: 0 });
+    return value?.on?.workflow_dispatch?.inputs?.cu_launch_attempt_id?.type === "string"
+      && value["run-name"] === "CU Launch ${{ inputs.cu_launch_attempt_id || github.sha }}";
+  } catch { return false; }
+}

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { reviewFixture } from "./fixture-review";
 import { saveSecurityReviews } from "./save-security-reviews";
 
-const prisma = vi.hoisted(() => ({ $executeRaw: vi.fn(), $disconnect: vi.fn() }));
+const prisma = vi.hoisted(() => ({ appSecurityReview: { findUnique: vi.fn() }, $executeRaw: vi.fn(), $disconnect: vi.fn() }));
 vi.mock("@prisma/client", () => ({ PrismaClient: vi.fn(function () { return prisma; }) }));
 const at = "2026-11-24T16:00:00Z";
 function sample() {

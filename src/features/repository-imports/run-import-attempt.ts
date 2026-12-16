@@ -336,7 +336,10 @@ async function persistTargetBeforeClone(input: {
     await tx.appRequest.updateMany({
       where: { id: input.lease.appRequestId },
       data: {
+        repositoryOwner: input.targetRepository.owner,
+        repositoryName: input.targetRepository.name,
         repositoryUrl: input.targetRepository.url,
+        dependabotChecks: input.targetRepository.dependabotChecks,
         repositoryDefaultBranch: input.targetRepository.defaultBranch,
       },
     });
@@ -380,6 +383,8 @@ async function completeSuccess(input: {
     await tx.appRequest.updateMany({
       where: { id: input.lease.appRequestId },
       data: {
+        repositoryOwner: input.repository.owner,
+        repositoryName: input.repository.name,
         repositoryUrl: input.repository.url,
         repositoryDefaultBranch: input.repository.defaultBranch,
         repositoryStatus: "READY",

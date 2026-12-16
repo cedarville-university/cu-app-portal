@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { prisma } from "@/lib/db";
+import { assertPortalOwnership } from "./naming";
 
 type FetchLike = typeof fetch;
 
@@ -7,6 +9,7 @@ type AzureArmClientOptions = {
   tokenProvider: () => Promise<string>;
   fetchImpl?: FetchLike;
   sleepImpl?: (ms: number) => Promise<void>;
+  databaseOwners?: typeof databaseOwnersInScope;
 };
 
 type AzureWebAppResponse = {
@@ -106,11 +109,31 @@ function toStringSettings(value: unknown) {
   return settings;
 }
 
+type DatabaseTarget = { resourceGroup: string; serverName: string; databaseName: string };
+type ResourceTarget = { resourceGroup: string; name: string; appRequestId: string };
+
+async function databaseOwnersInScope(input: DatabaseTarget) {
+  // Include incomplete legacy bindings so they cannot silently overlap
+  // an otherwise unambiguous database.
+  return prisma.appRequest.findMany({
+    where: {
+      azureDatabaseName: { equals: input.databaseName, mode: "insensitive" },
+      AND: [
+        { OR: [{ azureResourceGroup: { equals: input.resourceGroup, mode: "insensitive" } }, { azureResourceGroup: null }] },
+        { OR: [{ azurePostgresServer: { equals: input.serverName, mode: "insensitive" } }, { azurePostgresServer: null }] },
+      ],
+    },
+    select: { id: true, azureResourceGroup: true, azurePostgresServer: true },
+    take: 2,
+  });
+}
+
 export function createAzureArmClient({
   subscriptionId,
   tokenProvider,
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
+  databaseOwners = databaseOwnersInScope,
 }: AzureArmClientOptions) {
   async function headers() {
     return {
@@ -125,6 +148,72 @@ export function createAzureArmClient({
 
   function userAssignedIdentityPath(resourceGroup: string, name: string) {
     return `/resourceGroups/${resourceGroup}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/${name}`;
+  }
+
+  function webAppPath(input: Pick<ResourceTarget, "resourceGroup" | "name">) {
+    return `/resourceGroups/${input.resourceGroup}/providers/Microsoft.Web/sites/${input.name}`;
+  }
+
+  function vaultPath(input: Pick<ResourceTarget, "resourceGroup" | "name">) {
+    return `/resourceGroups/${input.resourceGroup}/providers/Microsoft.KeyVault/vaults/${input.name}`;
+  }
+
+  function databasePath(input: DatabaseTarget) {
+    return `/resourceGroups/${input.resourceGroup}/providers/Microsoft.DBforPostgreSQL/flexibleServers/${input.serverName}/databases/${input.databaseName}`;
+  }
+
+  async function readResource(path: string, version: string) {
+    const response = await fetchImpl(resourceUrl(path, version), {
+      method: "GET", headers: await headers(), cache: "no-store",
+      redirect: "manual", signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    const data = await readJson<{
+      id?: string; tags?: Record<string, string>;
+      properties?: { vaultUri?: string; defaultHostName?: string };
+    }>(response);
+    const expected = `/subscriptions/${subscriptionId}${path}`;
+    if (!data || (data.id && data.id.toLowerCase() !== expected.toLowerCase())) {
+      throw new Error("Azure resource identity could not be verified.");
+    }
+    return data;
+  }
+
+  async function ownedResource(path: string, version: string, requestId: string) {
+    if (!requestId) throw new Error("Missing Azure ownership identity.");
+    const data = await readResource(path, version);
+    if (data) assertPortalOwnership(data.tags, requestId, path);
+    return data;
+  }
+
+  async function assertOwnedWebApp(input: ResourceTarget) {
+    const app = await ownedResource(webAppPath(input), "2023-12-01", input.appRequestId);
+    if (!app) throw new Error("The Azure Web App could not be found.");
+    return app.properties?.defaultHostName;
+  }
+
+  async function assertOwnedVault(input: ResourceTarget & { vaultUri: string }) {
+    const vault = await ownedResource(vaultPath(input), "2023-07-01", input.appRequestId);
+    if (!vault || vault.properties?.vaultUri?.replace(/\/+$/, "") !== input.vaultUri.replace(/\/+$/, "")) {
+      throw new Error("The saved Key Vault address does not match the managed vault.");
+    }
+  }
+
+  async function ownedDatabase(input: DatabaseTarget, appRequestId: string) {
+    const data = await readResource(databasePath(input), "2023-06-01-preview");
+    const owners = await databaseOwners(input);
+    if (!data && owners.every(owner => owner.id === appRequestId)) return false;
+    // Flexible Server database children don't normally expose tags. Require
+    // the provider ID and a single persisted binding to this server instead.
+    if (data?.tags) assertPortalOwnership(data.tags, appRequestId, input.databaseName);
+    if (!data?.id || owners.length !== 1 || owners[0].id !== appRequestId ||
+        !owners[0].azureResourceGroup || !owners[0].azurePostgresServer) {
+      throw new Error("Database ownership is ambiguous. Ask an administrator to reconcile the Azure binding.");
+    }
+    return true;
   }
 
   function federatedCredentialsPath(resourceGroup: string, identityName: string) {
@@ -214,11 +303,45 @@ export function createAzureArmClient({
     }
   }
 
+  async function getAppSettings(input: {
+    resourceGroup: string;
+    name: string;
+  }) {
+    const response = await fetchImpl(
+      resourceUrl(
+        `${webAppPath(input)}/config/appsettings/list`,
+        "2023-12-01",
+      ),
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(15_000),
+        headers: await headers(),
+      },
+    );
+
+    if (response.status === 404) {
+      return { exists: false as const, settings: {} };
+    }
+
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Azure ARM settings read failed: ${response.status}`);
+    }
+    const data = await readJson<{ properties?: unknown }>(response);
+
+    return {
+      exists: true as const,
+      settings: toStringSettings(data.properties),
+    };
+  }
+
   function isPrincipalNotFound(status: number, text: string) {
     return status === 400 && text.includes("PrincipalNotFound");
   }
 
   return {
+    assertOwnedWebApp,
+    assertOwnedVault,
     async getWebAppMetadata(input: { resourceGroup: string; name: string }) {
       const response = await fetchImpl(resourceUrl(`/resourceGroups/${encodeURIComponent(input.resourceGroup)}/providers/Microsoft.Web/sites/${encodeURIComponent(input.name)}`, "2025-03-01"),
         { method: "GET", headers: await headers(), redirect: "manual", signal: AbortSignal.timeout(10_000) });
@@ -249,6 +372,8 @@ export function createAzureArmClient({
       location: string;
       tags: Record<string, string>;
     }) {
+      const existing = await ownedResource(userAssignedIdentityPath(input.resourceGroup, input.name), MANAGED_IDENTITY_API_VERSION, input.tags.appRequestId);
+      const writeHeaders = { ...await headers(), ...(!existing && { "If-None-Match": "*" }) };
       const data = await readJson<AzureUserAssignedIdentityResponse>(
         await fetchImpl(
           resourceUrl(
@@ -257,7 +382,7 @@ export function createAzureArmClient({
           ),
           {
             method: "PUT",
-            headers: await headers(),
+            headers: writeHeaders,
             body: JSON.stringify({
               location: input.location,
               tags: input.tags,
@@ -312,10 +437,12 @@ export function createAzureArmClient({
       };
     },
     async deleteUserAssignedIdentity(input: {
+      appRequestId: string;
       resourceGroup: string;
       name: string;
       authorizeMutation?: () => Promise<void>;
     }) {
+      if (!await ownedResource(userAssignedIdentityPath(input.resourceGroup, input.name), MANAGED_IDENTITY_API_VERSION, input.appRequestId)) return;
       const authorization = await headers();
       await input.authorizeMutation?.();
       await requireAzureStatus(
@@ -331,11 +458,15 @@ export function createAzureArmClient({
     },
     listFederatedIdentityCredentials,
     async ensureFederatedIdentityCredential(input: {
+      appRequestId: string;
       resourceGroup: string;
       identityName: string;
       name: string;
       subject: string;
     }) {
+      if (!await ownedResource(userAssignedIdentityPath(input.resourceGroup, input.identityName), MANAGED_IDENTITY_API_VERSION, input.appRequestId)) {
+        throw new Error("The Azure deployment identity could not be found.");
+      }
       const credentials = await listFederatedIdentityCredentials(input);
       let matching = false;
 
@@ -373,6 +504,8 @@ export function createAzureArmClient({
       startupCommand: string;
       tags: Record<string, string>;
     }) {
+      const existing = await ownedResource(webAppPath(input), "2023-12-01", input.tags.appRequestId);
+      const writeHeaders = { ...await headers(), ...(!existing && { "If-None-Match": "*" }) };
       return readJson<AzureWebAppResponse>(
         await fetchImpl(
           resourceUrl(
@@ -381,7 +514,7 @@ export function createAzureArmClient({
           ),
           {
             method: "PUT",
-            headers: await headers(),
+            headers: writeHeaders,
             body: JSON.stringify({
               location: input.location,
               kind: "app,linux",
@@ -405,53 +538,34 @@ export function createAzureArmClient({
       name: string;
       settings: Record<string, string>;
     }) {
-      await readJson<unknown>(
-        await fetchImpl(
-          resourceUrl(
-            `/resourceGroups/${input.resourceGroup}/providers/Microsoft.Web/sites/${input.name}/config/appsettings`,
-            "2023-12-01",
-          ),
-          {
-            method: "PUT",
-            headers: await headers(),
-            body: JSON.stringify({
-              properties: input.settings,
-            }),
-          },
-        ),
-      );
-    },
-    async getAppSettings(input: {
-      resourceGroup: string;
-      name: string;
-    }) {
       const response = await fetchImpl(
-        resourceUrl(
-          `/resourceGroups/${input.resourceGroup}/providers/Microsoft.Web/sites/${input.name}/config/appsettings/list`,
-          "2023-12-01",
-        ),
+        resourceUrl(`${webAppPath(input)}/config/appsettings`, "2023-12-01"),
         {
-          method: "POST",
+          method: "PUT",
           headers: await headers(),
+          signal: AbortSignal.timeout(30_000),
+          body: JSON.stringify({ properties: input.settings }),
         },
       );
-
-      if (response.status === 404) {
-        return { exists: false as const, settings: {} };
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`Azure ARM settings update failed: ${response.status}`);
       }
-
-      const data = await readJson<{ properties?: unknown }>(response);
-
-      return {
-        exists: true as const,
-        settings: toStringSettings(data.properties),
-      };
+      await response.body?.cancel();
+      const current = await getAppSettings(input);
+      if (!current.exists || Object.keys(current.settings).length !== Object.keys(input.settings).length ||
+          Object.entries(input.settings).some(([key, value]) => current.settings[key] !== value)) {
+        throw new Error("Azure did not confirm the saved app settings. Retry the change.");
+      }
     },
+    getAppSettings,
     async deleteWebApp(input: {
+      appRequestId: string;
       resourceGroup: string;
       name: string;
       authorizeMutation?: () => Promise<void>;
     }) {
+      if (!await ownedResource(webAppPath(input), "2023-12-01", input.appRequestId)) return;
       const authorization = await headers();
       await input.authorizeMutation?.();
       await requireAzureStatus(
@@ -474,6 +588,7 @@ export function createAzureArmClient({
       databaseName: string;
       tags: Record<string, string>;
     }) {
+      if (await ownedDatabase(input, input.tags.appRequestId)) return;
       await readJson<unknown>(
         await fetchImpl(
           resourceUrl(
@@ -482,7 +597,7 @@ export function createAzureArmClient({
           ),
           {
             method: "PUT",
-            headers: await headers(),
+            headers: { ...await headers(), "If-None-Match": "*" },
             body: JSON.stringify({
               tags: input.tags,
               properties: {
@@ -495,11 +610,13 @@ export function createAzureArmClient({
       );
     },
     async deletePostgresDatabase(input: {
+      appRequestId: string;
       resourceGroup: string;
       serverName: string;
       databaseName: string;
       authorizeMutation?: () => Promise<void>;
     }) {
+      if (!await ownedDatabase(input, input.appRequestId)) return;
       const authorization = await headers();
       await input.authorizeMutation?.();
       await requireAzureStatus(
@@ -526,6 +643,8 @@ export function createAzureArmClient({
       tenantId: string;
       tags: Record<string, string>;
     }) {
+      const existing = await ownedResource(vaultPath(input), "2023-07-01", input.tags.appRequestId);
+      const writeHeaders = { ...await headers(), ...(!existing && { "If-None-Match": "*" }) };
       const vaultUrl = resourceUrl(
         `/resourceGroups/${input.resourceGroup}/providers/Microsoft.KeyVault/vaults/${input.name}`,
         "2023-07-01",
@@ -538,7 +657,7 @@ export function createAzureArmClient({
 
       let response = await fetchImpl(vaultUrl, {
         method: "PUT",
-        headers: await headers(),
+        headers: writeHeaders,
         body: JSON.stringify({
           location: input.location,
           tags: input.tags,
@@ -546,11 +665,20 @@ export function createAzureArmClient({
         }),
       });
 
-      if (response.status === 409) {
-        await response.text();
-
-        // The deterministic vault name guarantees a soft-deleted vault with
-        // this name belonged to this same app, so recovering it is safe.
+      if (!existing && response.status === 409) {
+        const conflict = await response.json().catch(() => null);
+        if (!["VaultAlreadyExists", "VaultAlreadySoftDeleted", "ObjectIsDeletedButRecoverable"].includes(conflict?.error?.code)) {
+          throw new Error("Azure ARM request failed: 409 Key Vault conflict.");
+        }
+        const deleted = await readJson<{ properties?: { vaultId?: string; tags?: Record<string, string> } }>(
+          await fetchImpl(resourceUrl(`/providers/Microsoft.KeyVault/locations/${input.location}/deletedVaults/${input.name}`, "2023-07-01"),
+            { method: "GET", headers: await headers(), cache: "no-store" }),
+        );
+        const expected = `/subscriptions/${subscriptionId}${vaultPath(input)}`;
+        if (deleted?.properties?.vaultId?.toLowerCase() !== expected.toLowerCase()) {
+          throw new Error("The deleted vault belongs to a different Azure resource.");
+        }
+        assertPortalOwnership(deleted.properties.tags, input.tags.appRequestId, input.name);
         response = await fetchImpl(vaultUrl, {
           method: "PUT",
           headers: await headers(),
@@ -570,7 +698,8 @@ export function createAzureArmClient({
 
       return { vaultUri: vaultUri.replace(/\/+$/, "") };
     },
-    async deleteKeyVault(input: { resourceGroup: string; name: string; authorizeMutation?: () => Promise<void> }) {
+    async deleteKeyVault(input: ResourceTarget & { authorizeMutation?: () => Promise<void> }) {
+      if (!await ownedResource(vaultPath(input), "2023-07-01", input.appRequestId)) return;
       const authorization = await headers();
       await input.authorizeMutation?.();
       await requireAzureStatus(

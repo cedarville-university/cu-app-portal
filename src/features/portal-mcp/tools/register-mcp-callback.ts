@@ -33,8 +33,8 @@ export function registerMcpCallbackTool(server: PortalMcpServer, context: Portal
           );
         const { appId, callbackUrl, idempotencyKey } = parsed.data;
         const actorUserId = context.actor.userId;
-        await ownedMcpServer(appId, actorUserId);
-        const result = await context.executeIdempotentMutation({
+        const serverRecord = await ownedMcpServer(appId, actorUserId);
+        const result = await context.executeIdempotentMutationWithMetadata({
           actorUserId,
           operation: "register_mcp_callback",
           idempotencyKey,
@@ -45,8 +45,10 @@ export function registerMcpCallbackTool(server: PortalMcpServer, context: Portal
           execute: () => registerCallback(appId, actorUserId, callbackUrl),
         });
         return portalToolSuccess(
-          result,
-          "Callback registered. Select Connect in ChatGPT, sign in with Cedarville and run get_server_info.",
+          { ...result.value, operation: result.operation,
+            ...(result.operation.execution === "REPLAYED" ? { callbackRegistered: serverRecord.chatGptCallback === callbackUrl } : {}) },
+          result.operation.execution === "REPLAYED" ? "Returning the current callback registration. Sign-in and tool verification are still separate."
+            : "Callback registered. Select Connect in ChatGPT, sign in with Cedarville and run get_server_info.",
         );
       } catch (error) {
         return portalToolFailure(error);

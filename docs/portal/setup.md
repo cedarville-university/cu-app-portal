@@ -356,11 +356,13 @@ If Microsoft Graph returns `Authorization_RequestDenied`, first check whether th
 - `npm test`
 - `npm run build`
 
+The portal deployment workflow runs the full Vitest suite with disposable PostgreSQL 17 databases, a restricted enrollment login and the generated FastAPI dependencies. It then runs Chromium against the seeded fixture database and a separate access-policy database. Only the deploy job can request Azure credentials. It checks out the same commit after verification succeeds.
+
 ### Worker preflight before pushing
 
 With Docker and Buildx running, execute `npm run preflight:workers` before pushing a change that triggers a worker rollout. It builds the full publishing and repository import images for Linux amd64, even on Apple Silicon, with an uncached build so Debian package installation runs again. The local Trivy scan uses the same high and critical severity threshold and fix-available filter as the deployment workflows. A build or scan failure makes the command exit nonzero. The command uses outbound access to pull images and update Trivy's advisory database.
 
-To check just one image, run `npm run preflight:workers -- repository-import` or `npm run preflight:workers -- publish`. For the separately deployed enrollment worker, run `npm run preflight:workers -- mcp-enrollment`. Allow a few minutes for the uncached builds, especially on Apple Silicon. Run the command from the checkout you intend to push and close to the push because Debian packages and advisory data can change between runs. The deployment workflows still scan their own artifacts before promotion.
+Run `npm run preflight:workers -- --all` to include all three images. The command lists the selected workers before starting. To check just one image, run `npm run preflight:workers -- repository-import` or `npm run preflight:workers -- publish`. For the separately deployed enrollment worker, run `npm run preflight:workers -- mcp-enrollment`. Allow a few minutes for the uncached builds, especially on Apple Silicon. Run the command from the checkout you intend to push and close to the push because Debian packages and advisory data can change between runs. The deployment workflows still scan their own artifacts before promotion.
 
 ### Repository import worker deployment
 
@@ -442,3 +444,7 @@ Codex handoffs and managed app skills require asking the user for permission and
 ## Generated release notes
 
 The portal npm development and build commands automatically create `.generated/release-notes.json` outside `src/`. This directory is ignored by Git; only the historical baseline and generator are source-controlled. Use a full Git checkout so generation can read release-note commits. Tests use fixed release-note fixture data so worker CI can run from shallow checkouts without generating portal artifacts. For direct Next.js commands, run `npm run release-notes:generate` first. See [release notes](release-notes.md).
+
+## Local browser regression runs
+
+Set `DATABASE_URL` to a migrated and seeded disposable PostgreSQL database on localhost or 127.0.0.1. Run `npm run test:e2e` with port 3000 free. The fixtures and server now use the same URL and the suite starts its own server. Set `AZURE_PUBLISH_MCP_SELF_SERVICE=true` to include owner callback form validation. The isolated admission suite uses port 3018 and a separate, migrated `portal_access_test` database. Set `PORTAL_ACCESS_TEST_DATABASE_URL` and run `npm run test:e2e -- --config playwright.access.config.ts`. The portal workflow shows the remaining disposable database settings and restricted enrollment grants.

@@ -15,16 +15,16 @@ const input = {
 function fixture() {
   const registerTool = vi.fn();
   const claimPortalRateLimit = vi.fn();
-  const executeIdempotentMutation = vi.fn(async (options) => {
+  const executeIdempotentMutationWithMetadata = vi.fn(async (options) => {
     await options.claimRateLimit();
-    return options.execute();
+    return { value: await options.execute(), operation: { execution: "EXECUTED" } };
   });
   registerMcpCallbackTool(
     { registerTool } as never,
-    { actor: { userId: "owner" }, executeIdempotentMutation, claimPortalRateLimit } as never,
+    { actor: { userId: "owner" }, executeIdempotentMutationWithMetadata, claimPortalRateLimit } as never,
   );
   const [name, config, call] = registerTool.mock.calls[0];
-  return { name, config, call, executeIdempotentMutation, claimPortalRateLimit };
+  return { name, config, call, executeIdempotentMutationWithMetadata, claimPortalRateLimit };
 }
 beforeEach(() => vi.clearAllMocks());
 it("uses the authenticated actor and app-scoped replay input", async () => {
@@ -33,7 +33,7 @@ it("uses the authenticated actor and app-scoped replay input", async () => {
   expect(f.config.annotations.readOnlyHint).toBe(false);
   expect(await f.call(input)).toMatchObject({ structuredContent: { callbackRegistered: true } });
   expect(f.claimPortalRateLimit).toHaveBeenCalledWith("owner", f.name);
-  expect(f.executeIdempotentMutation).toHaveBeenCalledWith(
+  expect(f.executeIdempotentMutationWithMetadata).toHaveBeenCalledWith(
     expect.objectContaining({
       actorUserId: "owner",
       operation: f.name,
@@ -53,5 +53,5 @@ it("does not reveal cached results to a former owner or record sign-in responses
   });
   vi.mocked(ownedMcpServer).mockRejectedValueOnce(new PortalApiError("NOT_FOUND", "Server not found."));
   expect(await f.call(input)).toMatchObject({ structuredContent: { code: "NOT_FOUND" } });
-  expect(f.executeIdempotentMutation).not.toHaveBeenCalled();
+  expect(f.executeIdempotentMutationWithMetadata).not.toHaveBeenCalled();
 });

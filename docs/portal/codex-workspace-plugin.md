@@ -1,5 +1,19 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## December 16 lifecycle update
+
+The existing listed workspace plugin was updated to `1.0.17+codex.20261216`, release `splugrel_6b22f0f9ddf88191a4cdb267e3422d98`. Readback matched all three skill entry points, the callback reference, both expected manifests and the existing App binding. A refreshed host still needs a connection check. The separate portal candidate is server `1.10.0`, catalog `2026-12-16.lifecycle`, with 30 tools.
+
+After a release, read the current workspace plugin with Plugin Creator. Save the JSON object containing `plugin.version` and `contents` for all three SKILL.md files and the workspace skill’s `references/mcp-server-plugin-creator.md` outside the checkout. Run `npm run plugin:verify-release -- --instructions /path/to/readback.json`. Check the binding and visibility separately and run the authenticated catalog comparison after server rollout.
+
+Follow `list_my_apps.nextOffset` until it is null. Each page has at most 25 owned apps. Use the ID from My Apps for direct collaborator lookup. `targetUrl` can exist before publication. The app summary exposes a published address, available share link, deployment mode, last publication time and management paths separately. A sign-in import needs a current review before first publish. A saved security review now has separate saved, reviewed and actionable counts. REVIEWED mutes reminders. ADDRESSED requires verified evidence.
+
+## Replaying a request
+
+Reuse the original UUID and inputs after an uncertain response. Shared mutation receipts include an operation ID, completion time and `EXECUTED` or `REPLAYED`. For `create_app`, `publish_app_to_azure` and `retry_publish`, CU Launch records the operation ID on the app or publish attempt at creation. Replays check access and read the current app or attempt. If the original response could not be saved, the same UUID can recover the linked object without repeating repository creation or deployment. An unconfirmed operation with no such evidence requires support review after five minutes.
+
+If `dispatchReviewAt` is present, GitHub may already have accepted a deployment. Contact support with the app's support reference before retrying. For failed attempts, refresh and Check Health can also recognize a later successful deployment of the current default-branch commit. They retain the failed attempt separately.
+
 ## CU Launch Utilities
 
 The local source candidate `1.0.12+codex.20261209` adds [standard Access control](../../plugins/cedarville-app-portal/skills/cu-launch-utilities/references/access-control.md): an in-app Access page, individual immutable-account grants, the Employees/Staff/Faculty/Students audience catalog, separate access administrators, reusable JS/TypeScript and Python policy services, and a durable transaction/audit contract. Per-app installation must integrate verified Entra identity, `User.Read` group lookup, protected API/CSRF and the existing database. Its assets are not an unattended app installer. No new portal MCP endpoint or portal database migration is added. Publication, host refresh, installation into a target app and live allowed/denied verification are separate from these source changes.
@@ -31,7 +45,7 @@ The remediation skill guides local verification and proposed fixes once requeste
 
 For owner-authorized false positives, `set_app_security_finding_reviewed` takes `{ appId, findingId, reviewed, idempotencyKey }`. Use the opaque ID from the current review, a boolean and a fresh UUID per decision. Only owners can write through MCP. A changed evidence snapshot requires a fresh read and assessment. Reuse the same inputs for uncertain retries. Read again after writing to verify current status. The default limit is 60 writes per ten minutes per actor, adjustable downward with `PORTAL_MCP_RATE_FINDING_REVIEW_MAX`. Marking a finding reviewed mutes its CU Launch reminders even for critical alerts. Setting reviewed to false restores normal eligibility. Scan evidence and GitHub stay unchanged.
 
-The source package is `1.0.15+codex.20261215`, with MCP server `1.8.0` and catalog revision `2026-12-15.finding-review`. At rollout, apply migrations through `20261215120000_reviewed_findings` before deploying the publishing/recovery worker and then the portal. The worker uses the shared review logic and email template to send scheduled security digests. Verify authenticated discovery, sync the package and refresh the host. Then verify the tool and both skills in a fresh Codex chat with an owner read and a separate non-owner `NOT_FOUND` check.
+The December 15 finding review release used `1.0.15+codex.20261215`, with MCP server `1.8.0` and catalog revision `2026-12-15.finding-review`. At rollout, apply migrations through `20261215120000_reviewed_findings` before deploying the publishing/recovery worker and then the portal. The worker uses the shared review logic and email template to send scheduled security digests. Verify authenticated discovery, sync the package and refresh the host. Then verify the tool and both skills in a fresh Codex chat with an owner read and a separate non-owner `NOT_FOUND` check.
 
 ## Owner diagnostics and restart
 
@@ -164,6 +178,7 @@ The supported tool list is deliberately narrow:
 27. `verify_app_database`
 28. `get_app_security_review`
 29. `set_app_security_finding_reviewed`
+30. `register_mcp_callback`
 
 `request_github_access` accepts only the signed-in actor's GitHub username already saved in CU Launch settings. The portal records the app, actor, and normalized username before asking GitHub to grant access so later collaborator removal can revoke every recorded identity even if the profile changes.
 

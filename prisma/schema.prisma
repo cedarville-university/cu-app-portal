@@ -43,6 +43,12 @@ model Template {
 }
 
 model AppRequest {
+  // Null on existing rows to preserve legacy provider bindings.
+  azureNameSuffix String? @unique @default(dbgenerated("substr(md5((gen_random_uuid())::text), 1, 14)"))
+  setupRepairToken String?
+  setupRepairStartedAt DateTime?
+  dependabotChecks Json?
+  portalCreationOperationId String? @unique
   id               String             @id @default(cuid())
   userId           String
   templateId       String
@@ -260,6 +266,7 @@ model AppMcpConfiguration {
 }
 
 model RepositoryAccessGrant {
+  revocationRequestedAt DateTime?
   id             String                      @id @default(cuid())
   appRequestId   String
   actorUserId    String
@@ -270,7 +277,8 @@ model RepositoryAccessGrant {
   updatedAt      DateTime                    @updatedAt
   actor          User                        @relation(fields: [actorUserId], references: [id], onDelete: Cascade)
 
-  @@unique([appRequestId, actorUserId, githubUsername])
+  // Match the original index name as truncated by PostgreSQL to 63 bytes.
+  @@unique([appRequestId, actorUserId, githubUsername], map: "RepositoryAccessGrant_appRequestId_actorUserId_githubUsername_k")
   @@index([appRequestId, actorUserId, revokedAt])
   @@index([actorUserId])
 }
@@ -378,6 +386,10 @@ model NotificationDelivery {
 }
 
 model PublishAttempt {
+  portalOperationId String? @unique
+  dispatchCheckoutRef String?
+  notificationOutcome PublishAttemptStatus?
+  dispatchReviewAt DateTime?
   id           String               @id @default(cuid())
   appRequestId String
   status       PublishAttemptStatus

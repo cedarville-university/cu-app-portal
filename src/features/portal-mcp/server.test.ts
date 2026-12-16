@@ -1,3 +1,6 @@
+import { prisma } from "@/lib/db";
+import { InMemoryPortalOperationStore } from "@/test/portal-operation-store";
+import { executeIdempotentMutationWithMetadata } from "@/features/portal-api/idempotency";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PortalAppSummary } from "@/features/app-requests/portal-summary";
 import { PortalApiError } from "@/features/portal-api/errors";
@@ -153,13 +156,9 @@ function dependencies(): PortalMcpDependencies {
       status: "QUEUED" as const,
     })),
     getActiveTemplateBySlug: vi.fn(getActiveTemplateBySlug),
-    executeIdempotentMutation: vi.fn(async (options) => {
-      await options.claimRateLimit();
-      return options.execute();
-    }) as PortalMcpDependencies["executeIdempotentMutation"],
     executeIdempotentMutationWithMetadata: vi.fn(async (options) => {
       await options.claimRateLimit();
-      return { value: await options.execute(), operation: { id: "op-1", execution: "EXECUTED", completedAt: "2026-12-01T12:00:00Z" } };
+      return { value: await options.execute("op-1"), operation: { id: "op-1", execution: "EXECUTED", completedAt: "2026-12-01T12:00:00Z" } };
     }) as PortalMcpDependencies["executeIdempotentMutationWithMetadata"],
     claimPortalRateLimit: vi.fn(async () => undefined),
   };
@@ -427,7 +426,7 @@ describe("portal MCP server contract", () => {
       expect(deps.getActiveTemplateBySlug).not.toHaveBeenCalled();
       expect(deps.getAccessibleAppSummary).not.toHaveBeenCalled();
       expect(deps.getAccessiblePublishAttemptSummary).not.toHaveBeenCalled();
-      expect(deps.executeIdempotentMutation).not.toHaveBeenCalled();
+      expect(deps.executeIdempotentMutationWithMetadata).not.toHaveBeenCalled();
       expect(deps.claimPortalRateLimit).not.toHaveBeenCalled();
     },
   );
@@ -446,9 +445,18 @@ describe("portal MCP read adapters", () => {
     expect(deps.claimPortalRateLimit).toHaveBeenNthCalledWith(2, "user-1", "read");
     expect(deps.claimPortalRateLimit).toHaveBeenNthCalledWith(3, "user-1", "read");
     expect(deps.listPortalTemplateSummaries).toHaveBeenCalledOnce();
-    expect(deps.listOwnedAppSummaries).toHaveBeenCalledWith(actor);
+    expect(deps.listOwnedAppSummaries).toHaveBeenCalledWith(actor, 0);
     expect(deps.getAccessibleAppSummary).toHaveBeenCalledWith(actor, "app-1");
     expect(appResult).toMatchObject({ structuredContent: { app: managedApp } });
+  });
+
+  it("paginates owned apps without returning the lookahead row", async () => {
+    const listOwnedAppSummaries = vi.fn(async () => Array.from({ length: 26 }, (_, i) => ({ ...managedApp, id: String(i) })));
+    const { tools } = registeredPortalTools({ listOwnedAppSummaries });
+    const result = await tool(tools, "list_my_apps").handler({ offset: 25 });
+    expect(listOwnedAppSummaries).toHaveBeenCalledWith(actor, 25);
+    expect(result).toMatchObject({ structuredContent: { nextOffset: 50, apps: expect.any(Array) } });
+    expect(JSON.stringify(result)).not.toContain('"id":"25"');
   });
 
   it("returns authorized publish status with safe app context", async () => {
@@ -514,7 +522,7 @@ describe("portal MCP mutation adapters", () => {
       entraLogin: true,
     });
 
-    expect(deps.executeIdempotentMutation).toHaveBeenCalledWith(
+    expect(deps.executeIdempotentMutationWithMetadata).toHaveBeenCalledWith(
       expect.objectContaining({
         actorUserId: "user-1",
         operation: "create_app",
@@ -534,6 +542,7 @@ describe("portal MCP mutation adapters", () => {
       actorUserId: "user-1",
       source: "codex-mcp",
       portalOperation: "create_app",
+        portalOperationId: "op-1",
       idempotencyKey,
       input: {
         templateSlug: "web-app",
@@ -553,6 +562,57 @@ describe("portal MCP mutation adapters", () => {
     });
   });
 
+  it("re-reads the created app after a lost response and denies replay after access is revoked", async () => {
+    const store = new InMemoryPortalOperationStore();
+    const { deps, tools } = registeredPortalTools({
+      executeIdempotentMutationWithMetadata: options => executeIdempotentMutationWithMetadata({ ...options, store }),
+    });
+    const invoke = () => tool(tools, "create_app").handler({ idempotencyKey, templateSlug: "web-app",
+      appName: "Example app", description: "An example app", databaseProvider: "none", entraLogin: true });
+    await invoke();
+    vi.mocked(deps.getAccessibleAppSummary).mockResolvedValueOnce({ ...managedApp, publishStatus: "SUCCEEDED" });
+    const replay = await invoke();
+    expect(replay).toMatchObject({ structuredContent: { requestId: "app-1", publishStatus: "SUCCEEDED", operation: { execution: "REPLAYED" } } });
+    expect(JSON.stringify(replay)).not.toMatch(/has not been published/i);
+    vi.mocked(deps.getAccessibleAppSummary).mockRejectedValueOnce(new PortalApiError("NOT_FOUND", "App not found."));
+    expect(await invoke()).toMatchObject({ isError: true, structuredContent: { code: "NOT_FOUND" } });
+    expect(deps.createGeneratedApp).toHaveBeenCalledOnce();
+  });
+
+  it("recovers a missing retry receipt by the saved attempt operation ID", async () => {
+    const store = new InMemoryPortalOperationStore();
+    vi.spyOn(store, "update").mockRejectedValueOnce(new Error("interrupted receipt"));
+    const { deps, tools } = registeredPortalTools({
+      executeIdempotentMutationWithMetadata: options => executeIdempotentMutationWithMetadata({ ...options, store }),
+    });
+    const invoke = () => tool(tools, "retry_publish").handler({ idempotencyKey, appId: "app-1" });
+    const lookup = vi.spyOn(prisma.publishAttempt, "findUnique").mockResolvedValue({ id: "attempt-2" } as never);
+    try {
+      expect(await invoke()).toMatchObject({ isError: true });
+      expect(await invoke()).toMatchObject({ structuredContent: { attemptId: "attempt-2", operation: { execution: "REPLAYED" } } });
+      expect(lookup).toHaveBeenCalledWith({ where: { portalOperationId: store.records[0].id, actorUserId: actor.userId, appRequestId: "app-1" }, select: { id: true } });
+      expect(deps.retryPublishForActor).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ portalOperationId: store.records[0].id }));
+    } finally { lookup.mockRestore(); }
+  });
+
+  it.each(["publish_app_to_azure", "retry_publish"])("returns current attempt state on %s replay", async name => {
+    const store = new InMemoryPortalOperationStore();
+    const { deps, tools } = registeredPortalTools({
+      executeIdempotentMutationWithMetadata: options => executeIdempotentMutationWithMetadata({ ...options, store }),
+    });
+    const invoke = () => tool(tools, name).handler({ idempotencyKey, appId: "app-1" });
+    await invoke();
+    const attemptId = name === "retry_publish" ? "attempt-2" : "attempt-1";
+    vi.mocked(deps.getAccessiblePublishAttemptSummary).mockResolvedValueOnce({
+      id: attemptId, appId: "app-1", status: "SUCCEEDED", stage: "COMPLETED", workflowUrl: null, startedAt: null, finishedAt: new Date(),
+    });
+    vi.mocked(deps.getAccessibleAppSummary).mockResolvedValue({ ...managedApp, publishStatus: "SUCCEEDED" });
+    const replay = await invoke();
+    expect(replay).toMatchObject({ structuredContent: { attemptId, status: "SUCCEEDED", operation: { execution: "REPLAYED" } } });
+    expect(JSON.stringify(replay)).not.toMatch(/queued/i);
+    expect(name === "retry_publish" ? deps.retryPublishForActor : deps.queuePublishForActor).toHaveBeenCalledOnce();
+  });
+
   it("rejects create choices that the selected template does not support", async () => {
     const { deps, tools } = registeredPortalTools();
 
@@ -570,7 +630,7 @@ describe("portal MCP mutation adapters", () => {
       isError: true,
       structuredContent: { code: "INVALID_INPUT" },
     });
-    expect(deps.executeIdempotentMutation).not.toHaveBeenCalled();
+    expect(deps.executeIdempotentMutationWithMetadata).not.toHaveBeenCalled();
     expect(deps.createGeneratedApp).not.toHaveBeenCalled();
   });
 
@@ -599,6 +659,7 @@ describe("portal MCP mutation adapters", () => {
         actorUserId: "user-1",
         source: "codex-mcp",
         portalOperation: "publish_app_to_azure",
+        portalOperationId: "op-1",
         idempotencyKey,
       },
     },
@@ -625,6 +686,7 @@ describe("portal MCP mutation adapters", () => {
         actorUserId: "user-1",
         source: "codex-mcp",
         portalOperation: "retry_publish",
+        portalOperationId: "op-1",
         idempotencyKey,
       },
     },
@@ -639,7 +701,7 @@ describe("portal MCP mutation adapters", () => {
       });
 
       expect(deps.getAccessibleAppSummary).toHaveBeenCalledWith(actor, "app-1");
-      expect(deps.executeIdempotentMutation).toHaveBeenCalledWith(
+      expect(deps.executeIdempotentMutationWithMetadata).toHaveBeenCalledWith(
         expect.objectContaining({
           actorUserId: "user-1",
           operation: action,
@@ -678,7 +740,7 @@ describe("portal MCP mutation adapters", () => {
 
     expect(result).toMatchObject({ structuredContent: expect.any(Object) });
 
-    expect(deps.executeIdempotentMutation).toHaveBeenCalled();
+    expect(deps.executeIdempotentMutationWithMetadata).toHaveBeenCalled();
   });
 });
 
@@ -729,6 +791,18 @@ describe("admin MCP successful and invalid calls", () => {
 
 
 describe("existing app MCP lifecycle", () => {
+  beforeEach(() => {
+    vi.stubEnv("PORTAL_APP_URL", "https://launch.example.edu");
+    return () => vi.unstubAllEnvs();
+  });
+  it("distinguishes a resumed app and returns its status link", async () => {
+    const { tools } = registeredPortalTools({ adoptExistingApp: vi.fn().mockResolvedValue({ requestId: "app-1", existingApp: true }) });
+    const result = await tool(tools, "adopt_existing_app").handler({ idempotencyKey: key, appName: "Existing", description: "", databaseProvider: "none", entraLogin: true, repositoryUrl: "https://github.com/cu/app" });
+    expect(result).toMatchObject({
+      structuredContent: { statusUrl: "https://launch.example.edu/onboarding/app-1", existingApp: true },
+      content: [expect.objectContaining({ text: expect.stringContaining("No new import choices were applied") })],
+    });
+  });
   const key = "53b6240b-2f6f-4ab8-bf70-3458b861bf3f";
   it("records local adoption without template creation or deployment", async () => {
     const { deps, tools } = registeredPortalTools();
@@ -750,7 +824,7 @@ describe("existing app MCP lifecycle", () => {
     const { tools } = registeredPortalTools(deps);
     const result = await tool(tools, name).handler({ appId: "denied", idempotencyKey: key, ...(name === "prepare_imported_app" ? { mode: "DIRECT_COMMIT" } : {}) });
     expect(result).toMatchObject({ isError: true, structuredContent: { code: "NOT_FOUND" } });
-    expect(deps.executeIdempotentMutation).not.toHaveBeenCalled();
+    expect(deps.executeIdempotentMutationWithMetadata).not.toHaveBeenCalled();
     expect(deps.prepareExistingAppForActor).not.toHaveBeenCalled();
     expect(deps.verifyExistingAppPreparationForActor).not.toHaveBeenCalled();
   });
@@ -759,7 +833,7 @@ describe("existing app MCP lifecycle", () => {
     const result = await tool(tools, name).handler({ appId: "app-1", idempotencyKey: key, ...(name === "prepare_imported_app" ? { mode: "PULL_REQUEST" } : {}) });
     expect(result).toMatchObject({ structuredContent: { status: { preparationStatus: "PULL_REQUEST_OPENED" } } });
     expect(name === "prepare_imported_app" ? deps.prepareExistingAppForActor : deps.verifyExistingAppPreparationForActor).toHaveBeenCalled();
-    expect(deps.executeIdempotentMutation).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: key, operation: name }));
+    expect(deps.executeIdempotentMutationWithMetadata).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: key, operation: name }));
     expect(deps.queuePublishForActor).not.toHaveBeenCalled();
   });
   it.each([

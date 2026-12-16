@@ -12,6 +12,7 @@ import {
 } from "@/features/app-requests/access";
 import { PortalApiError } from "@/features/portal-api/errors";
 import { hasActiveMaintenance, maintenanceAvailableWhere } from "@/features/app-operations/state";
+import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import {
@@ -76,6 +77,7 @@ export type PublishActorInput = {
   actorUserId: string;
   source: "portal-ui" | "codex-mcp";
   portalOperation?: string;
+  portalOperationId?: string;
   idempotencyKey?: string;
 };
 
@@ -225,7 +227,7 @@ async function settleQueuedClaimAfterAuthorizationLoss(
   previousRequest: PublishAppRequest,
   dependencies: QueuePublishDependencies,
 ) {
-  await dependencies.prisma.$transaction(async (tx) => {
+  const closed = await dependencies.prisma.$transaction(async (tx) => {
     const settledAttempt = await tx.publishAttempt.updateMany({
       where: {
         id: attemptId,
@@ -235,6 +237,7 @@ async function settleQueuedClaimAfterAuthorizationLoss(
       },
       data: {
         status: "FAILED",
+        notificationOutcome: "FAILED",
         stage: "FAILED",
         errorSummary:
           "Publishing stopped because app access could not be confirmed.",
@@ -251,7 +254,9 @@ async function settleQueuedClaimAfterAuthorizationLoss(
         },
       });
     }
+    return settledAttempt.count === 1;
   });
+  if (closed) await safeNotifyAppEvent({ appRequestId: input.requestId, eventKey: "PUBLISH_FAILED" });
 }
 
 export async function queuePublishAttemptForActor(
@@ -312,6 +317,7 @@ export async function queuePublishAttemptForActor(
       data: {
         appRequestId: input.requestId,
         actorUserId: input.actorUserId,
+        portalOperationId: input.portalOperationId,
         status: "QUEUED",
         stage: "QUEUED",
       },

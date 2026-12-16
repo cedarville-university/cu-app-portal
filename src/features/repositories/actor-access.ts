@@ -1,4 +1,4 @@
-import type { Prisma, RepositoryAccessStatus } from "@prisma/client";
+import { Prisma, type RepositoryAccessStatus } from "@prisma/client";
 import { enrichAuditDetails, type AuditContextDb } from "@/lib/audit-context";
 import { prisma } from "@/lib/db";
 import {
@@ -7,6 +7,9 @@ import {
 } from "./access";
 
 type ActorAccessDb = AuditContextDb & {
+  repositoryAccessGrant: {
+    findUnique(args: Prisma.RepositoryAccessGrantFindUniqueArgs): Promise<GrantOutcome | null>;
+  };
   auditLog: {
     findFirst(
       args: Prisma.AuditLogFindFirstArgs,
@@ -106,6 +109,58 @@ function legacyOutcome(
   };
 }
 
+const accessEvents = [
+  "REPOSITORY_ACCESS_SUCCEEDED", "REPOSITORY_ACCESS_FAILED",
+  "REPOSITORY_ACCESS_CONFIRMATION_SUCCEEDED", "REPOSITORY_ACCESS_CONFIRMATION_FAILED",
+];
+
+type GrantOutcome = {
+  status: "PENDING" | RepositoryAccessOutcomeStatus;
+  revokedAt: Date | null;
+  revocationRequestedAt: Date | null;
+};
+
+function outcomeFromGrant(grant: GrantOutcome, githubUsername: string): ActorRepositoryAccess {
+  if (grant.revokedAt || grant.revocationRequestedAt || grant.status === "PENDING") {
+    return { status: "NOT_REQUESTED", note: null };
+  }
+  return { status: grant.status, note: repositoryAccessSummary(grant.status, githubUsername) };
+}
+
+// Read the page's current grants once. Older apps may have only audit data.
+// DISTINCT ON returns at most one historic outcome per missing app.
+export async function batchRepositoryAccessForActor(
+  actorUserId: string,
+  githubUsername: string | null,
+  apps: Array<{ id: string; repositoryAccessStatus: RepositoryAccessStatus; repositoryAccessNote: string | null }>,
+): Promise<ActorRepositoryAccess[]> {
+  if (!githubUsername || !apps.length) return apps.map(() => ({ status: "NOT_REQUESTED", note: null }));
+  const name = githubUsername.trim().toLowerCase();
+  const grants = await prisma.repositoryAccessGrant.findMany({
+    where: { actorUserId, githubUsername: name, appRequestId: { in: apps.map(app => app.id) } },
+    select: { appRequestId: true, status: true, revokedAt: true, revocationRequestedAt: true },
+  });
+  const current = new Map(grants.map(grant => [grant.appRequestId, outcomeFromGrant(grant, name)]));
+  const missing = apps.filter(app => !current.has(app.id)).map(app => app.id);
+  if (missing.length) {
+    const audits = await prisma.$queryRaw<Array<{ requestId: string; event: string; details: Prisma.JsonValue }>>`
+      SELECT DISTINCT ON ("details"->>'requestId') "details"->>'requestId' AS "requestId", "event", "details"
+      FROM "AuditLog" WHERE "event" IN (${Prisma.join(accessEvents)})
+        AND "details"->>'actorUserId' = ${actorUserId}
+        AND "details"->>'requestId' IN (${Prisma.join(missing)})
+      ORDER BY "details"->>'requestId', "createdAt" DESC, "id" DESC
+    `;
+    for (const audit of audits) {
+      const outcome = outcomeFromAudit(audit, name);
+      if (outcome) current.set(audit.requestId, outcome);
+    }
+  }
+  return apps.map(app => current.get(app.id) ?? legacyOutcome({
+    requestId: app.id, actorUserId, githubUsername: name,
+    legacyStatus: app.repositoryAccessStatus, legacyNote: app.repositoryAccessNote,
+  }, name));
+}
+
 export async function resolveRepositoryAccessForActor(
   input: ActorAccessInput,
   db: ActorAccessDb = prisma,
@@ -114,17 +169,28 @@ export async function resolveRepositoryAccessForActor(
     return { status: "NOT_REQUESTED", note: null };
   }
 
+  const githubUsername = input.githubUsername.trim().toLowerCase();
+  const grant = await db.repositoryAccessGrant.findUnique({
+    where: {
+      appRequestId_actorUserId_githubUsername: {
+        appRequestId: input.requestId, actorUserId: input.actorUserId, githubUsername,
+      },
+    },
+    select: { status: true, revokedAt: true, revocationRequestedAt: true },
+  });
+  if (grant) return outcomeFromGrant(grant, githubUsername);
+
   const audit = await db.auditLog.findFirst({
     where: {
       event: {
-        in: ["REPOSITORY_ACCESS_SUCCEEDED", "REPOSITORY_ACCESS_FAILED", "REPOSITORY_ACCESS_CONFIRMATION_SUCCEEDED", "REPOSITORY_ACCESS_CONFIRMATION_FAILED"],
+        in: accessEvents,
       },
       AND: [
         { details: { path: ["requestId"], equals: input.requestId } },
         { details: { path: ["actorUserId"], equals: input.actorUserId } },
       ],
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { event: true, details: true },
   });
 

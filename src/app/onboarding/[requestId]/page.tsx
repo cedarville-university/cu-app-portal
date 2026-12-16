@@ -36,6 +36,7 @@ import { resolveRepositoryAccessForActor } from "@/features/repositories/actor-a
 import {
   prepareExistingAppAction,
   retryRepositoryImportAction,
+  retryLocalUploadAction,
   verifyExistingAppPreparationAction,
 } from "@/features/repository-imports/actions";
 import {
@@ -372,6 +373,23 @@ export default async function AppOnboardingPage({
   });
   if (!currentActor) notFound();
 
+  if (app.sourceOfTruth === "IMPORTED_REPOSITORY" && isLocalSource(app.submittedConfig)
+      && (app.repositoryStatus === "PENDING" || app.repositoryStatus === "FAILED")) {
+    const busy = app.maintenanceLeaseExpiresAt && app.maintenanceLeaseExpiresAt > new Date();
+    return (
+      <main>
+        <h1>{app.appName}</h1>
+        <p>{busy ? "GitHub setup is in progress. Refresh this page to check its status."
+          : "GitHub setup is incomplete. Resume this upload to continue with the same app and repository."}</p>
+        {!busy && (isAdmin || app.userId === userId) && (
+          <form action={retryLocalUploadAction.bind(null, app.id)}>
+            <button type="submit" className="button button--primary">Resume upload</button>
+          </form>
+        )}
+        <a href={`/onboarding/${app.id}`}>Check setup status</a>
+      </main>
+    );
+  }
   const pathChoice = parsePathChoice(query.path);
   const accountChoice = parseAccountChoice(query.account);
   const actorRepositoryAccess = await resolveRepositoryAccessForActor({
@@ -445,6 +463,7 @@ export default async function AppOnboardingPage({
     )) : null;
   const onboardingHelp = (
     <>
+      {query.resumed === "1" && <p role="status">Resuming an existing CU Launch app. Your new import choices were not applied.</p>}
       {importHandoff}
       {app.publishStatus === "FAILED" ? (
         <div className="info-box">
@@ -1074,11 +1093,7 @@ export default async function AppOnboardingPage({
               </p>
             ) : null}
             <form
-              action={verifyExistingAppPreparationAction.bind(
-                null,
-                app.id,
-                undefined,
-              )}
+              action={verifyExistingAppPreparationAction.bind(null, app.id)}
             >
               <PendingSubmitButton
                 idleLabel="I've approved the changes"
@@ -1194,6 +1209,24 @@ export default async function AppOnboardingPage({
               </Link>
             )}
           </div>
+        </OnboardingStepShell>
+      </main>
+    );
+  }
+
+  if (state.kind === "PUBLISHING" && app.publishAttempts[0]?.dispatchReviewAt) {
+    return (
+      <main>
+        <OnboardingStepShell
+          beforeAction={onboardingHelp}
+          appName={app.appName}
+          currentStage="Publish"
+          title="This deployment needs review"
+          explanation="GitHub may have accepted the deployment. CU Launch will keep checking for the matching run."
+          next={`Contact support with reference ${app.supportReference} to verify the run before retrying.`}
+          details={publishingTechnicalDetails}
+        >
+          <Link className="btn btn--secondary" href="/apps">Return to My Apps</Link>
         </OnboardingStepShell>
       </main>
     );
@@ -1404,9 +1437,10 @@ export default async function AppOnboardingPage({
           currentStage="Publish"
           title="This app is no longer published"
           explanation="The app's online deployment was removed. The portal will not recreate or change anything from this screen."
-          next="Return to My Apps to choose another app. Contact the portal support team if this deployment should still be online."
+          next="Open App details to manage any remaining resources or contact support."
           details={publishingTechnicalDetails}
         >
+          <Link className="btn btn--secondary" href={`/download/${app.id}`}>App details</Link>
           <Link className="btn btn--primary-solid" href="/apps">
             Return to My Apps
           </Link>

@@ -197,7 +197,7 @@ describe("addAppDatabaseForActor", () => {
     try {
       expect(await addAppDatabaseForActor(input, deps)).toEqual({ status: "NEEDS_REPAIR", additionOutcome: "INCOMPLETE" });
       expect(deps.prisma.appRequest.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
-        data: { publishingSetupStatus: "NEEDS_REPAIR", publishingSetupErrorSummary: expect.any(String) },
+        data: { setupRepairToken: null, setupRepairStartedAt: null, publishingSetupStatus: "NEEDS_REPAIR", publishingSetupErrorSummary: expect.any(String) },
       }));
     } finally { errorLog.mockRestore(); }
   });
@@ -333,19 +333,20 @@ describe("repairPublishingSetupForActor", () => {
         data: {
           publishingSetupStatus: "REPAIRING",
           publishingSetupErrorSummary: null,
-          updatedAt: expect.any(Date),
+          setupRepairToken: expect.any(String),
+          setupRepairStartedAt: expect.any(Date),
         },
       },
     );
-    const attemptClaimedAt = vi.mocked(
+    const setupRepairToken = vi.mocked(
       dependencies.prisma.appRequest.updateMany,
-    ).mock.calls[0]?.[0].data.updatedAt;
+    ).mock.calls[0]?.[0].data.setupRepairToken;
     expect(dependencies.repairPublishingSetup).toHaveBeenCalledWith(
       "request-123",
       undefined,
       {
         statusAlreadyClaimed: true,
-        attemptClaimedAt,
+        setupRepairToken,
         authorizeProviderMutation: expect.any(Function),
       },
     );
@@ -418,9 +419,10 @@ describe("repairPublishingSetupForActor", () => {
       where: {
         id: "request-123",
         publishingSetupStatus: "REPAIRING",
-        updatedAt: expect.any(Date),
+        setupRepairToken: expect.any(String),
       },
       data: {
+        setupRepairToken: null, setupRepairStartedAt: null,
         publishingSetupStatus: "NEEDS_REPAIR",
         publishingSetupErrorSummary: "Previous safe summary.",
       },
@@ -522,9 +524,10 @@ describe("repairPublishingSetupForActor", () => {
       where: {
         id: "request-123",
         publishingSetupStatus: "REPAIRING",
-        updatedAt: expect.any(Date),
+        setupRepairToken: expect.any(String),
       },
       data: {
+        setupRepairToken: null, setupRepairStartedAt: null,
         publishingSetupStatus: "NEEDS_REPAIR",
         publishingSetupErrorSummary:
           "Publishing setup could not be completed. Share the support reference with the portal support team.",

@@ -18,7 +18,7 @@ export function RenameAppPanel({ appRequestId, appName }: { appRequestId: string
         <label htmlFor="app-display-name">CU Launch display name</label>
         <input id="app-display-name" name="appName" className="form-control" required maxLength={100}
           value={name} onChange={event => setName(event.target.value)} disabled={pending} />
-        <p><PendingSubmitButton idleLabel="Save name" pendingLabel="Saving…" statusText="Saving the CU Launch name." variant="secondary" size="sm" /></p>
+        <div><PendingSubmitButton idleLabel="Save name" pendingLabel="Saving…" statusText="Saving the CU Launch name." variant="secondary" size="sm" /></div>
       </form>
       {state.error ? <p role="alert">{state.error}</p> : state.savedName ? <p role="status">Name updated.</p> : null}
     </section>

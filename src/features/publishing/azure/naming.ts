@@ -1,5 +1,6 @@
 type PublishTargetNameInput = {
   requestId: string;
+  azureNameSuffix?: string | null;
   appName: string;
 };
 
@@ -18,6 +19,7 @@ type PublishTargetNames = {
 export type StablePublishIdentity = {
   id: string;
   infrastructureName: string;
+  azureNameSuffix?: string | null;
   azureWebAppName?: string | null;
   azureDatabaseName?: string | null;
   azureManagedIdentityName?: string | null;
@@ -35,7 +37,7 @@ export type PersistedAzureScope = {
 
 // Display labels must never participate in infrastructure fallback naming.
 export function resolvePublishTargetNames(app: StablePublishIdentity): PublishTargetNames {
-  const names = buildPublishTargetNames({ requestId: app.id, appName: app.infrastructureName });
+  const names = buildPublishTargetNames({ requestId: app.id, appName: app.infrastructureName, azureNameSuffix: app.azureNameSuffix });
   const webAppName = app.azureWebAppName ?? names.webAppName;
   const azureDefaultHostName = app.azureDefaultHostName ?? `${webAppName}.azurewebsites.net`;
   return {
@@ -128,9 +130,14 @@ function validateAzureTagValues(tags: PublishResourceTags) {
 export function buildPublishTargetNames({
   requestId,
   appName,
+  azureNameSuffix,
 }: PublishTargetNameInput): PublishTargetNames {
   const slug = toSlug(appName);
-  const shortRequestId = toSlug(requestId).replaceAll("-", "").slice(0, 8);
+  if (azureNameSuffix != null && !/^[a-f0-9]{14}$/.test(azureNameSuffix)) {
+    throw new Error("Invalid reserved Azure name suffix.");
+  }
+  // Only pre-migration records retain the original name derivation.
+  const shortRequestId = azureNameSuffix ?? toSlug(requestId).replaceAll("-", "").slice(0, 8);
   const baseName = `${slug}-${shortRequestId}`;
   const webAppName = buildNameWithSuffix({
     prefix: "app-",

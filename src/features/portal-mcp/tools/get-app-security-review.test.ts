@@ -56,6 +56,25 @@ function savedDeployment(results: Record<string, unknown>) {
 }
 
 describe("get_app_security_review", () => {
+  it.each([0, 1, 2])("counts actionable evidence with %i muted reminders", async n => {
+    const alerts = [alert, { ...alert, number: 3 }];
+    const { alertKey } = await import("@/features/security-review/finding-keys");
+    const reviewedFindings = alerts.slice(0, n).map(a => ({
+      repository: repositoryUrl, ownerId: app.userId, findingKey: alertKey(a),
+    }));
+    findApp.mockResolvedValue({ ...app, reviewedFindings, securityReview: savedDeployment({
+      dependency: { checkedAt, alerts },
+    }) } as never);
+    const { call } = fixture();
+    const result = await call({ appId: app.id });
+    expect(result.structuredContent).toMatchObject({
+      resolution: { state: n === 2 ? "REVIEWED" : "OPEN", verifiedAt: null },
+      findingCounts: { saved: 2, reviewed: n, actionable: 2 - n },
+      totalEntries: 2,
+    });
+    if (n === 2) expect(result.content[0].text).not.toMatch(/found security issues|have been addressed/i);
+  });
+
   it.each([false, true])("requires ownership before reading scan data (admin=%s)", async (isAdmin) => {
     findApp.mockResolvedValue(null);
     const { call, claimPortalRateLimit } = fixture(isAdmin);
@@ -256,17 +275,17 @@ describe("set_app_security_finding_reviewed", () => {
   function writer() {
     const registerTool = vi.fn();
     const claimPortalRateLimit = vi.fn();
-    const executeIdempotentMutation = vi.fn(async ({ claimRateLimit, execute }) => {
+    const executeIdempotentMutationWithMetadata = vi.fn(async ({ claimRateLimit, execute }) => {
       await claimRateLimit();
-      return execute();
+      return { value: await execute(), operation: { execution: "EXECUTED" } };
     });
     registerSetAppSecurityFindingReviewedTool({ registerTool } as unknown as PortalMcpServer, {
-      actor: { userId: app.userId, isAdmin: true }, claimPortalRateLimit, executeIdempotentMutation,
+      actor: { userId: app.userId, isAdmin: true }, claimPortalRateLimit, executeIdempotentMutationWithMetadata,
     } as unknown as PortalMcpToolContext);
     const [name, config, write] = registerTool.mock.calls[0];
     expect(name).toBe("set_app_security_finding_reviewed");
     expect(config.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
-    return { write, claimPortalRateLimit, executeIdempotentMutation };
+    return { write, claimPortalRateLimit, executeIdempotentMutationWithMetadata };
   }
 
   it("round trips a single review through the portal store and restores eligibility", async () => {
@@ -303,12 +322,12 @@ describe("set_app_security_finding_reviewed", () => {
   });
 
   it("denies non-owner admins before replay and rejects caller-supplied owner IDs", async () => {
-    const { write, executeIdempotentMutation } = writer();
+    const { write, executeIdempotentMutationWithMetadata } = writer();
     const input = { appId: app.id, findingId: "a".repeat(64), reviewed: true, idempotencyKey };
     findApp.mockResolvedValue(null);
     expect(await write({ ...input, ownerId: "other" })).toMatchObject({ structuredContent: { code: "INVALID_INPUT" } });
     expect(await write(input)).toMatchObject({ structuredContent: { code: "NOT_FOUND" } });
     expect(findApp).toHaveBeenCalledWith(expect.objectContaining({ where: { id: app.id, userId: app.userId } }));
-    expect(executeIdempotentMutation).not.toHaveBeenCalled();
+    expect(executeIdempotentMutationWithMetadata).not.toHaveBeenCalled();
   });
 });

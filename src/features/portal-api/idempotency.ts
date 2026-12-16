@@ -28,7 +28,7 @@ export interface PortalApiOperationStore {
   update(
     id: string,
     update: Pick<PortalApiOperationRecord, "state" | "safeResult" | "errorCode"> &
-      Partial<Pick<PortalApiOperationRecord, "appRequestId" | "publishAttemptId">>,
+      Partial<Pick<PortalApiOperationRecord, "appRequestId" | "publishAttemptId" | "expiresAt">>,
   ): Promise<PortalApiOperationRecord>;
 }
 
@@ -38,7 +38,12 @@ function toJsonInput(value: Prisma.JsonValue | null) {
 
 const defaultStore: PortalApiOperationStore = {
   async deleteExpired(now) {
-    await prisma.portalApiOperation.deleteMany({ where: { expiresAt: { lte: now } } });
+    await prisma.portalApiOperation.deleteMany({ where: {
+      expiresAt: { lte: now },
+      // A half-finished create or publish must remain discoverable even if the
+      // caller returns after the normal receipt retention period.
+      NOT: { state: "PENDING", operation: { in: ["create_app", "publish_app_to_azure", "retry_publish"] } },
+    } });
   },
   find(actorUserId, operation, idempotencyKey) {
     return prisma.portalApiOperation.findUnique({
@@ -99,11 +104,23 @@ function withMetadata<T>(value: T, record: PortalApiOperationRecord, execution: 
 async function resolveExisting<TResult>(
   record: PortalApiOperationRecord,
   inputDigest: string,
-  claimRateLimit: () => Promise<void>,
+  options: IdempotentMutationOptions<unknown, TResult>,
   rateLimitAlreadyClaimed = false,
 ): Promise<IdempotentMutationResult<TResult>> {
+  if (record.inputDigest === inputDigest && record.state === "PENDING" && options.reconcile) {
+    const result = await options.reconcile(record.id);
+    if (result) {
+      const completed = await saveReceipt(options, record.id, result);
+      return withMetadata(result, completed, "REPLAYED");
+    }
+  }
   if (record.inputDigest !== inputDigest || record.state === "PENDING") {
-    if (!rateLimitAlreadyClaimed) await claimRateLimit();
+    if (!rateLimitAlreadyClaimed) await options.claimRateLimit();
+    if (record.inputDigest === inputDigest) {
+      if (Date.now() - record.createdAt.getTime() > 5 * 60_000)
+        throw new PortalApiError("ACTION_REQUIRED", `Operation ${record.id} has no confirmed result. Check current status and contact support before starting another operation.`);
+      throw new PortalApiError("CONFLICT", "This operation is still in progress. Retry with the same UUID and choices.", 30);
+    }
     throw new PortalApiError("CONFLICT", "This operation is already being processed or has changed.");
   }
 
@@ -118,7 +135,9 @@ export type IdempotentMutationOptions<TInput, TResult> = {
   input: TInput;
   expiresInSeconds: number;
   claimRateLimit: () => Promise<void>;
-  execute: () => Promise<TResult>;
+  execute: (operationId: string) => Promise<TResult>;
+  // A lookup by the opaque operation ID only. Never call a provider mutation.
+  reconcile?: (operationId: string) => Promise<TResult | null>;
   resultReferences?: (result: TResult) => {
     appRequestId?: string;
     publishAttemptId?: string;
@@ -145,7 +164,7 @@ export async function executeIdempotentMutationWithMetadata<TInput, TResult>(opt
 
   const existing = await store.find(options.actorUserId, options.operation, options.idempotencyKey);
   if (existing) {
-    return resolveExisting<TResult>(existing, inputDigest, options.claimRateLimit);
+    return resolveExisting<TResult>(existing, inputDigest, options);
   }
 
   await options.claimRateLimit();
@@ -166,13 +185,20 @@ export async function executeIdempotentMutationWithMetadata<TInput, TResult>(opt
     if (!isUniqueViolation(error)) throw error;
     const racedRecord = await store.find(options.actorUserId, options.operation, options.idempotencyKey);
     if (!racedRecord) throw error;
-    return resolveExisting<TResult>(racedRecord, inputDigest, options.claimRateLimit, true);
+    return resolveExisting<TResult>(racedRecord, inputDigest, options, true);
   }
 
   let result: TResult;
   try {
-    result = await options.execute();
+    result = await options.execute(record.id);
   } catch (error) {
+    if (!(error instanceof PortalApiError) && options.reconcile) {
+      const recovered = await options.reconcile(record.id);
+      if (recovered) {
+        const completed = await saveReceipt(options, record.id, recovered);
+        return withMetadata(recovered, completed, "REPLAYED");
+      }
+    }
     const safeError = toSafePortalApiError(error);
     await store.update(record.id, {
       state: "FAILED",
@@ -184,12 +210,17 @@ export async function executeIdempotentMutationWithMetadata<TInput, TResult>(opt
       : new PortalApiError(safeError.code, safeError.message, safeError.retryAfterSeconds);
   }
 
-  const safeResult = stableJsonValue(result) as Prisma.JsonValue;
-  const completed = await store.update(record.id, {
+  const completed = await saveReceipt(options, record.id, result);
+  return withMetadata(result, completed, "EXECUTED");
+}
+
+async function saveReceipt<TResult>(options: IdempotentMutationOptions<unknown, TResult>, id: string, result: TResult) {
+  return (options.store ?? defaultStore).update(id, {
     state: "SUCCEEDED",
-    safeResult,
+    safeResult: stableJsonValue(result) as Prisma.JsonValue,
+    // Retain a late-recovered receipt for its normal replay window.
+    ...(options.reconcile ? { expiresAt: new Date(Date.now() + options.expiresInSeconds * 1000) } : {}),
     errorCode: null,
     ...options.resultReferences?.(result),
   });
-  return withMetadata(result, completed, "EXECUTED");
 }

@@ -12,6 +12,17 @@ describe("import diagnostics", () => {
     mocks.read.mockResolvedValue({ "index.html": "<h1>Hello</h1>" });
     mocks.client.mockReturnValue({ getBranchHead: mocks.head, readRepositoryTextFiles: mocks.read });
   });
+  it("reports interrupted local setup without requiring an import row or a provider lookup", async () => {
+    mocks.find.mockResolvedValue({ ...app, repositoryImport: null, sourceOfTruth: "IMPORTED_REPOSITORY",
+      submittedConfig: { localOnlySource: true }, repositoryStatus: "FAILED", updatedAt: new Date(),
+      publishErrorSummary: "GitHub setup finished but saving the import failed. Resume this upload." });
+    expect(await getAppImportStatus(actor, "app")).toMatchObject({
+      appId: "app", failurePhase: "record-import", needsAttention: true,
+      diagnostics: [expect.objectContaining({ code: "RESUME_LOCAL_SETUP" })],
+    });
+    expect(mocks.client).not.toHaveBeenCalled();
+  });
+
   it("denies before provider access", async () => {
     mocks.find.mockResolvedValue(null);
     await expect(getAppImportStatus(actor, "denied")).rejects.toMatchObject({ code: "NOT_FOUND" });

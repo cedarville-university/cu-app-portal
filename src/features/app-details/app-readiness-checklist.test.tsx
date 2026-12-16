@@ -17,10 +17,18 @@ describe("AppReadinessChecklist", () => {
     expect(
       screen.getByRole("heading", { name: "App readiness" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Your app is online.")).toBeInTheDocument();
+    expect(screen.getByText("The last publish succeeded. Check the app to confirm it is still online.")).toBeInTheDocument();
     expect(
-      screen.getByText("Cedarville sign-in is required."),
+      screen.getByText("Cedarville sign-in was requested. Test the app to confirm it requires sign-in."),
     ).toBeInTheDocument();
+  });
+
+  it("shows the last successful publication separately from a later failure", () => {
+    render(<AppReadinessChecklist repositoryReady publishingReady publishStatus="FAILED"
+      lastPublishedAt={new Date("2026-12-02T15:00:00Z")} audience="cedarville" />);
+    expect(screen.getByText(/last successful publish on 12\/2\/2026/i)).toBeInTheDocument();
+    expect(screen.getByText("The last publish did not complete.")).toBeInTheDocument();
+    expect(screen.queryByText(/your app is online/i)).not.toBeInTheDocument();
   });
 
   it("warns when the app was made openly public", () => {

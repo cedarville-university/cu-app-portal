@@ -1,3 +1,6 @@
+import { completePublish, PublishObservationSuperseded } from "./complete-publish";
+import { McpProbeFailure, type McpProbeEvidence } from "@/features/mcp-servers/verify-deployment";
+import { DispatchRejected } from "./dispatch";
 import { createKeyVaultClient } from "./azure/key-vault-client";
 import type { Prisma } from "@prisma/client";
 import { persistPublishProgress, PublishClaimLostError, type PublishWorkerClaim } from "./worker-lease";
@@ -49,11 +52,13 @@ export type DeployRepositoryOptions = {
   onSetupStep?: (step: PublishingSetupCheckKey) => void;
   onWorkflowDispatched?: () => void;
   onWorkflowRunIdentified?: (deployment: DeploymentRun) => Promise<void>;
-  onWorkflowDispatching?: () => Promise<void>;
+  attemptId?: string;
+  onWorkflowDispatching?: (checkoutRef?: string) => Promise<void>;
 };
 
 export type VerificationResult = {
   verifiedAt: Date;
+  mcpProbe?: McpProbeEvidence;
   warningSummary?: string;
 };
 
@@ -194,6 +199,7 @@ export async function runPublishAttempt(
     requestId: attempt.appRequestId,
   });
 
+  let completing = false;
   let deploymentDispatchMayHaveStarted = false;
   let currentSetupStep: PublishingSetupCheckKey = "azure_resource_access";
   const authorizeMutation = guardedAuthorization(authorizeProviderMutation);
@@ -220,7 +226,9 @@ export async function runPublishAttempt(
       primaryPublishUrl: publishTarget.primaryPublishUrl,
     });
 
-    await persist({}, publishTarget);
+    // A first secret save can provision a vault after the settings lock is released.
+    const { azureKeyVaultName, azureKeyVaultUri, ...target } = publishTarget;
+    await persist({}, { ...target, ...(azureKeyVaultName && azureKeyVaultUri ? { azureKeyVaultName, azureKeyVaultUri } : {}) });
     await persist({ stage: "DEPLOYING" }, { publishStatus: "DEPLOYING" });
 
     logPublishWorker("deployment started", {
@@ -236,14 +244,16 @@ export async function runPublishAttempt(
         onSetupStep: (step) => {
           currentSetupStep = step;
         },
-        onWorkflowDispatching: async () => {
-          await persist({ dispatchStartedAt: new Date() });
+        attemptId,
+        onWorkflowDispatching: async (dispatchCheckoutRef) => {
+          await persist({ dispatchStartedAt: new Date(), dispatchCheckoutRef });
           deploymentDispatchMayHaveStarted = true;
         },
         onWorkflowDispatched: () => {
           deploymentDispatchMayHaveStarted = true;
         },
         onWorkflowRunIdentified: async (deployment) => {
+          attempt.githubWorkflowRunId = deployment.githubWorkflowRunId;
           await persist({
             githubWorkflowRunId: deployment.githubWorkflowRunId,
             githubWorkflowRunUrl: deployment.githubWorkflowRunUrl,
@@ -268,6 +278,7 @@ export async function runPublishAttempt(
       githubWorkflowRunUrl: deployment.githubWorkflowRunUrl,
       deploymentStartedAt: new Date(),
     });
+    attempt.githubWorkflowRunId = deployment.githubWorkflowRunId;
     await persist({ stage: "VERIFYING" });
 
     logPublishWorker("verification started", {
@@ -286,16 +297,12 @@ export async function runPublishAttempt(
       verifiedAt: verification.verifiedAt,
     });
 
-    const completedAt = new Date();
-
-    await persist(
-      { status: "SUCCEEDED", stage: "COMPLETED", finishedAt: completedAt, verifiedAt: verification.verifiedAt },
-      {
-        publishStatus: "SUCCEEDED", publishUrl: deployment.publishUrl,
-        publishErrorSummary: null, publishWarningSummary: verification.warningSummary ?? null, publishingSetupStatus: "READY",
-        publishingSetupErrorSummary: null, lastPublishedAt: completedAt,
-      },
-    );
+    completing = true;
+    await completePublish({
+      attempt: { ...attempt, appRequest: { ...attempt.appRequest, ...publishTarget } },
+      claim: workerClaim, publishing: true,
+      outcome: { status: "SUCCEEDED", url: deployment.publishUrl, verification },
+    });
 
     logPublishWorker("succeeded", {
       publishAttemptId: attemptId,
@@ -309,16 +316,12 @@ export async function runPublishAttempt(
       publishAttemptId: attemptId,
       publishUrl: deployment.publishUrl,
     });
-    await safeNotifyAppEvent({
-      appRequestId: attempt.appRequestId,
-      eventKey: "PUBLISH_SUCCEEDED",
-    });
   } catch (error) {
-    if (error instanceof PublishClaimLostError) throw error;
+    if (completing || error instanceof PublishClaimLostError || error instanceof PublishObservationSuperseded) throw error;
     // A provider timeout can occur after GitHub accepted the dispatch. Keep the
     // durable attempt active so recovery can inspect its run rather than allow
     // another deployment to be dispatched immediately.
-    if (workerClaim && deploymentDispatchMayHaveStarted) throw error;
+    if (workerClaim && deploymentDispatchMayHaveStarted && !(error instanceof DispatchRejected)) throw error;
     const authorizationFailed = error instanceof PublishAuthorizationError;
     const setupFailure = deploymentDispatchMayHaveStarted || authorizationFailed
       ? null
@@ -326,34 +329,30 @@ export async function runPublishAttempt(
           step: currentSetupStep,
           error,
         });
-    const safeErrorSummary = authorizationFailed
+    const safeErrorSummary = error instanceof DispatchRejected
+      ? "GitHub rejected the deployment request. Check the workflow and permissions before retrying."
+      : authorizationFailed
       ? PUBLISH_AUTHORIZATION_FAILURE_SUMMARY
       : setupFailure
         ? `Publishing setup failed: ${setupFailure.summary}`
         : POST_DISPATCH_FAILURE_SUMMARY;
-    const appRequestFailureData = setupFailure
-      ? {
-          publishStatus: "FAILED" as const,
-          publishErrorSummary: safeErrorSummary,
-          publishingSetupStatus: setupFailure.setupStatus,
-          publishingSetupErrorSummary: setupFailure.summary,
-        }
-      : {
-          publishStatus: "FAILED" as const,
-          publishErrorSummary: safeErrorSummary,
-        };
-    const finishedAt = new Date();
-
     console.error("[publish-worker]", "failed", {
       publishAttemptId: attemptId,
       requestId: attempt.appRequestId,
       errorSummary: safeErrorSummary,
     });
 
-    await persist(
-      { status: "FAILED", stage: "FAILED", errorSummary: safeErrorSummary, finishedAt },
-      appRequestFailureData,
-    );
+    await completePublish({
+      attempt, claim: workerClaim, publishing: true,
+      outcome: {
+        status: "FAILED", reason: safeErrorSummary,
+        failedProbe: error instanceof McpProbeFailure ? error.evidence : undefined,
+        setup: setupFailure ? {
+          publishingSetupStatus: setupFailure.setupStatus,
+          publishingSetupErrorSummary: setupFailure.summary,
+        } : undefined,
+      },
+    });
 
     await recordAuditEvent("PUBLISH_FAILED", {
       actorUserId: attempt.actorUserId,
@@ -361,11 +360,6 @@ export async function runPublishAttempt(
       publishAttemptId: attemptId,
       error: safeErrorSummary,
     });
-    await safeNotifyAppEvent({
-      appRequestId: attempt.appRequestId,
-      eventKey: "PUBLISH_FAILED",
-    });
-
     if (setupFailure?.setupStatus === "NEEDS_REPAIR") {
       await safeNotifyAppEvent({
         appRequestId: attempt.appRequestId,

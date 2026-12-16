@@ -3,12 +3,17 @@ import type { VerificationResult } from "../run-publish-attempt";
 type VerifyOptions = {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
-  strictHealth?: boolean;
 };
+
+export class HealthEndpointFailure extends Error {
+  constructor(readonly healthStatus: number | undefined, readonly rootStatus: number | undefined) {
+    super(`The health endpoint /api/health failed. Status: ${healthStatus ?? "unreachable"}. Homepage / returned ${rootStatus ? "HTTP " + rootStatus : "no response"}.`);
+  }
+}
 
 export async function verifyPublishedUrl(
   publishUrl: string,
-  { fetchImpl = fetch, timeoutMs = 30_000, strictHealth = false }: VerifyOptions = {},
+  { fetchImpl = fetch, timeoutMs = 30_000 }: VerifyOptions = {},
 ): Promise<VerificationResult> {
   const healthUrl = new URL("/api/health", publishUrl).toString();
   const probe = (url: string) => fetchImpl(url, {
@@ -23,13 +28,7 @@ export async function verifyPublishedUrl(
     healthStatus = (await probe(healthUrl)).status;
     if (healthStatus === 200) return { verifiedAt: new Date() };
   } catch {
-    // Imported apps may serve their root even without a working health route.
-  }
-
-  // A refresh must not erase contradictory live health evidence with a cached
-  // homepage. Root-only fallback remains available for genuinely absent routes.
-  if (strictHealth && healthStatus !== 404 && healthStatus !== 410) {
-    throw new Error("The app did not pass its public health check.");
+    // Record homepage availability separately even if the endpoint times out.
   }
 
   let rootStatus: number | undefined;
@@ -39,19 +38,12 @@ export async function verifyPublishedUrl(
     // Preserve the health-check failure if neither endpoint can be verified.
   }
 
-  if (rootStatus === 200) {
-    const reason = healthStatus === 404 || healthStatus === 410
-      ? "is missing"
-      : healthStatus === undefined
-        ? "could not be reached"
-        : `returned HTTP ${healthStatus}`;
+  if (rootStatus === 200 && (healthStatus === 404 || healthStatus === 410)) {
     return {
       verifiedAt: new Date(),
-      warningSummary: `Published with a warning: the health check path /api/health ${reason}. The root path / returned HTTP 200.`,
+      warningSummary: "Published with a warning: the health check path /api/health is missing. The root path / returned HTTP 200.",
     };
   }
 
-  throw new Error(
-    `Published URL ${publishUrl} health endpoint did not return a healthy response. Status: ${healthStatus ?? "unreachable"}. Root path status: ${rootStatus ?? "unreachable"}.`,
-  );
+  throw new HealthEndpointFailure(healthStatus, rootStatus);
 }

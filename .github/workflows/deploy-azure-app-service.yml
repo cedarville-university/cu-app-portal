@@ -12,7 +12,86 @@ env:
   DEPLOY_PACKAGE_PATH: release
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: portal_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d portal_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/portal_ci
+      PORTAL_ACCESS_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/portal_access_test
+      DIRECTORY_LOOKUP_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/directory_lookup_test
+      CU_LAUNCH_HEALTH_REPAIR_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/cu_launch_health_repair_test?schema=health_repair_regression
+      CU_LAUNCH_PORTAL_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/cu_launch_probe_test?schema=portal_p1_test
+      CU_LAUNCH_PROBE_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/cu_launch_probe_test
+      MCP_TEST_DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/portal_ci
+      MCP_ENROLLMENT_TEST_DATABASE_URL: postgresql://enrollment:enrollment@127.0.0.1:5432/portal_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install generated sign-in starter requirements
+        run: |
+          node --import tsx -e '
+            require("./src/features/generation/python-fastapi-source.ts")
+              .buildPythonFastApiGeneratedFiles({ templateSlug: "python-fastapi", appName: "Fixture",
+                description: "CI", hostingTarget: "Azure App Service", databaseProvider: "none", entraLogin: true })
+              .then(files => process.stdout.write(files["requirements.txt"]))
+          ' > "$RUNNER_TEMP/starter.txt"
+          python -m venv "$RUNNER_TEMP/starter"
+          "$RUNNER_TEMP/starter/bin/python" -m pip install -r "$RUNNER_TEMP/starter.txt"
+      - run: npm run prisma:generate
+      - name: Migrate disposable databases and restrict the enrollment login
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for db in portal_access_test directory_lookup_test cu_launch_health_repair_test cu_launch_probe_test; do
+            docker exec "$POSTGRES_CONTAINER" createdb -U fixture "$db"
+          done
+          for url in "$DATABASE_URL" "$PORTAL_ACCESS_TEST_DATABASE_URL" "$DIRECTORY_LOOKUP_TEST_DATABASE_URL" \
+                     "$CU_LAUNCH_HEALTH_REPAIR_TEST_DATABASE_URL" "$CU_LAUNCH_PORTAL_TEST_DATABASE_URL"; do
+            DATABASE_URL="$url" npm run prisma:migrate:deploy
+          done
+          docker exec -i "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U fixture -d portal_ci < workers/mcp-enrollment/grants.sql
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U fixture -d portal_ci \
+            -c "CREATE ROLE enrollment LOGIN PASSWORD 'enrollment' IN ROLE cu_mcp_enrollment"
+      - name: Run unit and integration tests
+        env:
+          STARTER_PYTHON: ${{ runner.temp }}/starter/bin/python
+        run: npm test
+      - name: Run Chromium smoke tests
+        env:
+          AZURE_PUBLISH_MCP_SELF_SERVICE: "true"
+        run: |
+          touch .env
+          npm run prisma:seed
+          npx playwright install --with-deps chromium
+          npm run test:e2e -- --workers=1
+          npm run test:e2e -- --config playwright.access.config.ts
+
   deploy:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -21,6 +100,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Setup Node.js

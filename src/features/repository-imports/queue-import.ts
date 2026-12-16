@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { upsertImportedTemplate } from "./template";
 import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import type { GitHubRepoVisibility } from "@/features/repositories/config";
 import { recordAuditEvent } from "@/lib/audit";
@@ -86,8 +86,10 @@ export async function queueExternalRepositoryImport(
         deploymentTarget: "Azure App Service",
         sourceOfTruth: "IMPORTED_REPOSITORY",
         repositoryProvider: "GITHUB",
-        repositoryOwner: input.targetOwner,
-        repositoryName: input.targetName,
+        // The planned target may belong to a different app. Bind only after
+        // GitHub has created it or verified the marker for this exact request.
+        repositoryOwner: null,
+        repositoryName: null,
         repositoryUrl: null,
         repositoryDefaultBranch: null,
         repositoryVisibility: input.targetVisibility,
@@ -230,30 +232,4 @@ export async function finalizeRepositoryImportEnqueueFailure(
   }
 
   return failed;
-}
-
-async function upsertImportedTemplate(tx: Prisma.TransactionClient) {
-  return tx.template.upsert({
-    where: { slug: "imported-web-app" },
-    update: {
-      slug: "imported-web-app",
-      name: "Imported Web App",
-      description:
-        "Existing GitHub app prepared for Azure App Service publishing.",
-      version: "1.0.0",
-      status: "ACTIVE",
-      inputSchema: {},
-      hostingOptions: ["Azure App Service"],
-    },
-    create: {
-      slug: "imported-web-app",
-      name: "Imported Web App",
-      description:
-        "Existing GitHub app prepared for Azure App Service publishing.",
-      version: "1.0.0",
-      status: "ACTIVE",
-      inputSchema: {},
-      hostingOptions: ["Azure App Service"],
-    },
-  });
 }

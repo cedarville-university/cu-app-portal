@@ -1,5 +1,6 @@
 """Read regular source blobs from an immutable Git commit. Never check out or run an app."""
 import base64
+import hashlib
 import json
 import os
 import re
@@ -33,6 +34,34 @@ def run_semgrep(args, *, cwd, env, timeout):
             proc.communicate()
             raise
         return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+
+
+def summarized_matches(matches, source, batch):
+    """Use matched bytes even when OSS Semgrep redacts its fingerprint."""
+    seen = {}
+    blobs = {}
+    for match in matches:
+        path = str(Path(match["path"]))
+        if path not in batch:
+            continue
+        if path not in blobs:
+            blobs[path] = (source / path).read_bytes()
+        blob = blobs[path]
+        start = match["start"].get("offset")
+        end = match.get("end", {}).get("offset")
+        line = match["start"]["line"]
+        if isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(blob):
+            code = blob[start:end]
+        else:
+            code = blob.splitlines()[line - 1].strip()
+        # Duplicate matches in the same file need separate decisions.
+        identity = (path, match["check_id"], match["extra"]["severity"],
+                    match["extra"].get("fingerprint"), hashlib.sha256(code).hexdigest())
+        index = seen.get(identity, 0)
+        seen[identity] = index + 1
+        digest = hashlib.sha256(json.dumps([identity, index]).encode()).hexdigest()
+        yield {"file": path, "rule": match["check_id"], "severity": match["extra"]["severity"],
+               "line": line, "fingerprint": digest}
 
 
 def scan_tree(repo, sha, root, rules, executable):
@@ -159,9 +188,7 @@ def scan_tree(repo, sha, root, rules, executable):
             result["skippedFiles"] += len(missing)
             result["scanErrors"] += len(errors)
             all_scanned.update(scanned)
-            result["findings"].extend({
-                "file": str(Path(f["path"])), "rule": f["check_id"], "severity": f["extra"]["severity"], "line": f["start"]["line"]
-            } for f in data["results"] if str(Path(f["path"])) in batch)
+            result["findings"].extend(summarized_matches(data["results"], source, batch))
         result["scannedFiles"] = len(all_scanned)
         if coverage_warnings:
             result["complete"] = False

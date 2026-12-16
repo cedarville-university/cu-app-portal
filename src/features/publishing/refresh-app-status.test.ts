@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
+vi.mock("@/features/notifications/safe-notify", () => ({ safeNotifyAppEvent: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
 import { PortalApiError } from "@/features/portal-api/errors";
@@ -6,7 +8,8 @@ import { refreshAppStatusForActor, type RefreshStatusDependencies } from "./refr
 
 vi.mock("@/lib/db", () => ({ prisma: {
   $transaction: vi.fn(), appRequest: { updateMany: vi.fn() },
-  publishAttempt: { findFirst: vi.fn(), updateMany: vi.fn() },
+  publishAttempt: { findFirst: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
+  appMcpConfiguration: { updateMany: vi.fn() },
 } }));
 
 const time = new Date("2026-12-01T12:00:00Z");
@@ -63,6 +66,24 @@ describe("scoped publish refresh", () => {
       where: expect.objectContaining({ id: "app", updatedAt: record.updatedAt, azureWebAppName: "app" }),
       data: expect.objectContaining({ publishStatus: "SUCCEEDED" }),
     }));
+  });
+
+  it("links a passed MCP probe to the separate observed replacement run", async () => {
+    const { deps } = fixture({ publishStatus: "FAILED", template: { slug: "mcp-server" }, publishAttempts: [{ ...original, status: "FAILED" }] });
+    vi.mocked(deps.workflow).mockResolvedValue({ ...run, id: "456", replacementRun: { id: "456", url: "https://github.com/org/app/actions/runs/456", startedAt: time } });
+    vi.mocked(deps.health).mockResolvedValue({ verifiedAt: time,
+      mcpProbe: { endpointUrl: "https://app.azurewebsites.net/api/mcp", tenantId: "tenant", checkedAt: time } });
+    vi.mocked(prisma.publishAttempt.create).mockResolvedValue({ id: "new" } as never);
+    vi.mocked(prisma.appMcpConfiguration.updateMany).mockResolvedValue({ count: 1 });
+    expect(await refreshAppStatusForActor(input, deps)).toMatchObject({ outcome: "RECONCILED", attemptId: "new" });
+    expect(prisma.publishAttempt.updateMany).not.toHaveBeenCalled();
+    expect(prisma.appMcpConfiguration.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: {
+      probeStatus: "PASSED", probeAttemptId: "new", probeCheckedAt: time, probeCommitSha: null,
+    } }));
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      lastPublishedAt: time, healthStatus: "HEALTHY", publishingSetupStatus: "READY",
+    }) }));
+    expect(safeNotifyAppEvent).toHaveBeenCalledOnce();
   });
 
   it("can synchronize a terminal attempt immediately without the background recovery delay", async () => {

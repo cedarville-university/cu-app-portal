@@ -5,15 +5,20 @@ import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { revokeManagedRepositoryAccess } from "@/features/repositories/access";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
-import { removeAppCollaborator } from "./remove-collaborator";
+import { removeAppCollaborator, retryGitHubRemoval } from "./remove-collaborator";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    appRequest: { findUnique: vi.fn() },
+    $transaction: (callback: (tx: unknown) => unknown) => callback(prisma),
+    appRequest: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn() },
+    auditLog: { findFirst: vi.fn() },
     appAccess: { deleteMany: vi.fn() },
     user: { findUnique: vi.fn() },
     repositoryAccessGrant: {
       findMany: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+      create: vi.fn(),
+      updateMany: vi.fn(),
       update: vi.fn(),
     },
   },
@@ -29,6 +34,7 @@ vi.mock("@/features/notifications/safe-notify", () => ({
 
 vi.mock("@/features/repositories/access", () => ({
   revokeManagedRepositoryAccess: vi.fn(),
+  parseRepositoryAccessActorUsername: vi.fn(() => "casey-dev"),
 }));
 
 const appRequestId = "app-1";
@@ -42,6 +48,7 @@ function mockApp(overrides: Record<string, unknown> = {}) {
     id: appRequestId,
     userId: ownerUserId,
     supportReference,
+    repositoryAccessNote: "GitHub access is ready for @casey-dev.",
     repositoryStatus: "READY",
     repositoryOwner: "cedarville-it",
     repositoryName: "campus-dashboard",
@@ -56,6 +63,12 @@ describe("removeAppCollaborator", () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       githubUsername: "casey-dev",
     } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
+    vi.mocked(prisma.appRequest.findUniqueOrThrow).mockResolvedValue({
+      userId: ownerUserId, repositoryStatus: "READY", repositoryOwner: "cedarville-it", repositoryName: "campus-dashboard",
+    } as never);
+    vi.mocked(prisma.repositoryAccessGrant.findUniqueOrThrow).mockResolvedValue({ githubUsername: "casey-dev", actorUserId: targetUserId } as never);
+    vi.mocked(prisma.repositoryAccessGrant.create).mockResolvedValue({ id: "grant-1" } as never);
+    vi.mocked(prisma.repositoryAccessGrant.updateMany).mockResolvedValue({ count: 1 });
     vi.mocked(prisma.repositoryAccessGrant.findMany).mockResolvedValue([]);
     vi.mocked(prisma.repositoryAccessGrant.update).mockResolvedValue({} as never);
     vi.mocked(revokeManagedRepositoryAccess).mockResolvedValue(undefined);
@@ -151,17 +164,25 @@ describe("removeAppCollaborator", () => {
     ).resolves.toEqual({
       removed: true,
       github: "failed",
-      githubError: "GitHub unavailable",
     });
 
     expect(recordAuditEvent).toHaveBeenCalledWith(
       "APP_COLLABORATOR_REMOVED",
       expect.objectContaining({
         github: "failed",
-        githubError: "GitHub unavailable",
-      }),
+        }),
     );
-    expect(safeNotifyAppEvent).toHaveBeenCalled();
+    expect(prisma.repositoryAccessGrant.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ githubUsername: "casey-dev", revocationRequestedAt: expect.any(Date) }),
+    }));
+    expect(prisma.repositoryAccessGrant.update).not.toHaveBeenCalled();
+    vi.mocked(revokeManagedRepositoryAccess).mockResolvedValue(undefined);
+    expect(await retryGitHubRemoval(appRequestId, "grant-1", actorUserId)).toBe("revoked");
+    expect(prisma.repositoryAccessGrant.update).toHaveBeenCalledWith({
+      where: { id: "grant-1" }, data: { revokedAt: expect.any(Date), revocationRequestedAt: null },
+    });
+    expect(prisma.appAccess.deleteMany).toHaveBeenCalledOnce();
+    expect(safeNotifyAppEvent).toHaveBeenCalledOnce();
     consoleErrorSpy.mockRestore();
   });
 
@@ -170,6 +191,9 @@ describe("removeAppCollaborator", () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       githubUsername: "current-name",
     } as Awaited<ReturnType<typeof prisma.user.findUnique>>);
+    vi.mocked(prisma.repositoryAccessGrant.findUniqueOrThrow)
+      .mockResolvedValueOnce({ githubUsername: "first-name", actorUserId: targetUserId } as never)
+      .mockResolvedValueOnce({ githubUsername: "second-name", actorUserId: targetUserId } as never);
     vi.mocked(prisma.repositoryAccessGrant.findMany).mockResolvedValue([
       { id: "grant-1", githubUsername: "first-name" },
       { id: "grant-2", githubUsername: "second-name" },
@@ -183,9 +207,8 @@ describe("removeAppCollaborator", () => {
       where: {
         appRequestId,
         actorUserId: targetUserId,
-        revokedAt: null,
       },
-      select: { id: true, githubUsername: true },
+      select: { id: true, revokedAt: true },
     });
     expect(revokeManagedRepositoryAccess).toHaveBeenCalledTimes(2);
     expect(revokeManagedRepositoryAccess).toHaveBeenNthCalledWith(1, {
@@ -199,6 +222,19 @@ describe("removeAppCollaborator", () => {
       githubUsername: "second-name",
     });
     expect(prisma.repositoryAccessGrant.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("never retries a completed removal against a new grant or current portal membership", async () => {
+    vi.mocked(prisma.repositoryAccessGrant.updateMany).mockResolvedValueOnce({ count: 0 });
+    expect(await retryGitHubRemoval(appRequestId, "grant-1", actorUserId)).toBe("skipped");
+    expect(prisma.appAccess.deleteMany).not.toHaveBeenCalled();
+    expect(revokeManagedRepositoryAccess).not.toHaveBeenCalled();
+  });
+
+  it("does not revoke the current username without a recorded binding", async () => {
+    mockApp({ repositoryAccessNote: null });
+    expect(await removeAppCollaborator({ appRequestId, targetUserId, actorUserId })).toMatchObject({ github: "skipped" });
+    expect(revokeManagedRepositoryAccess).not.toHaveBeenCalled();
   });
 
   it("throws when the app does not exist", async () => {

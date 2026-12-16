@@ -1,3 +1,4 @@
+import { dependabotVerified } from "@/features/repositories/dependabot-checks";
 import type { Metadata } from "next";
 import Link from "next/link";
 import React from "react";
@@ -102,6 +103,7 @@ export default async function AdminAppsPage({
       launchAlias: { select: { alias: true } },
       generationStatus: true,
       repositoryStatus: true,
+      dependabotChecks: true,
       publishStatus: true,
       createdAt: true,
       user: {
@@ -186,6 +188,9 @@ export default async function AdminAppsPage({
                         label="Repository"
                         status={request.repositoryStatus}
                       />
+                      {request.repositoryStatus === "READY" && !dependabotVerified(request.dependabotChecks) && (
+                        <Link className="meta-link" href={`/admin/apps/${request.id}`}>Check Dependabot settings</Link>
+                      )}
                       <StatusBadge
                         label="Published"
                         status={request.publishStatus}

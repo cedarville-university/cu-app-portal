@@ -162,6 +162,7 @@ function createDeps({
   }),
 } = {}) {
   const arm = {
+    assertOwnedWebApp: vi.fn(),
     appServicePlanId: vi.fn().mockReturnValue("/plans/asp-cu-apps-published"),
     keyVaultId: vi.fn(
       (resourceGroup: string, name: string) =>
@@ -173,6 +174,7 @@ function createDeps({
       },
       identity: { principalId: "webapp-principal" },
     }),
+    getAppSettings: vi.fn().mockResolvedValue({ exists: true, settings: {} }),
     putAppSettings: vi.fn().mockResolvedValue(undefined),
     putPostgresDatabase: vi.fn().mockResolvedValue(undefined),
     putKeyVault: vi.fn().mockResolvedValue({
@@ -214,7 +216,7 @@ function createDeps({
       useImmutableSubject: false,
     }),
     setActionsSecret: vi.fn().mockResolvedValue(undefined),
-    dispatchWorkflow: vi.fn().mockResolvedValue(undefined),
+    dispatchWorkflow: vi.fn().mockResolvedValue({ id: "123", url: "https://github.com/org/repo/actions/runs/123" }),
     getLatestWorkflowRun,
     getWorkflowRun,
   };
@@ -231,6 +233,7 @@ function createDeps({
   return {
     deps: {
       config,
+      withEnvironmentLock: async <T>(_id: string, fn: (db: never) => Promise<T>) => fn(prisma as never),
       prisma: prisma as unknown as Parameters<typeof createAzurePublishRuntime>[0]["prisma"],
       arm,
       graph,
@@ -344,8 +347,14 @@ describe("createAzurePublishRuntime", () => {
   });
   it("pins the initial deployment checkout to the reviewed commit", async () => {
     const { deps, github } = firstPublishDeps();
-    await createAzurePublishRuntime({ ...deps, assertImportedLoginReviewForFirstPublish: vi.fn().mockResolvedValue(reviewedSha) }).deployRepository(readyAppRequest.id);
-    expect(github.dispatchWorkflow).toHaveBeenCalledWith(expect.objectContaining({ inputs: { cu_launch_commit_sha: reviewedSha } }));
+    const onWorkflowDispatching = vi.fn();
+    await createAzurePublishRuntime({ ...deps, assertImportedLoginReviewForFirstPublish: vi.fn().mockResolvedValue(reviewedSha) })
+      .deployRepository(readyAppRequest.id, { attemptId: "operation", onWorkflowDispatching });
+    expect(github.dispatchWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+      inputs: { cu_launch_commit_sha: reviewedSha, cu_launch_attempt_id: "operation" },
+    }));
+    expect(onWorkflowDispatching).toHaveBeenCalledWith(reviewedSha);
+    expect(onWorkflowDispatching.mock.invocationCallOrder[0]).toBeLessThan(github.dispatchWorkflow.mock.invocationCallOrder[0]);
   });
   it("activates imported push deployment only after verification and rechecks the saved mode", async () => {
     const { deps, github } = firstPublishDeps();
@@ -602,6 +611,7 @@ describe("createAzurePublishRuntime", () => {
         "https://app-campus-dashboard-clx9abc1.azurewebsites.net/api/auth/callback/microsoft-entra-id",
     });
     expect(arm.ensureFederatedIdentityCredential).toHaveBeenCalledWith({
+      appRequestId: readyAppRequest.id,
       resourceGroup: "rg-cu-apps-published",
       identityName: "id-campus-dashboard-clx9abc1",
       name: "github-campus-dashboard-clx9abc1",
@@ -912,21 +922,29 @@ describe("createAzurePublishRuntime", () => {
     });
     expect(saved).toEqual([{ publishUrl: "https://app-campus-dashboard-clx9abc1.azurewebsites.net", githubWorkflowRunId: "44813226748", githubWorkflowRunUrl: "https://github.com/org/app/actions/runs/44813226748" }]);
     expect(deployment.githubWorkflowRunId).toBe("44813226748");
-    expect(github.getLatestWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(github.getLatestWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it("allows delayed run-list visibility for legacy dispatch responses without dispatching again", async () => {
-    const old = { id: "old", url: "https://github.com/org/app/actions/runs/old" };
-    const newer = { id: "new", url: "https://github.com/org/app/actions/runs/new" };
-    const getLatestWorkflowRun = vi.fn().mockResolvedValueOnce(old);
-    for (let i = 0; i < 8; i += 1) getLatestWorkflowRun.mockResolvedValueOnce(old);
-    getLatestWorkflowRun.mockResolvedValue(newer);
+  it("matches delayed dispatches by attempt ID without redispatching", async () => {
+    const getLatestWorkflowRun = vi.fn().mockRejectedValueOnce(emptyWorkflowRunsError())
+      .mockResolvedValue({ id: "456", url: "https://github.com/org/app/actions/runs/456" });
     const { deps, github } = createDeps({ getLatestWorkflowRun });
+    github.dispatchWorkflow.mockResolvedValue(undefined);
+    github.readRepositoryTextFiles.mockResolvedValue({
+      ".github/workflows/deploy-azure-app-service.yml": [
+        "run-name: CU Launch ${{ inputs.cu_launch_attempt_id || github.sha }}",
+        "on:", "  workflow_dispatch:", "    inputs:", "      cu_launch_attempt_id:", "        type: string",
+      ].join("\n"),
+    });
     const sleep = vi.fn().mockResolvedValue(undefined);
-    const deployment = await createAzurePublishRuntime({ ...deps, sleep }).deployRepository(readyAppRequest.id);
-    expect(deployment.githubWorkflowRunId).toBe("new");
+    const onWorkflowDispatching = vi.fn();
+    const deployment = await createAzurePublishRuntime({ ...deps, sleep }).deployRepository(readyAppRequest.id, { attemptId: "operation", onWorkflowDispatching });
+    expect(onWorkflowDispatching).toHaveBeenCalledWith("github.sha");
+    expect(deployment.githubWorkflowRunId).toBe("456");
+    expect(github.dispatchWorkflow).toHaveBeenCalledWith(expect.objectContaining({ inputs: { cu_launch_attempt_id: "operation" } }));
     expect(github.dispatchWorkflow).toHaveBeenCalledTimes(1);
-    expect(sleep).toHaveBeenCalledTimes(8);
+    expect(getLatestWorkflowRun).toHaveBeenCalledWith(expect.objectContaining({ attemptId: "operation" }));
+    expect(sleep).toHaveBeenCalledTimes(1);
   });
 
   it("stops if saving the dispatched identity fails instead of waiting for completion", async () => {
@@ -939,72 +957,19 @@ describe("createAzurePublishRuntime", () => {
     expect(github.dispatchWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  it("waits for a workflow run created after dispatch", async () => {
-    const sleep = vi.fn().mockResolvedValue(undefined);
-    const getLatestWorkflowRun = vi
-      .fn()
-      .mockResolvedValueOnce({
-        id: "old",
-        url: "https://github.com/org/repo/actions/runs/old",
-      })
-      .mockResolvedValueOnce({
-        id: "old",
-        url: "https://github.com/org/repo/actions/runs/old",
-      })
-      .mockResolvedValueOnce({
-        id: "new",
-        url: "https://github.com/org/repo/actions/runs/new",
-      });
-    const { deps, github } = createDeps({ getLatestWorkflowRun });
-    const runtime = createAzurePublishRuntime({
-      ...deps,
-      workflowRunPollIntervalMs: 0,
-      sleep,
-    });
-
-    const run = await runtime.deployRepository("clx9abc123zzzzzzzzzz");
-
-    expect(github.dispatchWorkflow).toHaveBeenCalledWith({
-      owner: "cedarville-it",
-      name: "campus-dashboard",
-      workflowFileName: "deploy-azure-app-service.yml",
-      ref: "main",
-    });
-    expect(github.getLatestWorkflowRun).toHaveBeenCalledTimes(3);
-    expect(sleep).toHaveBeenCalledTimes(1);
-    expect(run).toEqual({
-      publishUrl: "https://app-campus-dashboard-clx9abc1.azurewebsites.net",
-      githubWorkflowRunId: "new",
-      githubWorkflowRunUrl: "https://github.com/org/repo/actions/runs/new",
-    });
-  });
-
-  it("invokes the workflow dispatched hook after dispatch succeeds", async () => {
+  it("never associates a racing push with an uncorrelated legacy dispatch", async () => {
+    const { deps, github } = createDeps({ getLatestWorkflowRun: vi.fn().mockResolvedValue({ id: "push" }) });
+    github.dispatchWorkflow.mockResolvedValue(undefined);
     const onWorkflowDispatched = vi.fn();
-    const getLatestWorkflowRun = vi
-      .fn()
-      .mockResolvedValueOnce({
-        id: "old",
-        url: "https://github.com/org/repo/actions/runs/old",
-      })
-      .mockResolvedValueOnce({
-        id: "new",
-        url: "https://github.com/org/repo/actions/runs/new",
-      });
-    const { deps, github } = createDeps({ getLatestWorkflowRun });
-    const runtime = createAzurePublishRuntime(deps);
-
-    await runtime.deployRepository("clx9abc123zzzzzzzzzz", {
-      onWorkflowDispatched,
-    });
-
+    const onWorkflowRunIdentified = vi.fn();
+    await expect(createAzurePublishRuntime(deps).deployRepository(readyAppRequest.id, {
+      attemptId: "attempt", onWorkflowDispatched, onWorkflowRunIdentified,
+    })).rejects.toThrow(/without a run ID/);
+    expect(github.dispatchWorkflow).toHaveBeenCalledTimes(1);
     expect(onWorkflowDispatched).toHaveBeenCalledOnce();
-    expect(github.dispatchWorkflow.mock.invocationCallOrder[0]).toBeLessThan(
-      onWorkflowDispatched.mock.invocationCallOrder[0],
-    );
-    expect(onWorkflowDispatched.mock.invocationCallOrder[0]).toBeLessThan(
-      getLatestWorkflowRun.mock.invocationCallOrder[1],
-    );
+    expect(github.dispatchWorkflow.mock.invocationCallOrder[0]).toBeLessThan(onWorkflowDispatched.mock.invocationCallOrder[0]);
+    expect(github.getLatestWorkflowRun).not.toHaveBeenCalled();
+    expect(onWorkflowRunIdentified).not.toHaveBeenCalled();
   });
 
   it("reports setup-sensitive deploy steps before dispatch", async () => {
@@ -1066,34 +1031,6 @@ describe("createAzurePublishRuntime", () => {
 
     expect(github.setActionsSecret).not.toHaveBeenCalled();
     expect(github.dispatchWorkflow).not.toHaveBeenCalled();
-  });
-
-  it("waits when a dispatched workflow run is not visible yet", async () => {
-    const sleep = vi.fn().mockResolvedValue(undefined);
-    const getLatestWorkflowRun = vi
-      .fn()
-      .mockRejectedValueOnce(emptyWorkflowRunsError())
-      .mockRejectedValueOnce(emptyWorkflowRunsError())
-      .mockResolvedValueOnce({
-        id: "new",
-        url: "https://github.com/org/repo/actions/runs/new",
-      });
-    const { deps } = createDeps({ getLatestWorkflowRun });
-    const runtime = createAzurePublishRuntime({
-      ...deps,
-      workflowRunPollIntervalMs: 0,
-      sleep,
-    });
-
-    const run = await runtime.deployRepository("clx9abc123zzzzzzzzzz");
-
-    expect(getLatestWorkflowRun).toHaveBeenCalledTimes(3);
-    expect(sleep).toHaveBeenCalledTimes(1);
-    expect(run).toEqual({
-      publishUrl: "https://app-campus-dashboard-clx9abc1.azurewebsites.net",
-      githubWorkflowRunId: "new",
-      githubWorkflowRunUrl: "https://github.com/org/repo/actions/runs/new",
-    });
   });
 
   it("waits for workflow completion before verifying the published URL", async () => {

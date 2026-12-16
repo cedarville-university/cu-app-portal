@@ -28,7 +28,7 @@ export async function setPublicListingAction(
   }
 
   await prisma.appRequest.update({
-    where: { id: appRequestId },
+    where: { id: appRequestId, ...(isPubliclyListed && { publishStatus: { not: "DELETED" as const } }) },
     data: { isPubliclyListed },
   });
 

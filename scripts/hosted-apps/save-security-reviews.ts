@@ -1,3 +1,4 @@
+import { trackOccurrences } from "../../src/features/security-review/nightly";
 import { PrismaClient } from "@prisma/client";
 import { hasScanResults, reviewResults } from "../../src/features/security-review/results";
 import type { reviewPilot } from "./review";
@@ -27,6 +28,14 @@ export async function saveSecurityReviews(report: ReturnType<typeof inventory>, 
           (c.outcome !== "not-applicable" && c.evidenceRefs.length && c.checkedAt && c.revision === app.revision)),
       });
       if (!hasScanResults(results)) continue;
+      if (results.source?.findings.length) {
+        const existing = await prisma.appSecurityReview.findUnique({
+          where: { appRequestId: app.requestId, repositoryUrl: repository },
+          select: { results: true },
+        });
+        const parsed = reviewResults.safeParse(existing?.results);
+        results.source = trackOccurrences(results.source, parsed.success ? parsed.data.source : null);
+      }
       const dates = [results.dependency?.checkedAt, results.source?.checkedAt,
         ...results.checks.filter(c => c.outcome !== "coverage-gap").map(c => c.checkedAt)].filter((d): d is string => !!d);
       const checkedAt = new Date(Math.max(...dates.map(Date.parse)));

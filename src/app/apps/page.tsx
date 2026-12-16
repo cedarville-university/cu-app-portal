@@ -1,3 +1,4 @@
+import { publishedUrl } from "@/features/app-requests/published-url";
 import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
@@ -6,7 +7,7 @@ import { LaunchRocketIcon } from "@/components/launch-rocket-icon";
 import { appListWhereForUser } from "@/features/app-requests/access";
 import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
 import { getEffectivePublishingSetupStatus } from "@/features/publishing/setup/status";
-import { getLaunchShareUrl } from "@/features/launch-links/links";
+import { getLaunchShareUrl, getLaunchTarget } from "@/features/launch-links/links";
 import { AppShortUrl } from "@/features/launch-links/short-url";
 import { prisma } from "@/lib/db";
 
@@ -21,6 +22,7 @@ function appInitials(appName: string) {
 }
 
 function appStatus(publishStatus: string, publishingSetupStatus: string) {
+  if (publishStatus === "DELETED") return { label: "Deployment removed", variant: "setup" } as const;
   if (publishStatus === "SUCCEEDED") {
     return { label: "Live", variant: "live" } as const;
   }
@@ -69,7 +71,12 @@ function ExternalLinkIcon() {
 
 export const metadata: Metadata = { title: "My Apps" };
 
-export default async function MyAppsPage() {
+export default async function MyAppsPage({ searchParams }: {
+  searchParams?: Promise<{ page?: string }>;
+} = {}) {
+  const rawPage = (await searchParams)?.page;
+  const page = rawPage && /^[1-9]\d{0,5}$/.test(rawPage) ? Number(rawPage) : 1;
+  const pageSize = 50;
   const userId = await getCurrentUserIdOrNull();
 
   if (!userId) {
@@ -78,8 +85,14 @@ export default async function MyAppsPage() {
 
   const appRequests = await prisma.appRequest.findMany({
     where: appListWhereForUser(userId),
-    orderBy: { createdAt: "desc" },
-    include: { launchAlias: { select: { alias: true } } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    skip: (page - 1) * pageSize, take: pageSize + 1,
+    select: {
+      id: true, userId: true, appName: true, repositoryUrl: true, publishStatus: true, publishingSetupStatus: true, updatedAt: true,
+      publishUrl: true, primaryPublishUrl: true, publishWarningSummary: true,
+      lastPublishedAt: true, publishedAt: true, azureWebAppName: true, azureDefaultHostName: true,
+      template: { select: { slug: true } }, launchAlias: { select: { alias: true } },
+    },
   });
 
   return (
@@ -95,7 +108,7 @@ export default async function MyAppsPage() {
         </Link>
       </div>
 
-      {appRequests.length === 0 ? (
+      {appRequests.length === 0 && page > 1 ? <p>No more apps on this page.</p> : appRequests.length === 0 ? (
         <div className="empty-state">
           <div className="empty-state__icon">📦</div>
           <div className="empty-state__title">No apps yet</div>
@@ -105,14 +118,15 @@ export default async function MyAppsPage() {
         </div>
       ) : (
         <ul className="my-apps-list">
-          {appRequests.map((request) => {
-            const publishUrl = request.publishUrl ?? request.primaryPublishUrl;
+          {appRequests.slice(0, pageSize).map((request) => {
+            const publishUrl = publishedUrl(request);
+            const removed = request.publishStatus === "DELETED";
             const status = appStatus(
               request.publishStatus,
               request.publishingSetupStatus,
             );
             const actionHref =
-              request.publishStatus === "SUCCEEDED"
+              removed || request.publishStatus === "SUCCEEDED"
                 ? `/download/${request.id}`
                 : `/onboarding/${request.id}`;
 
@@ -137,17 +151,17 @@ export default async function MyAppsPage() {
                     </a>
                   ) : (
                     <span className="my-app-row__url my-app-row__url--empty">
-                      App URL available after publishing
+                      {removed ? "No active deployment" : "App URL available after publishing"}
                     </span>
                   )}
-                  {request.launchAlias ? (
+                  {request.launchAlias && getLaunchTarget(request) ? (
                     <AppShortUrl appName={request.appName} url={getLaunchShareUrl(request.launchAlias.alias)} />
                   ) : null}
                   {request.publishStatus === "SUCCEEDED" && request.publishWarningSummary ? (
                     <p className="warning-box">{request.publishWarningSummary}</p>
                   ) : null}
                   <p className="my-app-row__updated">
-                    Updated {formatUpdatedDate(request.updatedAt)}
+                    Updated {formatUpdatedDate(request.updatedAt)} · App ID <code style={{overflowWrap: "anywhere"}}>{request.id}</code>
                   </p>
                 </div>
                 <span
@@ -172,7 +186,7 @@ export default async function MyAppsPage() {
                       className="btn btn--ghost my-app-row__open"
                       href={actionHref}
                     >
-                      {request.publishStatus === "SUCCEEDED"
+                      {removed || request.publishStatus === "SUCCEEDED"
                         ? "App details"
                         : "Continue Setup"}
                     </Link>
@@ -183,6 +197,7 @@ export default async function MyAppsPage() {
                     </summary>
                     <div className="my-app-row__menu-items">
                       <Link href={`/download/${request.id}`}>App details</Link>
+                      {request.userId === userId && <Link href={`/download/${request.id}?section=support`}>Support and deletion</Link>}
                       {request.repositoryUrl ? (
                         <a
                           aria-label="GitHub repository"
@@ -201,6 +216,10 @@ export default async function MyAppsPage() {
           })}
         </ul>
       )}
+      {(page > 1 || appRequests.length > pageSize) && <nav aria-label="App pages">
+        {page > 1 && <Link className="btn btn--ghost" href={`/apps?page=${page - 1}`}>Previous apps</Link>}
+        {appRequests.length > pageSize && <Link className="btn btn--ghost" href={`/apps?page=${page + 1}`}>Next apps</Link>}
+      </nav>}
     </main>
   );
 }

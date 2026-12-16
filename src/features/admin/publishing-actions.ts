@@ -43,11 +43,11 @@ export async function updatePublishingStateAction(
       message = messages[result];
     } else {
       if (["QUEUED", "PROVISIONING", "DEPLOYING"].includes(app.publishStatus)) throw new Error("Recover the running publish attempt before changing setup or error notes.");
-      if (operation === "reset-setup" && ["CHECKING", "REPAIRING"].includes(app.publishingSetupStatus) && Date.now() - app.updatedAt.getTime() < 30 * 60_000) {
+      if (operation === "reset-setup" && ["CHECKING", "REPAIRING"].includes(app.publishingSetupStatus) && Date.now() - (app.setupRepairStartedAt ?? app.updatedAt).getTime() < 30 * 60_000) {
         throw new Error("The setup check is too recent to reset. Wait for it to finish or become stale.");
       }
       const data = operation === "reset-setup"
-        ? { publishingSetupStatus: "NEEDS_REPAIR" as const, publishingSetupErrorSummary: reason }
+        ? { setupRepairToken: null, setupRepairStartedAt: null, publishingSetupStatus: "NEEDS_REPAIR" as const, publishingSetupErrorSummary: reason }
         : { publishErrorSummary: null, publishingSetupErrorSummary: null };
       const changed = await prisma.appRequest.updateMany({ where: { id: app.id, updatedAt: app.updatedAt, publishStatus: app.publishStatus, publishingSetupStatus: app.publishingSetupStatus }, data });
       if (changed.count !== 1) throw new Error("The app changed while you were reviewing it. Refresh and try again.");

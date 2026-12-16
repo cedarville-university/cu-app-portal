@@ -8,7 +8,9 @@ export function alertKey(a: DependencyReview["alerts"][number]) {
 }
 
 export function sourceKey(f: Source["findings"][number], deployed: boolean) {
-  return JSON.stringify([deployed ? "deployment" : "main", f.rule, f.file, f.line, f.severity.toLowerCase()]);
+  // Preserve old keys only for evidence saved before occurrence tracking.
+  const location = f.occurrence || f.fingerprint ? [f.fingerprint ?? f.line, f.occurrence] : f.line;
+  return JSON.stringify([deployed ? "deployment" : "main", f.rule, f.file, location, f.severity.toLowerCase()]);
 }
 
 export function checkKey(c: ReviewResults["checks"][number]) {

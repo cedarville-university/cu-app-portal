@@ -32,7 +32,7 @@ async function loadAccessibleEnvVarAppRequest(
     select: {
       id: true,
       appName: true,
-      infrastructureName: true,
+      infrastructureName: true, azureNameSuffix: true,
       azureResourceGroup: true,
       azureWebAppName: true,
       azureKeyVaultName: true,

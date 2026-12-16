@@ -4,6 +4,10 @@ import { defaultRecoveryEvidence, type RecoveryAttempt } from "./recovery";
 import { AZURE_DEPLOY_WORKFLOW_PATH } from "./workflow-triggers";
 
 export type HealthWorkflowEvidence = {
+  id?: string;
+  path?: string;
+  headSha?: string;
+  headBranch?: string;
   status: string;
   conclusion: string | null;
   replacementRun?: { id: string; url: string; startedAt: Date };
@@ -28,11 +32,13 @@ export async function inspectHealthWorkflow(attempt: RecoveryAttempt): Promise<H
   const startedAt = new Date(run.createdAt ?? "");
   // A healthy old deployment or an unrelated workflow is insufficient evidence.
   if (run.id === attempt.githubWorkflowRunId || !/^\d+$/.test(run.id) || run.status !== "completed" || run.conclusion !== "success"
+    || run.headRepositoryFullName?.toLowerCase() !== (owner + "/" + name).toLowerCase()
+    || !["push", "workflow_dispatch"].includes(run.event ?? "")
     || run.path !== AZURE_DEPLOY_WORKFLOW_PATH || run.headBranch !== branch || !run.headSha || !/^[a-f0-9]{40}$/i.test(run.headSha)
     || !Number.isFinite(startedAt.getTime()) || startedAt <= (attempt.startedAt ?? attempt.createdAt)) return recorded;
   const head = await github.getBranchHead({ owner, name, branch });
   if (head.sha !== run.headSha) return recorded;
-  return { status: "completed", conclusion: "success", replacementRun: {
+  return { ...run, replacementRun: {
     id: run.id, url: `https://github.com/${owner}/${name}/actions/runs/${run.id}`, startedAt,
   } };
 }

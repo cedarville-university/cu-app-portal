@@ -1,3 +1,4 @@
+import { filterFindings } from "./finding-keys";
 import { z } from "zod/v3";
 import type { SavedSecurityReview } from "./owner-results";
 import { hasCompleteSourceCoverage, hasSecurityFindings } from "./results";
@@ -12,7 +13,7 @@ export const findingHistorySchema = z.object({
 export type FindingHistory = z.infer<typeof findingHistorySchema>;
 
 type Disposition = {
-  state: "NO_REVIEW" | "NO_FINDINGS" | "OPEN" | "AWAITING_VERIFICATION" | "ADDRESSED";
+  state: "REVIEWED" | "NO_REVIEW" | "NO_FINDINGS" | "OPEN" | "AWAITING_VERIFICATION" | "ADDRESSED";
   message: string;
   detail: string;
   verifiedAt: string | null;
@@ -86,4 +87,26 @@ export function securityReviewDisposition(review: SavedSecurityReview | null): D
   return { state: "ADDRESSED", message: "All findings have been addressed", verifiedAt,
     detail: [`The last check needed to clear the previously reported findings finished on ${date} ET.`, ...limits,
       "Future scans are likely to find new security issues as your app, its dependencies, and security checks change."].join(" ") };
+}
+
+// Retain the evidence for display. A reminder decision is never a passing scan.
+export function reviewSummary(review: SavedSecurityReview, reviewed: ReadonlySet<string>) {
+  let saved = 0;
+  let muted = 0;
+  const results = filterFindings(review.results, key => {
+    saved++;
+    if (!reviewed.has(key)) return true;
+    muted++;
+    return false;
+  });
+  const counts = { saved, reviewed: muted, actionable: saved - muted };
+  const prior = securityReviewDisposition(review);
+  const resolution: Disposition = saved > 0 && saved === muted ? {
+    state: "REVIEWED",
+    message: "All current findings have been reviewed",
+    verifiedAt: null,
+    detail: "Email reminders are off for these findings. Scans continue, and you can still see the original results below." +
+      (prior.state === "AWAITING_VERIFICATION" ? " " + prior.detail : ""),
+  } : securityReviewDisposition({ ...review, results });
+  return { resolution, results, counts };
 }

@@ -386,7 +386,8 @@ export function planPublishingBundle({
 
   filesToWrite[".github/workflows/deploy-azure-app-service.yml"] =
     disablePushTriggerForAzureWorkflow(buildDeployWorkflow(runtime)
-      .replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      cu_launch_commit_sha:\n        description: Reviewed application commit for the first publish\n        required: false\n        type: string\n")
+      .replace("name: Deploy to Azure App Service", "name: Deploy to Azure App Service\nrun-name: CU Launch ${{ inputs.cu_launch_attempt_id || github.sha }}")
+      .replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      cu_launch_attempt_id:\n        description: CU Launch publish attempt\n        required: false\n        type: string\n      cu_launch_commit_sha:\n        description: Reviewed application commit for the first publish\n        required: false\n        type: string\n")
       .replace("        uses: actions/checkout@v4\n", "        uses: actions/checkout@v4\n        with:\n          ref: ${{ inputs.cu_launch_commit_sha || github.sha }}\n")).content;
   if (runtime.framework === "http-server") {
     filesToWrite[HTTP_SERVER_START_PATH] = HTTP_SERVER_START;

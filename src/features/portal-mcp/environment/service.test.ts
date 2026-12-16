@@ -18,7 +18,7 @@ function fixture() {
       upsert: vi.fn().mockResolvedValue({}), delete: vi.fn(),
     },
   };
-  const arm = { getAppSettings: vi.fn().mockResolvedValue({ exists: true, settings: { NODE_ENV: "production", SAVED: "@Microsoft.KeyVault(SecretUri=https://example.test/secrets/saved)", UNRELATED: "keep" } }), putAppSettings: vi.fn().mockResolvedValue(undefined), putKeyVault: vi.fn(), ensureSystemAssignedIdentity: vi.fn(), putRoleAssignment: vi.fn(), keyVaultId: vi.fn() };
+  const arm = { assertOwnedWebApp: vi.fn(), assertOwnedVault: vi.fn(), getAppSettings: vi.fn().mockResolvedValue({ exists: true, settings: { NODE_ENV: "production", SAVED: "@Microsoft.KeyVault(SecretUri=https://example.test/secrets/saved)", UNRELATED: "keep" } }), putAppSettings: vi.fn().mockResolvedValue(undefined), putKeyVault: vi.fn(), ensureSystemAssignedIdentity: vi.fn(), putRoleAssignment: vi.fn(), keyVaultId: vi.fn() };
   const createKeyVaultClient = vi.fn();
   const createEnvDeps = vi.fn(() => ({ prisma: db as never, withEnvironmentLock: async <T>(_appId: string, execute: (database: EnvVarServiceDeps["prisma"]) => Promise<T>) => execute(db as never), config: { resourceGroup: "rg", location: "eastus2", azureTenantId: "tenant" }, arm, createKeyVaultClient }));
   const audit = vi.fn().mockResolvedValue(undefined);

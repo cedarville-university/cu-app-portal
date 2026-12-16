@@ -20,6 +20,7 @@ const findPublicApps = vi.mocked(prisma.appRequest.findMany<{
     id: true;
     appName: true;
     submittedConfig: true;
+    publishStatus: true;
     publishUrl: true;
     primaryPublishUrl: true;
     user: { select: { displayName: true; email: true } };
@@ -42,6 +43,7 @@ describe("PublicAppsPage", () => {
         id: "req-1",
         appName: "Campus Dashboard",
         submittedConfig: { description: "Live campus stats." },
+        publishStatus: "SUCCEEDED",
         publishUrl: "https://dashboard.example.edu",
         primaryPublishUrl: null,
         user: { displayName: "Jordan Lee", email: "jlee@example.edu" },
@@ -52,7 +54,7 @@ describe("PublicAppsPage", () => {
 
     expect(prisma.appRequest.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { isPubliclyListed: true },
+        where: { isPubliclyListed: true, publishStatus: { not: "DELETED" } },
       }),
     );
 
@@ -80,6 +82,7 @@ describe("PublicAppsPage", () => {
         id: "req-2",
         appName: "Intramural Scores",
         submittedConfig: null,
+        publishStatus: "SUCCEEDED",
         publishUrl: null,
         primaryPublishUrl: null,
         user: { displayName: "Taylor Reed", email: "treed@example.edu" },

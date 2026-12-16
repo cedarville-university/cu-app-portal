@@ -40,6 +40,7 @@ function createDeps({
     deleteSecret: vi.fn().mockResolvedValue(undefined),
   };
   const arm = {
+    assertOwnedWebApp: vi.fn(), assertOwnedVault: vi.fn(),
     keyVaultId: vi.fn(
       (resourceGroup: string, name: string) =>
         `/subscriptions/sub/resourceGroups/${resourceGroup}/providers/Microsoft.KeyVault/vaults/${name}`,
@@ -201,6 +202,7 @@ describe("saveEnvironmentVariable", () => {
     expect(prisma.appRequest.update).toHaveBeenCalledWith({
       where: { id: "clx9abc123zzzzzzzzzz" },
       data: {
+        azureResourceGroup: "rg-cu-apps-published",
         azureKeyVaultName: "kv-campus-dashb-clx9abc1",
         azureKeyVaultUri: "https://kv-campus-dashb-clx9abc1.vault.azure.net",
       },

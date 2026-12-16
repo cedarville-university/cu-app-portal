@@ -1,3 +1,4 @@
+import { uncheckedDependabotSettings, type DependabotChecks } from "@/features/repositories/dependabot-checks";
 export type ImportActor = { userId: string; isAdmin: boolean; source?: "codex-mcp" };
 
 import type { Prisma } from "@prisma/client";
@@ -6,10 +7,9 @@ import { PortalApiError } from "@/features/portal-api/errors";
 import {
   appAccessWhere,
 } from "@/features/app-requests/access";
-import {
-  PORTAL_SKILL_PATH,
-  buildManagedAppPortalSkill,
-} from "@/features/generation/portal-skill";
+import { parseImportForm, repositoryUrlSchema } from "./import-input";
+import { resolveManagedAdoption } from "./managed-adoption";
+import { upsertImportedTemplate } from "./template";
 import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { repairPublishingSetupForActor } from "@/features/publishing/setup/repair-publishing-setup";
 import { loadGitHubAppConfig } from "@/features/repositories/config";
@@ -40,21 +40,9 @@ import { parseGitHubRepositoryUrl } from "./repo-url";
 import { buildSharedOrgTargetName, isRepositoryInOrg } from "./target-name";
 
 import {
-  readImportedFeatures,
   savedImportedFeatures,
   type ImportedAppFeatures,
 } from "./features";
-
-const addExistingAppSchema = z.object({
-  repositoryUrl: z.string().min(1),
-  appName: z.string().trim().min(2).max(80),
-  description: z.string().trim().max(500).optional(),
-});
-
-const localCodexAppSchema = z.object({
-  appName: z.string().trim().min(2).max(80),
-  description: z.string().trim().max(500).optional(),
-});
 
 const preparationModeSchema = z.enum(["DIRECT_COMMIT", "PULL_REQUEST"]);
 
@@ -80,12 +68,9 @@ export type VerifyExistingAppPreparationDeps = {
   github?: Parameters<typeof verifyImportedPublishReadiness>[0]["github"];
 };
 
-type RepositoryImportWriteClient = Pick<
-  typeof prisma,
-  "appRequest" | "repositoryImport" | "template"
->;
-
 type RepositoryMetadata = {
+  dependabotChecks?: DependabotChecks;
+  description?: string | null;
   owner: string;
   name: string;
   url: string;
@@ -99,38 +84,13 @@ type ResolvedRepository = {
 
 type GitHubPublicRepositoryResponse = {
   html_url: string;
+  description?: string | null;
   default_branch: string;
   name: string;
   owner: {
     login: string;
   };
 };
-
-async function upsertImportedTemplate(db: RepositoryImportWriteClient) {
-  return db.template.upsert({
-    where: { slug: "imported-web-app" },
-    update: {
-      slug: "imported-web-app",
-      name: "Imported Web App",
-      description:
-        "Existing GitHub app prepared for Azure App Service publishing.",
-      version: "1.0.0",
-      status: "ACTIVE",
-      inputSchema: {},
-      hostingOptions: ["Azure App Service"],
-    },
-    create: {
-      slug: "imported-web-app",
-      name: "Imported Web App",
-      description:
-        "Existing GitHub app prepared for Azure App Service publishing.",
-      version: "1.0.0",
-      status: "ACTIVE",
-      inputSchema: {},
-      hostingOptions: ["Azure App Service"],
-    },
-  });
-}
 
 function resolveInstallationId(
   installationIdsByOrg: Record<string, string>,
@@ -214,6 +174,7 @@ async function fetchPublicRepositoryMetadata(
     owner: data.owner.login,
     name: data.name,
     url: data.html_url,
+    description: data.description,
     defaultBranch: data.default_branch,
   };
 }
@@ -324,12 +285,10 @@ function buildPublishingFileConflictFeedback(message: string) {
 function buildImportedSubmittedConfig({
   repositoryUrl,
   description,
-  localOnlySource = false,
   features,
 }: {
   repositoryUrl: string;
   description: string;
-  localOnlySource?: boolean;
   features?: ImportedAppFeatures;
 }) {
   return {
@@ -341,7 +300,6 @@ function buildImportedSubmittedConfig({
     databaseProvider: features?.databaseProvider ?? "postgresql",
     entraLogin: features?.entraLogin ?? true,
     ...(features ? { importFeatures: features } : {}),
-    ...(localOnlySource ? { localOnlySource: true } : {}),
   };
 }
 
@@ -427,25 +385,32 @@ export async function addExistingAppForActor(
   formData: FormData,
   deps: AddExistingAppDeps = {},
 ) {
-  const parsed = addExistingAppSchema.parse({
-    repositoryUrl: String(formData.get("repositoryUrl") ?? ""),
-    appName: String(formData.get("appName") ?? ""),
-    description: String(formData.get("description") ?? ""),
-  });
-  const features = readImportedFeatures(formData);
+  const parsed = parseImportForm(formData);
+  const features = { databaseProvider: parsed.databaseProvider, entraLogin: parsed.entraLogin };
   const userId = actor.userId;
-  const source = parseGitHubRepositoryUrl(parsed.repositoryUrl);
+  const { repositoryUrl } = z.object({ repositoryUrl: repositoryUrlSchema }).parse({
+    repositoryUrl: formData.get("repositoryUrl"),
+  });
+  const source = parseGitHubRepositoryUrl(repositoryUrl);
   const githubConfig = loadGitHubAppConfig();
   const defaultOrg = deps.defaultOrg ?? githubConfig.defaultOrg;
   const repositoryVisibility = githubConfig.defaultRepoVisibility;
+  if (isRepositoryInOrg(source.owner, defaultOrg) ||
+      resolveInstallationId(githubConfig.installationIdsByOrg, source.owner)) {
+    const known = await resolveManagedAdoption(actor, source);
+    if (known) return known;
+  }
   const { repository, github: sourceGithub } = await resolveRepository(
     source,
     deps,
     githubConfig,
   );
-  if (deps.requestIdentity &&
-    (repository.owner.toLowerCase() !== source.owner.toLowerCase() || repository.name.toLowerCase() !== source.name.toLowerCase())) {
+  if (repository.owner.toLowerCase() !== source.owner.toLowerCase() || repository.name.toLowerCase() !== source.name.toLowerCase()) {
     throw repositoryImportInputError("The source repository identity changed. Use its current GitHub URL or local upload.");
+  }
+  if (repository.description?.match(/^(?:CU Launch import|Cedarville App Portal) request:/) &&
+      isRepositoryInOrg(repository.owner, defaultOrg)) {
+    throw repositoryImportInputError("This repository has an existing request marker. Ask an administrator to reconcile that request.");
   }
   const supportReference = createSupportReference();
   const isSharedOrgRepo = isRepositoryInOrg(repository.owner, defaultOrg);
@@ -473,7 +438,7 @@ export async function addExistingAppForActor(
         targetName,
         targetVisibility: repositoryVisibility,
         supportReference,
-        ...(features ? { features } : {}),
+        features,
       },
       deps.queue ? { queue: deps.queue } : undefined,
     );
@@ -553,25 +518,36 @@ export async function addExistingAppForActor(
   }
 
   const request = await prisma.$transaction(async (tx) => {
+    if (isSharedOrgRepo) {
+      const identity = `github:${source.fullName.toLowerCase()}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${identity}, 0))`;
+      const known = await resolveManagedAdoption(actor, source, tx);
+      if (known) return known;
+    }
     const template = await upsertImportedTemplate(tx);
     const appRequest = await tx.appRequest.create({
       data: {
+        ...(deps.requestIdentity ? { id: deps.requestIdentity.requestId } : {}),
         userId,
         templateId: template.id,
         templateVersion: "1.0.0",
         appName: parsed.appName,
-        submittedConfig: buildImportedSubmittedConfig({
-          repositoryUrl: source.normalizedUrl,
-          description: parsed.description ?? "",
-          features,
-        }),
+        submittedConfig: {
+          ...(deps.requestIdentity ? { adoptionDigest: deps.requestIdentity.digest } : {}),
+          ...buildImportedSubmittedConfig({
+            repositoryUrl: source.normalizedUrl,
+            description: parsed.description,
+            features,
+          }),
+        },
         generationStatus: "SUCCEEDED",
         supportReference,
         deploymentTarget: "Azure App Service",
         sourceOfTruth: "IMPORTED_REPOSITORY",
         repositoryProvider: "GITHUB",
-        repositoryOwner: targetRepository.owner,
-        repositoryName: targetRepository.name,
+        dependabotChecks: targetRepository.dependabotChecks,
+        repositoryOwner: targetRepository.url ? targetRepository.owner : null,
+        repositoryName: targetRepository.url ? targetRepository.name : null,
         repositoryUrl: targetRepository.url || null,
         repositoryDefaultBranch: targetRepository.defaultBranch || null,
         repositoryVisibility: isSharedOrgRepo ? null : repositoryVisibility,
@@ -603,6 +579,7 @@ export async function addExistingAppForActor(
     return appRequest;
   });
 
+  if ("existingApp" in request) return request;
   await recordAuditEvent("EXISTING_APP_ADD_REQUESTED", {
     actorUserId: userId,
     requestId: request.id,
@@ -613,15 +590,13 @@ export async function addExistingAppForActor(
 
   if (isSharedOrgRepo) {
     const github = tryCreateGitHubClientForOwner(defaultOrg, githubConfig);
-    if (github) {
-      await github.checkDependabotSettings(targetRepository);
-    } else {
-      console.warn("Could not verify Dependabot settings without a GitHub App installation.", {
-        requestId: request.id,
-        owner: targetRepository.owner,
-        name: targetRepository.name,
-      });
-    }
+    const checks = github
+      ? await github.checkDependabotSettings(targetRepository)
+      : uncheckedDependabotSettings();
+    await prisma.appRequest.updateMany({
+      where: { id: request.id, repositoryOwner: targetRepository.owner, repositoryName: targetRepository.name },
+      data: { dependabotChecks: checks },
+    });
   }
 
   if (!isSharedOrgRepo) {
@@ -736,123 +711,6 @@ export async function retryRepositoryImportForActor(
   }
 
   return { requestId, queued };
-}
-
-export async function createManagedRepositoryForLocalAppForActor(
-  actor: ImportActor,
-  formData: FormData,
-) {
-  const parsed = localCodexAppSchema.parse({
-    appName: String(formData.get("appName") ?? ""),
-    description: String(formData.get("description") ?? ""),
-  });
-  const features = readImportedFeatures(formData);
-  const userId = actor.userId;
-  const githubConfig = loadGitHubAppConfig();
-  const owner = githubConfig.defaultOrg;
-
-  if (!githubConfig.allowedOrgs.includes(owner)) {
-    throw new Error(`Configured GitHub org "${owner}" is not allowed.`);
-  }
-
-  const github = createGitHubClientForOwner(owner, githubConfig);
-  const repositoryName = buildSharedOrgTargetName({
-    sourceName: parsed.appName,
-    existingNames: [],
-  });
-  const repository = await github.createRepository({
-    owner,
-    name: repositoryName,
-    visibility: githubConfig.defaultRepoVisibility,
-    files: {
-      [PORTAL_SKILL_PATH]: buildManagedAppPortalSkill(),
-    },
-    defaultBranch: "main",
-    autoInit: false,
-  });
-  const defaultBranch = repository.defaultBranch || "main";
-  const supportReference = createSupportReference();
-
-  const request = await prisma.$transaction(async (tx) => {
-    const template = await upsertImportedTemplate(tx);
-    const appRequest = await tx.appRequest.create({
-      data: {
-        userId,
-        templateId: template.id,
-        templateVersion: "1.0.0",
-        appName: parsed.appName,
-        submittedConfig: buildImportedSubmittedConfig({
-          repositoryUrl: repository.url,
-          description: parsed.description ?? "",
-          features,
-          localOnlySource: true,
-        }),
-        generationStatus: "SUCCEEDED",
-        supportReference,
-        deploymentTarget: "Azure App Service",
-        sourceOfTruth: "IMPORTED_REPOSITORY",
-        repositoryProvider: "GITHUB",
-        repositoryOwner: repository.owner,
-        repositoryName: repository.name,
-        repositoryUrl: repository.url,
-        repositoryDefaultBranch: defaultBranch,
-        repositoryVisibility: githubConfig.defaultRepoVisibility,
-        repositoryStatus: "READY",
-        publishStatus: "NOT_STARTED",
-      },
-    });
-
-    await tx.repositoryImport.create({
-      data: {
-        appRequestId: appRequest.id,
-        sourceRepositoryUrl: repository.url,
-        sourceRepositoryOwner: repository.owner,
-        sourceRepositoryName: repository.name,
-        sourceRepositoryDefaultBranch: defaultBranch,
-        targetRepositoryOwner: repository.owner,
-        targetRepositoryName: repository.name,
-        targetRepositoryUrl: repository.url,
-        targetRepositoryDefaultBranch: defaultBranch,
-        importStatus: "NOT_REQUIRED",
-        importErrorSummary: null,
-        compatibilityStatus: "NOT_SCANNED",
-        compatibilityFindings: [],
-        preparationStatus: "PENDING_USER_CHOICE",
-      },
-    });
-
-    return appRequest;
-  });
-
-  await recordAuditEvent("EXISTING_APP_ADD_REQUESTED", {
-    actorUserId: userId,
-    requestId: request.id,
-    supportReference,
-    source: "local-codex-app",
-    targetRepositoryUrl: repository.url,
-  });
-
-  await recordAuditEvent("EXISTING_APP_IMPORT_SUCCEEDED", {
-    actorUserId: userId,
-    requestId: request.id,
-    source: "local-codex-app",
-    targetRepository: `${repository.owner}/${repository.name}`,
-  });
-  await safeNotifyAppEvent({
-    appRequestId: request.id,
-    eventKey: "EXISTING_APP_IMPORTED",
-    actorUserId: userId,
-    directRecipientUserIds: [userId],
-  });
-  await safeNotifyAppEvent({
-    appRequestId: request.id,
-    eventKey: "REPOSITORY_READY",
-    actorUserId: userId,
-    directRecipientUserIds: [userId],
-  });
-
-
-  return { requestId: request.id };
 }
 
 function createDefaultPreparationGitHubClient(owner: string) {

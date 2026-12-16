@@ -1,9 +1,10 @@
+import { hasActiveMaintenance } from "@/features/app-operations/state";
+import { localUploadFailurePhase } from "./local-upload-state";
 import { prisma } from "@/lib/db";
 import { appAccessWhere } from "@/features/app-requests/access";
 import { PortalApiError } from "@/features/portal-api/errors";
-import { scanRepositoryCompatibility } from "./compatibility";
+import { IMPORT_COMPATIBILITY_READ_PATHS, scanRepositoryCompatibility } from "./compatibility";
 import { importedFeaturesIssue, savedImportedFeatures } from "./features";
-import { IMPORT_COMPATIBILITY_READ_PATHS } from "./prepare-repository";
 import { createGitHubClientForOwner, type ImportActor } from "./service";
 import { buildImportLoginGuidance } from "./import-login-guidance";
 import { getImportedLoginReview } from "./login-review";
@@ -15,6 +16,22 @@ export async function getAppImportStatus(actor: ImportActor, appId: string) {
   });
   if (!app) throw new PortalApiError("NOT_FOUND", "App not found.");
   const imported = app.repositoryImport;
+  const config = app.submittedConfig as Record<string, unknown> | null;
+  if (!imported && app.sourceOfTruth === "IMPORTED_REPOSITORY" && config?.localOnlySource === true &&
+      (app.repositoryStatus === "FAILED" || app.repositoryStatus === "PENDING")) {
+    const busy = hasActiveMaintenance(app);
+    return {
+      appId, repositoryStatus: app.repositoryStatus, importStatus: null,
+      preparationStatus: null, compatibility: null, compatibilityCheck: "not_scanned",
+      failurePhase: localUploadFailurePhase(app.publishErrorSummary),
+      needsAttention: !busy, updatedAt: app.updatedAt.toISOString(),
+      diagnostics: [{
+        code: busy ? "LOCAL_SETUP_IN_PROGRESS" : "RESUME_LOCAL_SETUP",
+        message: busy ? "Repository setup is in progress. Check its status again shortly."
+          : "Resume the upload at the status link or reuse the original import UUID and choices. Keep this app ID.",
+      }],
+    };
+  }
   if (!imported) throw new PortalApiError("ACTION_REQUIRED", "This app does not have an import workflow.");
   // Scan only before preparation. Generated publishing files naturally conflict
   // with an initial-import scan; committed readiness has a separate verifier.

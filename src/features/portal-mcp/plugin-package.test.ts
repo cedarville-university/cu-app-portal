@@ -80,6 +80,19 @@ describe("CU Launch workspace plugin package", () => {
   it("keeps the workspace skill distinct and exposes every MCP tool", () => {
     const skill = readFileSync(resolve(skillRoot, "SKILL.md"), "utf8");
     const tools = PORTAL_TOOL_NAMES;
+    const inventory = skill.split("The supported tools are ")[1].split(". Use the connected")[0];
+    expect([...inventory.matchAll(/`(\w+)`/g)].map(match => match[1]).sort()).toEqual([...tools].sort());
+    const reference = readFileSync(resolve(skillRoot, "references/mcp-server-plugin-creator.md"), "utf8");
+    for (const guide of [skill, reference]) {
+      expect(guide).toContain("register_mcp_callback");
+      expect(guide).toMatch(/read-only/i);
+      expect(guide).toMatch(/self-service is disabled/i);
+    }
+    expect(skill).toContain("historical receipt");
+    for (const field of ["dispatchReviewAt", "targetUrl", "nextOffset", "findingCounts.actionable", "existingApp"]) {
+      expect(skill).toContain(field);
+    }
+    expect(readFileSync(resolve(pluginRoot, "skills/cu-launch-security-remediation/SKILL.md"), "utf8")).toContain("`REVIEWED`");
 
     expect(skill).toContain("name: cedarville-app-portal-workspace");
     for (const tool of tools) {

@@ -4,7 +4,8 @@ const mocks = vi.hoisted(() => ({
   template: vi.fn(), importCreate: vi.fn(), bootstrap: vi.fn(), add: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({ prisma: {
-  appRequest: { findUnique: mocks.findUnique, findFirst: mocks.findFirst, create: mocks.create, update: mocks.update },
+  $transaction: (callback: (tx: unknown) => unknown) => callback(prisma),
+  appRequest: { updateMany: mocks.update, findUnique: mocks.findUnique, findFirst: mocks.findFirst, create: mocks.create, update: mocks.update },
   template: { upsert: mocks.template }, repositoryImport: { upsert: mocks.importCreate },
 } }));
 vi.mock("@/features/repositories/bootstrap-managed-repository", () => ({ bootstrapManagedRepository: mocks.bootstrap }));
@@ -13,12 +14,14 @@ vi.mock("@/lib/audit", () => ({ recordAuditEvent: vi.fn() }));
 vi.mock("@/features/notifications/safe-notify", () => ({ safeNotifyAppEvent: vi.fn() }));
 vi.mock("@/features/repositories/config", () => ({ loadGitHubAppConfig: () => ({ installationIdsByOrg: { cu: "installation" } }) }));
 vi.mock("./queue", () => ({ createRepositoryImportQueue: () => ({ send: vi.fn() }) }));
+import { prisma } from "@/lib/db";
 import { adoptExistingApp } from "./adoption";
 const actor = { userId: "user-1", isAdmin: false };
 const input = { idempotencyKey: "53b6240b-2f6f-4ab8-bf70-3458b861bf3f", appName: "Existing app", description: "An app", databaseProvider: "none" as const, entraLogin: true };
 describe("existing app adoption", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.update.mockResolvedValue({ count: 1 });
     mocks.template.mockResolvedValue({ id: "template" });
     mocks.create.mockImplementation(async ({ data }) => ({ ...data }));
     mocks.findUnique.mockResolvedValue(null); mocks.findFirst.mockResolvedValue(null);
@@ -38,21 +41,26 @@ describe("existing app adoption", () => {
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.bootstrap.mock.calls[1][0].appRequestId).toBe(first.requestId);
   });
+  it.each(["bootstrap", "record-import"])("resumes the same durable local request after %s failure", async phase => {
+    if (phase === "bootstrap") mocks.bootstrap.mockRejectedValueOnce(new Error("response lost"));
+    else mocks.importCreate.mockRejectedValueOnce(new Error("database unavailable"));
+    const first = await adoptExistingApp(actor, input);
+    expect(first).toMatchObject({ failurePhase: phase });
+    expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ repositoryStatus: "FAILED", maintenanceLeaseToken: null }),
+    }));
+    mocks.findUnique.mockResolvedValue({ ...mocks.create.mock.calls[0][0].data, repositoryStatus: "FAILED" });
+    const resumed = await adoptExistingApp(actor, input);
+    expect(resumed).toEqual({ requestId: first.requestId });
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.bootstrap.mock.calls[1][0]).toEqual(mocks.bootstrap.mock.calls[0][0]);
+  });
+
   it("rejects changed input for the same operation", async () => {
     await adoptExistingApp(actor, input);
     mocks.findUnique.mockResolvedValue(mocks.create.mock.calls[0][0].data);
     await expect(adoptExistingApp(actor, { ...input, appName: "Different app" })).rejects.toMatchObject({ code: "CONFLICT" });
     expect(mocks.bootstrap).toHaveBeenCalledTimes(1);
-  });
-  it("does not adopt an unowned private org repository using installation privileges", async () => {
-    await expect(adoptExistingApp(actor, { ...input, repositoryUrl: "https://github.com/cu/another-app" })).rejects.toMatchObject({ code: "ACTION_REQUIRED" });
-    expect(mocks.add).not.toHaveBeenCalled(); expect(mocks.bootstrap).not.toHaveBeenCalled();
-    expect(mocks.findFirst.mock.calls[0][0].where.OR).toEqual([{ userId: actor.userId }, { collaborators: { some: { userId: actor.userId } } }]);
-  });
-  it("resumes an authorized managed app instead of duplicating it", async () => {
-    mocks.findFirst.mockResolvedValue({ id: "already-managed" });
-    expect(await adoptExistingApp(actor, { ...input, repositoryUrl: "https://github.com/cu/my-app" })).toEqual({ requestId: "already-managed" });
-    expect(mocks.add).not.toHaveBeenCalled(); expect(mocks.create).not.toHaveBeenCalled();
   });
   it("passes a durable identity and explicit service choices to GitHub import", async () => {
     mocks.add.mockResolvedValue({ requestId: "imported" });

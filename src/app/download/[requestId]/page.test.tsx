@@ -149,6 +149,7 @@ vi.mock("@/features/repositories/copy-codex-handoff-button", () => ({
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    repositoryAccessGrant: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
     user: { findUnique: pageDb.findActor },
     userRole: { findFirst: vi.fn() },
     appRequest: { findFirst: pageDb.findApp },
@@ -231,6 +232,21 @@ afterEach(() => {
 });
 
 describe("DownloadPage navigation", () => {
+  it("keeps pending GitHub cleanup visible to an owner after a page refresh", async () => {
+    vi.mocked(prisma.repositoryAccessGrant.findMany).mockResolvedValueOnce([{
+      id: "grant-1", githubUsername: "former-name", actorUserId: "former-user",
+    }] as never);
+    await renderPage({}, "collaborators");
+    expect(screen.getByText(/@former-name is pending/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry GitHub removal" })).toBeInTheDocument();
+  });
+
+  it("hides outstanding removal identities from collaborators", async () => {
+    await renderPage({ userId: "someone-else" }, "collaborators");
+    expect(prisma.repositoryAccessGrant.findMany).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry GitHub removal" })).not.toBeInTheDocument();
+  });
+
   it("opens Deployment by default for failed publishes", async () => {
     await renderPage({ azureWebAppName: "arkanoid", publishStatus: "FAILED" });
     expect(screen.getByText("Publish failed")).toBeVisible();
@@ -352,7 +368,7 @@ describe("DownloadPage navigation", () => {
     ["repository", ["repositoryImport"]],
     ["environment", ["environmentVariables"]],
     ["security", ["securityReview"]],
-    ["support", ["template"]],
+    ["support", ["mcpConfiguration", "template"]],
   ] as const)("reads only the relations needed by the %s section", async (section, expected) => {
     await renderPage({}, section);
     const relations = ["securityReview", "template", "mcpConfiguration", "user", "collaborators", "collaborationInvites",
@@ -441,7 +457,17 @@ describe("DownloadPage navigation", () => {
     });
     expect(screen.getByRole("region", { name: "Sign-in update" })).toBeInTheDocument();
   });
-  it.each(["NOT_STARTED", "QUEUED", "PROVISIONING", "DEPLOYING", "DELETED"] as const)("redirects a non-admin to onboarding for %s", async (publishStatus) => {
+  it("exposes partial cleanup to an owner before first publish", async () => {
+    await renderPage({ publishStatus: "NOT_STARTED", azureWebAppName: null, azureDatabaseName: null, azureKeyVaultName: "vault-only" }, "support");
+    expect(screen.getByText(/Key Vault vault-only/)).toBeInTheDocument();
+  });
+
+  it("lets an owner manage removed deployments without advertising an alias", async () => {
+    await renderPage({ publishStatus: "DELETED" }, "overview");
+    expect(screen.getByText(/Deployment removed/)).toBeVisible();
+    expect(screen.queryByRole("region", { name: "App share link" })).toBeNull();
+  });
+  it.each(["NOT_STARTED", "QUEUED", "PROVISIONING", "DEPLOYING"] as const)("redirects a non-admin to onboarding for %s", async (publishStatus) => {
     pageDb.findApp.mockResolvedValue(appRequest({ publishStatus }));
 
     await expect(
@@ -491,7 +517,7 @@ describe("DownloadPage navigation", () => {
     expect(
       screen.getByRole("heading", { name: "App readiness" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Cedarville sign-in is required.")).toBeInTheDocument();
+    expect(screen.getByText("Cedarville sign-in was requested. Test the app to confirm it requires sign-in.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open your app" })).toHaveAttribute(
       "href",
       "https://campus-dashboard.azurewebsites.net",

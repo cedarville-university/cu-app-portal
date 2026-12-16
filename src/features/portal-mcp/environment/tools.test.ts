@@ -17,9 +17,9 @@ function fixture() {
     getAppEnvironment: vi.fn().mockResolvedValue({ appId: "app-1", variables: [{ key: "APP_TITLE", isSecret: false, value: "Campus" }, { key: "SAVED", isSecret: true, valueStatus: "secret" }], nextOffset: null }),
     setAppEnvironment: vi.fn().mockResolvedValue({ appId: "app-1", keys: ["APP_TITLE"], application: "live_settings_update" }),
     claimPortalRateLimit: vi.fn().mockResolvedValue(undefined),
-    executeIdempotentMutation: vi.fn(async (options: { idempotencyKey: string; claimRateLimit: () => Promise<void>; execute: () => Promise<unknown> }) => {
-      if (cached.has(options.idempotencyKey)) return cached.get(options.idempotencyKey);
-      await options.claimRateLimit(); const result = await options.execute(); cached.set(options.idempotencyKey, result); return result;
+    executeIdempotentMutationWithMetadata: vi.fn(async (options: { idempotencyKey: string; claimRateLimit: () => Promise<void>; execute: () => Promise<unknown> }) => {
+      if (cached.has(options.idempotencyKey)) return { value: cached.get(options.idempotencyKey), operation: { execution: "REPLAYED" } };
+      await options.claimRateLimit(); const result = await options.execute(); cached.set(options.idempotencyKey, result); return { value: result, operation: { execution: "EXECUTED" } };
     }),
   };
   registerGetAppEnvironmentTool(server, context as unknown as PortalMcpToolContext);
@@ -42,17 +42,17 @@ describe("environment MCP adapters", () => {
   it("replays a batch with its stable UUID and never echoes values in mutation/cached output", async () => {
     const f = fixture();
     const first = await f.invoke("set_app_environment", write); const second = await f.invoke("set_app_environment", write);
-    expect(second).toEqual(first); expect(f.context.setAppEnvironment).toHaveBeenCalledTimes(1);
+    expect(second).toMatchObject({ structuredContent: { operation: { execution: "REPLAYED" } } }); expect(f.context.setAppEnvironment).toHaveBeenCalledTimes(1);
     expect(f.context.authorizeEnvironmentApp).toHaveBeenCalledTimes(2);
     expect(f.context.claimPortalRateLimit).toHaveBeenCalledWith("owner", "set_app_environment");
-    expect(f.context.executeIdempotentMutation).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: "owner", operation: "set_app_environment", idempotencyKey: write.idempotencyKey, input: { appId: "app-1", variables: write.variables } }));
+    expect(f.context.executeIdempotentMutationWithMetadata).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: "owner", operation: "set_app_environment", idempotencyKey: write.idempotencyKey, input: { appId: "app-1", variables: write.variables } }));
     expect(JSON.stringify(first)).not.toContain("Campus"); expect(JSON.stringify([...f.cached.values()])).not.toContain("Campus");
   });
   it("denies revoked access before replaying a cached result", async () => {
     const f = fixture(); await f.invoke("set_app_environment", write);
     f.context.authorizeEnvironmentApp.mockRejectedValueOnce(new PortalApiError("NOT_FOUND", "App not found."));
     expect(await f.invoke("set_app_environment", write)).toMatchObject({ isError: true, structuredContent: { code: "NOT_FOUND" } });
-    expect(f.context.executeIdempotentMutation).toHaveBeenCalledTimes(1); expect(f.context.setAppEnvironment).toHaveBeenCalledTimes(1);
+    expect(f.context.executeIdempotentMutationWithMetadata).toHaveBeenCalledTimes(1); expect(f.context.setAppEnvironment).toHaveBeenCalledTimes(1);
   });
   it("does not execute a mutation after a rate-limit denial", async () => {
     const f = fixture(); f.context.claimPortalRateLimit.mockRejectedValue(new PortalApiError("RATE_LIMITED", "Too many requests.", 60));
@@ -77,6 +77,6 @@ describe("environment MCP adapters", () => {
   it("rejects malformed direct calls safely without auth/provider dependencies", async () => {
     const f = fixture(); const result = await f.invoke("set_app_environment", { ...write, variables: [{ key: "APP_TITLE", value: "Campus", isSecret: true }] });
     expect(result).toMatchObject({ isError: true, structuredContent: { code: "INVALID_INPUT" } });
-    expect(f.context.authorizeEnvironmentApp).not.toHaveBeenCalled(); expect(f.context.executeIdempotentMutation).not.toHaveBeenCalled(); expect(JSON.stringify(result)).not.toContain("Campus");
+    expect(f.context.authorizeEnvironmentApp).not.toHaveBeenCalled(); expect(f.context.executeIdempotentMutationWithMetadata).not.toHaveBeenCalled(); expect(JSON.stringify(result)).not.toContain("Campus");
   });
 });

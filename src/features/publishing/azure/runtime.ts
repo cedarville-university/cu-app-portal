@@ -2,6 +2,7 @@ import {
   AZURE_DEPLOY_WORKFLOW_PATH,
   enablePushTriggerForAzureWorkflow,
   supportsReviewedCommitCheckout,
+  supportsDispatchCorrelation,
 } from "../workflow-triggers";
 import type { createGitHubAppClient } from "@/features/repositories/github-app";
 import type { PrismaClient } from "@prisma/client";
@@ -23,30 +24,16 @@ import type {
 import type { AzurePublishConfig } from "./config";
 import { buildPublishResourceTags, resolvePublishTargetNames, withPersistedAzureScope, type StablePublishIdentity, type PersistedAzureScope } from "./naming";
 import { verifyPublishedUrl as defaultVerifyPublishedUrl } from "./verify-deployment";
-import { buildUserAppSettings } from "@/features/env-vars/settings";
-import {
-  WEBSITE_CONTRIBUTOR_ROLE_DEFINITION_ID,
-} from "./arm-client";
+import { provisionAzureTarget, type ProvisioningDeps } from "./provision";
 import {
   buildGitHubFederatedCredentialSubject,
   type GitHubOidcRepositoryIdentity,
 } from "../github-oidc";
-import { appServiceDeploymentSettings } from "./app-settings";
-import { ensureDefaultMcpIdentity } from "@/features/mcp-servers/default-identity";
-import { buildAppDirectorySettings } from "@/features/app-directory/config";
 import { verifyMcpDeployment } from "@/features/mcp-servers/verify-deployment";
-import {
-  configureAppSecretStore,
-  managedSecretValues,
-  type AppSecretStoreDeps,
-} from "./managed-secrets";
 
-type RuntimeDeps = {
-  ensureMcpIdentity?: typeof ensureDefaultMcpIdentity;
+type RuntimeDeps = ProvisioningDeps & {
   verifyMcpDeployment?: typeof verifyMcpDeployment;
   assertImportedLoginReviewForFirstPublish?: typeof assertImportedLoginReviewForFirstPublish;
-  createKeyVaultClient: AppSecretStoreDeps["createKeyVaultClient"];
-  config: AzurePublishConfig;
   prisma: Pick<PrismaClient, "appRequest" | "appEnvironmentVariable">;
   workflowRunPollAttempts?: number;
   workflowRunPollIntervalMs?: number;
@@ -54,55 +41,7 @@ type RuntimeDeps = {
   workflowCompletionPollIntervalMs?: number;
   sleep?: (ms: number) => Promise<void>;
   verifyPublishedUrl?: typeof defaultVerifyPublishedUrl;
-  arm: {
-    appServicePlanId(resourceGroup: string, name: string): string;
-    keyVaultId(resourceGroup: string, name: string): string;
-    putWebApp(input: {
-      resourceGroup: string;
-      name: string;
-      location: string;
-      appServicePlanId: string;
-      runtimeStack: string;
-      startupCommand: string;
-      tags: Record<string, string>;
-    }): Promise<{
-      properties?: { defaultHostName?: string };
-      identity?: { principalId?: string };
-    }>;
-    putAppSettings(input: {
-      resourceGroup: string;
-      name: string;
-      settings: Record<string, string>;
-    }): Promise<void>;
-    putPostgresDatabase(input: {
-      resourceGroup: string;
-      serverName: string;
-      databaseName: string;
-      tags: Record<string, string>;
-    }): Promise<void>;
-    putKeyVault(input: {
-      resourceGroup: string;
-      name: string;
-      location: string;
-      tenantId: string;
-      tags: Record<string, string>;
-    }): Promise<{ vaultUri: string }>;
-    putRoleAssignment(input: {
-      scope: string;
-      roleDefinitionId: string;
-      principalId: string;
-    }): Promise<void>;
-    ensureSystemAssignedIdentity(input: {
-      resourceGroup: string;
-      name: string;
-    }): Promise<{ principalId: string }>;
-    webAppId(resourceGroup: string, name: string): string;
-    putUserAssignedIdentity(input: {
-      resourceGroup: string;
-      name: string;
-      location: string;
-      tags: Record<string, string>;
-    }): Promise<{ clientId: string; principalId: string }>;
+  arm: ProvisioningDeps["arm"] & {
     getUserAssignedIdentity(input: {
       resourceGroup: string;
       name: string;
@@ -111,6 +50,7 @@ type RuntimeDeps = {
       | { exists: true; clientId: string; principalId: string }
     >;
     ensureFederatedIdentityCredential(input: {
+      appRequestId: string;
       resourceGroup: string;
       identityName: string;
       name: string;
@@ -119,6 +59,7 @@ type RuntimeDeps = {
   };
   graph: {
     ensureRedirectUri(input: {
+      authorizeMutation?: () => Promise<void>;
       applicationObjectId: string;
       redirectUri: string;
     }): Promise<void>;
@@ -145,6 +86,7 @@ type RuntimeDeps = {
       inputs?: Record<string, string>;
     }): Promise<{ id: string; url: string } | void>;
     getLatestWorkflowRun(input: {
+      attemptId: string;
       owner: string;
       name: string;
       workflowFileName: string;
@@ -229,6 +171,7 @@ async function loadPublishableRequest(
     id: appRequest.id,
     appName: appRequest.appName,
     infrastructureName: appRequest.infrastructureName,
+    azureNameSuffix: appRequest.azureNameSuffix,
     azureResourceGroup: appRequest.azureResourceGroup,
     azureAppServicePlan: appRequest.azureAppServicePlan,
     azurePostgresServer: appRequest.azurePostgresServer,
@@ -432,66 +375,19 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
     };
   }
 
-  async function getLatestWorkflowRunOrNull(input: {
-    owner: string;
-    name: string;
-    workflowFileName: string;
-    branch: string;
+  async function waitForDispatchedRun(input: {
+    owner: string; name: string; workflowFileName: string; branch: string; attemptId: string;
   }) {
-    try {
-      return await deps.github.getLatestWorkflowRun(input);
-    } catch (error) {
-      if (isEmptyWorkflowRunError(error)) {
-        return null;
-      }
-
-      throw error;
-    }
-  }
-
-  async function waitForNewWorkflowRun(
-    input: {
-      owner: string;
-      name: string;
-      workflowFileName: string;
-      branch: string;
-    },
-    previousRunId: string | null,
-  ) {
     const { attempts, intervalMs, sleep } = workflowRunPollingConfig();
-
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      let run: Awaited<ReturnType<typeof deps.github.getLatestWorkflowRun>>;
-
       try {
-        run = await deps.github.getLatestWorkflowRun(input);
+        return await deps.github.getLatestWorkflowRun(input);
       } catch (error) {
-        if (!isEmptyWorkflowRunError(error)) {
-          throw error;
-        }
-
-        if (attempt < attempts - 1) {
-          await sleep(intervalMs);
-          continue;
-        }
-
-        throw new Error(
-          `GitHub workflow dispatch did not produce a new run for ${input.owner}/${input.name} ${input.workflowFileName}.`,
-        );
-      }
-
-      if (!previousRunId || run.id !== previousRunId) {
-        return run;
-      }
-
-      if (attempt < attempts - 1) {
+        if (!isEmptyWorkflowRunError(error) || attempt === attempts - 1) throw error;
         await sleep(intervalMs);
       }
     }
-
-    throw new Error(
-      `GitHub workflow dispatch did not produce a new run for ${input.owner}/${input.name} ${input.workflowFileName}.`,
-    );
+    throw new Error("GitHub did not return a matching dispatch.");
   }
 
   async function waitForSuccessfulWorkflowRun(input: {
@@ -538,7 +434,6 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
         appRequest,
         config,
       );
-      const names = resolvePublishTargetNames(appRequest);
       const tags = buildPublishResourceTags({
         requestId: appRequest.id,
         appName: appRequest.appName,
@@ -550,146 +445,30 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
         supportReference: appRequest.supportReference,
       });
 
-      const databaseProvider = selectedDatabaseProvider(appRequest);
-      const persistMcpTarget = async (target: Partial<ProvisionedPublishTarget>) => {
-        if (appRequest.template.slug !== "mcp-server") return;
-        if (options?.onTargetCreated) await options.onTargetCreated(target);
-        else { await options?.authorizeProviderMutation?.(); await deps.prisma.appRequest.update({where:{id:appRequest.id},data:target}); }
-      };
-
-      if (databaseProvider === "postgresql") {
-        await options?.authorizeProviderMutation?.();
-        await deps.arm.putPostgresDatabase({
-          resourceGroup: config.resourceGroup,
-          serverName: config.postgresServer,
-          databaseName: names.databaseName,
-          tags,
-        });
-        await persistMcpTarget({azureResourceGroup:config.resourceGroup,azurePostgresServer:config.postgresServer,azureDatabaseName:names.databaseName});
-      }
-
-      const environmentVariables =
-        await deps.prisma.appEnvironmentVariable.findMany({
-          where: { appRequestId: appRequest.id },
-        });
-      const hasSecretVariables = environmentVariables.some(
-        (variable) => variable.isSecret,
-      );
-      await options?.authorizeProviderMutation?.();
-      const webApp = await deps.arm.putWebApp({
-        resourceGroup: config.resourceGroup,
-        name: names.webAppName,
-        location: config.location,
-        appServicePlanId: deps.arm.appServicePlanId(
-          config.resourceGroup,
-          config.appServicePlan,
-        ),
-        runtimeStack: appServiceRuntime.azureRuntimeStack,
-        startupCommand: appServiceRuntime.startupCommand,
-        tags,
-      });
-      const azureDefaultHostName =
-        webApp.properties?.defaultHostName ?? names.azureDefaultHostName;
-      const primaryPublishUrl = appRequest.primaryPublishUrl ?? appRequest.publishUrl ?? `https://${azureDefaultHostName}`;
-      if (appRequest.template.slug === "mcp-server") {
-        const partialTarget={azureResourceGroup:config.resourceGroup,azureAppServicePlan:config.appServicePlan,azureWebAppName:names.webAppName,azureDefaultHostName,primaryPublishUrl};
-        // Enrollment normally suspends first publish. Retain cleanup targets
-        // before that stage, fenced by the worker when available.
-        await persistMcpTarget(partialTarget);
-        options?.onSetupStep?.("mcp_identity");
-      }
-      const mcpSettings = appRequest.template.slug === "mcp-server"
-        ? await (deps.ensureMcpIdentity ?? ensureDefaultMcpIdentity)({ appId: appRequest.id, endpointUrl: `${primaryPublishUrl}/api/mcp`, tenantId: config.azureTenantId, authorizeProviderMutation: options?.authorizeProviderMutation })
-        : {};
-
-      // Each app deploys through its own managed identity, which may only
-      // touch this app's Web App.
-      await options?.authorizeProviderMutation?.();
-      const deployIdentity = await deps.arm.putUserAssignedIdentity({
-        resourceGroup: config.resourceGroup,
-        name: names.managedIdentityName,
-        location: config.location,
-        tags,
-      });
-      await options?.authorizeProviderMutation?.();
-      await deps.arm.putRoleAssignment({
-        scope: deps.arm.webAppId(config.resourceGroup, names.webAppName),
-        roleDefinitionId: WEBSITE_CONTRIBUTOR_ROLE_DEFINITION_ID,
-        principalId: deployIdentity.principalId,
-      });
-
-      const secretStore = await configureAppSecretStore({
+      const entraLogin = selectedEntraLogin(appRequest);
+      const target = await provisionAzureTarget({
         deps: { ...deps, config },
         appRequest,
-        webAppName: names.webAppName,
-        webAppPrincipalId: webApp.identity?.principalId,
+        runtime: appServiceRuntime,
         tags,
-        hasUserSecrets: hasSecretVariables,
-        secrets: managedSecretValues(config, {
-          databaseProvider,
-          databaseName: names.databaseName,
-          entraLogin: selectedEntraLogin(appRequest),
+        entraLogin,
+        databaseProvider: selectedDatabaseProvider(appRequest),
+        ...options,
+        onTargetCreated: options?.onTargetCreated ?? (async data => {
+          await options?.authorizeProviderMutation?.();
+          await deps.prisma.appRequest.update({ where: { id: appRequestId }, data });
         }),
-        authorizeProviderMutation: options?.authorizeProviderMutation,
-        onVaultReady: async (metadata) => {
-          await deps.prisma.appRequest.update({
-            where: { id: appRequest.id },
-            data: metadata,
-          });
-        },
-      });
-      const keyVaultName = secretStore.azureKeyVaultName;
-      const keyVaultUri = secretStore.azureKeyVaultUri;
-
-      const settings: Record<string, string> = {
-        ...buildUserAppSettings(environmentVariables, keyVaultUri),
-        ...secretStore.settings,
-        NODE_ENV: "production",
-        CU_LAUNCH_APP_ID: appRequest.id,
-        ...buildAppDirectorySettings(appRequest.id, selectedEntraLogin(appRequest)),
-        ...appServiceDeploymentSettings(appServiceRuntime),
-        ...mcpSettings,
-      };
-
-      if (selectedEntraLogin(appRequest)) {
-        settings.AUTH_URL = primaryPublishUrl;
-        settings.NEXTAUTH_URL = primaryPublishUrl;
-        settings.AUTH_MICROSOFT_ENTRA_ID_ID = config.entraClientId;
-        settings.AUTH_MICROSOFT_ENTRA_ID_ISSUER = config.entraIssuer;
-      }
-
-      await options?.authorizeProviderMutation?.();
-      await deps.arm.putAppSettings({
-        resourceGroup: config.resourceGroup,
-        name: names.webAppName,
-        settings,
       });
 
-      if (selectedEntraLogin(appRequest)) {
+      if (entraLogin) {
         await options?.authorizeProviderMutation?.();
         await deps.graph.ensureRedirectUri({
           applicationObjectId: config.entraAppObjectId,
-          redirectUri: `${primaryPublishUrl}${selectedEntraCallbackPath(
-            appRequest,
-            config,
-          )}`,
+          ...(options?.authorizeProviderMutation ? { authorizeMutation: options.authorizeProviderMutation } : {}),
+          redirectUri: `${target.primaryPublishUrl}${selectedEntraCallbackPath(appRequest, config)}`,
         });
       }
-
-      return {
-        azureResourceGroup: config.resourceGroup,
-        azureAppServicePlan: config.appServicePlan,
-        azureWebAppName: names.webAppName,
-        azurePostgresServer: config.postgresServer,
-        azureDatabaseName:
-          databaseProvider === "postgresql" ? names.databaseName : null,
-        azureKeyVaultName: keyVaultName ?? null,
-        azureKeyVaultUri: keyVaultUri ?? null,
-        azureManagedIdentityName: names.managedIdentityName,
-        azureManagedIdentityClientId: deployIdentity.clientId,
-        azureDefaultHostName,
-        primaryPublishUrl,
-      };
+      return target;
     },
     async deployRepository(
       appRequestId: string,
@@ -706,12 +485,13 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       const reviewedCommit = needsImportedLoginReview(appRequest)
         ? await (deps.assertImportedLoginReviewForFirstPublish ?? assertImportedLoginReviewForFirstPublish)(appRequestId)
         : null;
-      let expectedHeadSha = reviewedCommit;
+      let dispatchWorkflow: string | undefined;
       if (reviewedCommit) {
         const head = await deps.github.getBranchHead({ owner, name, branch });
         if (head.sha !== reviewedCommit) throw new Error("The app code changed after sign-in review. Review its current commit before publishing.");
         const files = await deps.github.readRepositoryTextFiles({ owner, name, ref: head.sha, paths: [AZURE_DEPLOY_WORKFLOW_PATH] });
         const workflow = files[AZURE_DEPLOY_WORKFLOW_PATH] ?? "";
+        dispatchWorkflow = workflow;
         if (!supportsReviewedCommitCheckout(workflow, true)) {
           throw new Error("Update this app's publishing preparation to support the reviewed commit before its first publish.");
         }
@@ -724,6 +504,7 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       });
       await options?.authorizeProviderMutation?.();
       await deps.arm.ensureFederatedIdentityCredential({
+        appRequestId,
         resourceGroup: config.resourceGroup,
         identityName: names.managedIdentityName,
         name: names.federatedCredentialName,
@@ -781,7 +562,6 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       });
       if (currentRequest?.deploymentTriggerMode === "PUSH_TO_DEPLOY" && !reviewedCommit) {
         const head = await deps.github.getBranchHead({ owner, name, branch });
-        if (reviewedCommit && head.sha !== expectedHeadSha) throw new Error("The app code changed after sign-in review. Review its current commit before publishing.");
         const files = await deps.github.readRepositoryTextFiles({
           owner,
           name,
@@ -793,9 +573,10 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
           throw new Error("Deployment workflow was not found in the managed repository.");
         }
         const patched = enablePushTriggerForAzureWorkflow(workflow, branch);
+        dispatchWorkflow = patched.content;
         if (patched.changed) {
           await options?.authorizeProviderMutation?.();
-          const committed = await deps.github.commitFiles({
+          await deps.github.commitFiles({
             owner,
             name,
             branch,
@@ -803,36 +584,35 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
             message: "Enable push-to-deploy [skip ci]",
             files: { [AZURE_DEPLOY_WORKFLOW_PATH]: patched.content },
           });
-          // Only this portal-authored workflow change may follow the reviewed
-          // application commit; the deployed checkout remains pinned below.
-          if (reviewedCommit) expectedHeadSha = committed.commitSha;
         }
       }
 
-      const workflowRunInput = {
-        owner,
-        name,
-        workflowFileName: WORKFLOW_FILE_NAME,
-        branch,
+      // Existing workflows may lack the optional input. They can still use
+      // GitHub's exact dispatch response, never an unrelated latest run.
+      if (options?.attemptId && dispatchWorkflow === undefined) {
+        const head = await deps.github.getBranchHead({ owner, name, branch });
+        const files = await deps.github.readRepositoryTextFiles({ owner, name, ref: head.sha, paths: [AZURE_DEPLOY_WORKFLOW_PATH] });
+        dispatchWorkflow = files[AZURE_DEPLOY_WORKFLOW_PATH];
+      }
+      const attemptId = supportsDispatchCorrelation(dispatchWorkflow ?? "") ? options?.attemptId : undefined;
+      const inputs = {
+        ...(attemptId ? { cu_launch_attempt_id: attemptId } : {}),
+        ...(reviewedCommit ? { cu_launch_commit_sha: reviewedCommit } : {}),
       };
-      const previousRun = await getLatestWorkflowRunOrNull(workflowRunInput);
       await options?.authorizeProviderMutation?.();
-      if (reviewedCommit && (await deps.github.getBranchHead({ owner, name, branch })).sha !== expectedHeadSha) {
+      if (reviewedCommit && (await deps.github.getBranchHead({ owner, name, branch })).sha !== reviewedCommit) {
         throw new Error("The app code changed after sign-in review. Review its current commit before publishing.");
       }
-      await options?.onWorkflowDispatching?.();
+      await options?.onWorkflowDispatching?.(reviewedCommit ?? "github.sha");
       const dispatchedRun = await deps.github.dispatchWorkflow({
-        owner,
-        name,
-        workflowFileName: WORKFLOW_FILE_NAME,
-        ref: branch,
-        ...(reviewedCommit ? { inputs: { cu_launch_commit_sha: reviewedCommit } } : {}),
+        owner, name, workflowFileName: WORKFLOW_FILE_NAME, ref: branch,
+        ...(Object.keys(inputs).length ? { inputs } : {}),
       });
       options?.onWorkflowDispatched?.();
-      const run = dispatchedRun ?? await waitForNewWorkflowRun(
-        workflowRunInput,
-        previousRun?.id ?? null,
-      );
+      if (!dispatchedRun && !attemptId) throw new Error("GitHub accepted the deployment without a run ID. Administrator review is required.");
+      const run = dispatchedRun || await waitForDispatchedRun({
+        owner, name, workflowFileName: WORKFLOW_FILE_NAME, branch, attemptId: attemptId!,
+      });
       lastDeploymentRun = { owner, name, runId: run.id, ...(reviewedCommit ? { firstPublish: { appId: appRequestId, branch, commitSha: reviewedCommit, authorize: options?.authorizeProviderMutation } } : {}) };
 
       const deployment = {

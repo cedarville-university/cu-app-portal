@@ -1,3 +1,4 @@
+import { getImportedLoginReview, needsImportedLoginReview } from "@/features/repository-imports/login-review";
 import { appAccessWhere, appListWhereForUser } from "@/features/app-requests/access";
 import {
   summarizePortalApp,
@@ -13,16 +14,18 @@ import { lastDatabaseVerification } from "@/features/app-operations/last-databas
 
 const appSummaryInclude = {
   mcpConfiguration: true,
+  launchAlias: { select: { alias: true } },
   template: { select: { slug: true, name: true } },
   repositoryImport: { select: { preparationStatus: true } },
   publishAttempts: {
-    orderBy: { createdAt: "desc" as const },
+    orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }],
     take: 1,
     select: {
       id: true,
       status: true,
       stage: true,
       githubWorkflowRunUrl: true,
+      dispatchReviewAt: true,
       startedAt: true,
       finishedAt: true,
     },
@@ -68,7 +71,10 @@ export async function getAccessibleAppSummary(
     throw new PortalApiError("NOT_FOUND", "App not found.");
   }
 
-  const summary = summarizePortalApp(app, await repositoryAccessForActor(actor, app));
+  const loginReview = needsImportedLoginReview(app) && app.repositoryStatus === "READY"
+    && app.repositoryImport?.preparationStatus === "COMMITTED"
+    ? await getImportedLoginReview(actor, requestId) : undefined;
+  const summary = summarizePortalApp({ ...app, loginReview }, await repositoryAccessForActor(actor, app));
   summary.database.lastVerification = await lastDatabaseVerification(app.id);
   return summary;
 }
@@ -89,6 +95,7 @@ export async function getAccessiblePublishAttemptSummary(
       status: true,
       stage: true,
       githubWorkflowRunUrl: true,
+      dispatchReviewAt: true,
       startedAt: true,
       finishedAt: true,
       appRequest: { select: { id: true } },

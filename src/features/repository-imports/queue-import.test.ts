@@ -110,13 +110,15 @@ describe("queueExternalRepositoryImport", () => {
     expect(tx.appRequest.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         repositoryStatus: "PENDING",
-        repositoryOwner: "cedarville-it",
-        repositoryName: "campus-dashboard",
+        repositoryOwner: null,
+        repositoryName: null,
         repositoryUrl: null,
       }),
     });
     expect(tx.repositoryImport.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
+        targetRepositoryOwner: "cedarville-it",
+        targetRepositoryName: "campus-dashboard",
         importStatus: "PENDING",
         preparationStatus: "NOT_STARTED",
       }),

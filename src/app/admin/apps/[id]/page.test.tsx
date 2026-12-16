@@ -29,6 +29,10 @@ vi.mock("@/features/admin/guard", () => ({
   AdminNotAuthorized: () => <div>Not Authorized</div>,
 }));
 
+vi.mock("@/features/collaboration-invites/removal-actions", () => ({
+  removeAndReport: vi.fn(), retryAndReport: vi.fn(),
+}));
+
 vi.mock("@/features/admin/actions", () => ({
   addAppCollaboratorAction: vi.fn(),
   reassignAppOwnerAction: vi.fn(),
@@ -45,6 +49,7 @@ vi.mock("@/features/app-deletion/actions", () => ({
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    repositoryAccessGrant: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
     appRequest: {
       findUnique: vi.fn(),
     },
@@ -162,6 +167,24 @@ describe("AdminAppDetailPage", () => {
       "href",
       "/admin/apps",
     );
+  });
+
+  it("separates portal removal from pending GitHub cleanup and shows per-setting checks", async () => {
+    mockAppDetail();
+    const request = await prisma.appRequest.findUnique({ where: { id: "app-1" } });
+    const checkedAt = "2026-12-16T12:00:00.000Z";
+    vi.mocked(prisma.appRequest.findUnique).mockResolvedValue({
+      ...request, dependabotChecks: { alerts: { checkedAt, status: "denied" }, updates: { checkedAt, status: "enabled" } },
+    } as NonNullable<typeof request>);
+    vi.mocked(prisma.repositoryAccessGrant.findMany).mockResolvedValueOnce([{
+      id: "grant-1", githubUsername: "prior-name", actorUserId: "former-collaborator",
+    }] as never);
+    render(await AdminAppDetailPage({ params: Promise.resolve({ id: "app-1" }), searchParams: Promise.resolve({ removal: "failed" }) }));
+    expect(screen.getByText(/Portal access removed. GitHub access removal still needs attention/)).toBeInTheDocument();
+    expect(screen.getByText(/@prior-name is pending/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry GitHub removal" })).toBeInTheDocument();
+    expect(screen.getByText(/Dependabot alerts were denied/)).toBeInTheDocument();
+    expect(screen.getByText(/Dependabot security updates were enabled/)).toBeInTheDocument();
   });
 
   it("renders status, links, and management forms", async () => {

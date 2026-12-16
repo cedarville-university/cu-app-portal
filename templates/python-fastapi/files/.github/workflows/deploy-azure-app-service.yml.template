@@ -1,7 +1,13 @@
 name: Deploy to Azure App Service
+run-name: CU Launch ${{ inputs.cu_launch_attempt_id || github.sha }}
 
 on:
   workflow_dispatch:
+    inputs:
+      cu_launch_attempt_id:
+        description: CU Launch publish attempt
+        required: false
+        type: string
 
 permissions:
   id-token: write

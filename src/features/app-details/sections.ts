@@ -21,8 +21,8 @@ export function canOpenAppDetailsSection(
   userId: string,
   isAdmin: boolean,
 ) {
-  return isAdmin || app.publishStatus === "SUCCEEDED" || app.publishStatus === "FAILED"
-    || (section === "security" && app.userId === userId);
+  return isAdmin || app.publishStatus === "DELETED" || app.publishStatus === "SUCCEEDED" || app.publishStatus === "FAILED"
+    || ((section === "security" || section === "support") && app.userId === userId);
 }
 
 export const appDetailsGroups: Array<{ title: string; open: boolean; sections: AppDetailsSection[] }> = [

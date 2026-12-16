@@ -1,14 +1,18 @@
+import { RemovalStatus } from "@/features/collaboration-invites/removal-status";
+import { pendingRevocations } from "@/features/collaboration-invites/remove-collaborator";
+import { removeAndReport } from "@/features/collaboration-invites/removal-actions";
+import { DependabotStatus } from "@/features/repositories/dependabot-status";
 import { getAppPageMetadata } from "@/features/navigation/page-metadata";
 import Link from "next/link";
 import React from "react";
 import {
   addAppCollaboratorAction,
   reassignAppOwnerAction,
-  removeAppCollaboratorAction,
 } from "@/features/admin/actions";
 import { AdminNotAuthorized, getAdminUserIdOrNull } from "@/features/admin/guard";
 import { createdDate, StatusBadge, userLabel } from "@/features/admin/status";
 import { deleteAppFormAction } from "@/features/app-deletion/actions";
+import { azureResources, deletionSnapshot } from "@/features/app-deletion/targets";
 import { ConfirmDeleteForm } from "@/features/app-deletion/confirm-delete-form";
 import { PendingSubmitButton } from "@/features/forms/pending-submit-button";
 import { PublishingRecoveryPanel } from "@/features/admin/publishing-recovery-panel";
@@ -30,8 +34,9 @@ export async function generateMetadata({
 }
 
 export default async function AdminAppDetailPage({
-  params,
+  params, searchParams,
 }: {
+  searchParams?: Promise<{ removal?: string }>;
   params: Promise<{ id: string }>;
 }) {
   const adminUserId = await getAdminUserIdOrNull();
@@ -46,6 +51,7 @@ export default async function AdminAppDetailPage({
       where: { id },
       include: {
         template: { select: { slug: true } },
+        mcpConfiguration: { select: { applicationObjectId: true } },
         repositoryImport: { select: { sourceRepositoryUrl: true } },
         publishAttempts: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1 },
         user: {
@@ -89,10 +95,9 @@ export default async function AdminAppDetailPage({
   const collaborators = request.collaborators.map((access) => access.user);
   const canDeleteGitHub =
     request.repositoryStatus !== "DELETED" &&
-    Boolean(request.repositoryOwner && request.repositoryName);
-  const canDeleteAzure =
-    request.publishStatus !== "DELETED" &&
-    Boolean(request.azureWebAppName || request.azureDatabaseName);
+    Boolean(request.repositoryUrl && request.repositoryOwner && request.repositoryName);
+  const azure = azureResources(request);
+  const canDeleteAzure = azure.length > 0;
 
   return (
     <>
@@ -208,6 +213,9 @@ export default async function AdminAppDetailPage({
           </div>
           <div className="status-row">Publishing setup: {request.publishingSetupStatus}</div>
           {request.publishAttempts?.[0] ? <>
+            {request.publishAttempts[0].dispatchReviewAt ? (
+              <div className="warning-box">Check GitHub for a deployment matching attempt {request.publishAttempts[0].id} before closing this attempt. CU Launch will not dispatch it again.</div>
+            ) : null}
             <div className="status-row">Latest attempt: {request.publishAttempts[0].status} · {request.publishAttempts[0].stage}</div>
             <div className="status-row">Started: {request.publishAttempts[0].startedAt?.toISOString() ?? "Not started"}</div>
             <div className="status-row">Worker heartbeat: {request.publishAttempts[0].workerHeartbeatAt?.toISOString() ?? "No heartbeat recorded"}</div>
@@ -218,9 +226,11 @@ export default async function AdminAppDetailPage({
         <PublishingRecoveryPanel appRequestId={request.id} />
       </section>
 
+      {request.repositoryStatus === "READY" && <DependabotStatus checks={request.dependabotChecks} />}
       <div className="grid grid--2" style={{ gap: "1rem", marginTop: "1rem" }}>
         <section className="card">
           <h2 style={{ marginBottom: "0.75rem" }}>Collaborators</h2>
+          <RemovalStatus appId={request.id} admin pending={await pendingRevocations(request.id)} outcome={(await searchParams)?.removal} />
           <form
             action={addAppCollaboratorAction.bind(null, request.id)}
             className="form-stack"
@@ -254,10 +264,10 @@ export default async function AdminAppDetailPage({
               <p className="section-title">Remove collaborators</p>
               {collaborators.map((user) => (
                 <form
-                  action={removeAppCollaboratorAction.bind(
+                  action={removeAndReport.bind(
                     null,
                     request.id,
-                    user.id,
+                    user.id, true,
                   )}
                   key={user.id}
                 >
@@ -314,6 +324,10 @@ export default async function AdminAppDetailPage({
       <section className="card" style={{ marginTop: "1rem" }}>
         <h2 style={{ marginBottom: "0.75rem" }}>Danger Zone</h2>
         <ConfirmDeleteForm
+          appName={request.appName}
+          snapshot={deletionSnapshot(request)}
+          github={canDeleteGitHub ? `${request.repositoryOwner}/${request.repositoryName}` : undefined}
+          azure={azure}
           action={deleteAppFormAction.bind(null, request.id)}
           className="form-stack"
         >
@@ -349,17 +363,8 @@ export default async function AdminAppDetailPage({
                   <label>
                     <input name="deleteAzure" type="checkbox" />
                     <span>
-                      Delete Azure deployment
-                      {request.azureWebAppName ? (
-                        <>: Web App {request.azureWebAppName}</>
-                      ) : null}
-                      {request.azureDatabaseName ? (
-                        <>
-                          {" "}
-                          and PostgreSQL database {request.azureDatabaseName}
-                        </>
-                      ) : null}
-                    </span>
+                      Delete Azure deployment — {azure.join(", ")}
+                  </span>
                   </label>
                 ) : (
                   <p

@@ -1,3 +1,5 @@
+import type { DependabotChecks } from "./dependabot-checks";
+import { DispatchRejected } from "../publishing/dispatch";
 import { dependabotUpdates } from "./dependabot-updates";
 import { createSign } from "node:crypto";
 import sodium from "libsodium-wrappers";
@@ -81,6 +83,7 @@ type DispatchWorkflowInput = {
 };
 
 type GetLatestWorkflowRunInput = {
+  attemptId?: string;
   owner: string;
   name: string;
   workflowFileName: string;
@@ -199,6 +202,7 @@ type GitHubActionsSecretResponse = {
 
 type GitHubWorkflowRunsResponse = {
   workflow_runs: Array<{
+    display_title?: string;
     id: number;
     html_url: string;
     status: string;
@@ -602,59 +606,58 @@ export function createGitHubAppClient({
     };
   }
 
-  async function verifyDependabotSetting(isEnabled: () => Promise<boolean>, setting: string) {
-    if (await isEnabled()) return;
-
-    for (const delay of DEPENDABOT_VERIFICATION_DELAYS_MS) {
-      await sleepImpl(delay);
-      if (await isEnabled()) return;
+  async function checkDependabotSettings(
+    { owner, name }: GetRepositoryInput, installationHeaders?: HeadersInit,
+  ): Promise<DependabotChecks> {
+    const base = `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}`;
+    let headers = installationHeaders;
+    async function check(key: keyof DependabotChecks): Promise<DependabotChecks["alerts"]> {
+      const alerts = key === "alerts";
+      const url = `${base}/${alerts ? "vulnerability-alerts" : "automated-security-fixes"}`;
+      let status: DependabotChecks["alerts"]["status"] = "unconfirmed";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const signal = AbortSignal.timeout(8_000);
+          headers ??= await withInstallationHeaders({
+            repositories: [name], permissions: { administration: "write" },
+          }, signal);
+          const options = { headers, signal, redirect: "error" } as const;
+          async function read() {
+            const response = await fetchImpl(url, options);
+            await requireGitHubStatus(response, alerts ? [204, 404] : [200, 404]);
+            if (response.status === 404) return "unconfirmed";
+            if (alerts) return "enabled";
+            const data = await readJson<{ enabled: boolean; paused: boolean }>(response);
+            if (data.paused === true) return "paused";
+            return data.enabled === true ? "enabled" : "unconfirmed";
+          }
+          status = await read();
+          if (status !== "enabled") {
+            await requireGitHubStatus(await fetchImpl(url, { ...options, method: "PUT" }), alerts ? [202, 204] : [204]);
+            for (const delay of [0, ...DEPENDABOT_VERIFICATION_DELAYS_MS]) {
+              if (delay) await sleepImpl(delay);
+              status = await read();
+              if (status === "enabled") break;
+            }
+          }
+          break;
+        } catch (error) {
+          const code = (error as GitHubApiError | null)?.status;
+          if (code === 401 || code === 403) {
+            status = "denied";
+            break;
+          }
+          if (attempt || (code && code < 500 && code !== 408 && code !== 429)) break;
+          await sleepImpl(250);
+        }
+      }
+      if (status !== "enabled") {
+        console.warn("Could not verify Dependabot setting for managed repository.", { owner, name, key, status });
+      }
+      return { status, checkedAt: new Date().toISOString() };
     }
-
-    throw new Error(`GitHub did not confirm that ${setting} was enabled.`);
-  }
-
-  async function checkDependabotSettings({ owner, name }: GetRepositoryInput, installationHeaders?: HeadersInit) {
-    try {
-      const signal = AbortSignal.timeout(8_000);
-      const headers = installationHeaders ?? await withInstallationHeaders({
-        repositories: [name], permissions: { administration: "write" },
-      }, signal);
-      const base = `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}`;
-      const alertsUrl = `${base}/vulnerability-alerts`;
-      const updatesUrl = `${base}/automated-security-fixes`;
-      const options = { headers, signal, redirect: "error" } as const;
-
-      async function alertsEnabled() {
-        const response = await fetchImpl(alertsUrl, options);
-        await requireGitHubStatus(response, [204, 404]);
-        return response.status === 204;
-      }
-
-      async function securityUpdatesEnabled() {
-        const response = await fetchImpl(updatesUrl, options);
-        await requireGitHubStatus(response, [200, 404]);
-        if (response.status === 404) return false;
-        const settings = await readJson<{ enabled: boolean; paused: boolean }>(response);
-        return settings.enabled === true && settings.paused !== true;
-      }
-
-      if (!(await alertsEnabled())) {
-        await requireGitHubStatus(await fetchImpl(alertsUrl, { ...options, method: "PUT" }), [202, 204]);
-        await verifyDependabotSetting(alertsEnabled, "Dependabot alerts");
-      }
-
-      if (!(await securityUpdatesEnabled())) {
-        await requireGitHubStatus(await fetchImpl(updatesUrl, { ...options, method: "PUT" }), [204]);
-        await verifyDependabotSetting(securityUpdatesEnabled, "Dependabot security updates");
-      }
-    } catch (error) {
-      // GitHub security settings can be repaired independently of repository provisioning.
-      console.warn("Could not verify Dependabot settings for managed repository.", {
-        owner,
-        name,
-        error: error instanceof Error ? error.message : "Unknown error",
-      });
-    }
+    // Updates can be checked independently even when the alerts read was denied.
+    return { alerts: await check("alerts"), updates: await check("updates") };
   }
 
   return {
@@ -968,15 +971,15 @@ export function createGitHubAppClient({
             headers,
           });
 
-          await checkDependabotSettings({ owner, name }, headers);
+          const dependabotChecks = await checkDependabotSettings({ owner, name }, headers);
           return {
+            dependabotChecks,
             ...toRepositoryMetadata(repository),
             defaultBranch,
           };
         }
 
-        await checkDependabotSettings({ owner, name }, headers);
-        return toRepositoryMetadata(repository);
+        return { ...toRepositoryMetadata(repository), dependabotChecks: await checkDependabotSettings({ owner, name }, headers) };
       }
 
       let updatedRepository: GitHubRepositoryResponse | null = null;
@@ -1041,8 +1044,7 @@ export function createGitHubAppClient({
         throw new Error("GitHub repository initialization did not complete.");
       }
 
-      await checkDependabotSettings({ owner, name }, headers);
-      return toRepositoryMetadata(updatedRepository);
+      return { ...toRepositoryMetadata(updatedRepository), dependabotChecks: await checkDependabotSettings({ owner, name }, headers) };
     },
     async updateRepositoryDefaultBranch({
       owner,
@@ -1095,11 +1097,13 @@ export function createGitHubAppClient({
       name,
       username,
     }: RemoveRepositoryCollaboratorInput) {
-      const headers = await withInstallationHeaders();
+      const signal = AbortSignal.timeout(15_000);
+      const headers = await withInstallationHeaders(undefined, signal);
       const response = await fetchImpl(
         `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}/collaborators/${githubPathSegment(username)}`,
         {
           method: "DELETE",
+          signal,
           headers,
         },
       );
@@ -1197,16 +1201,22 @@ export function createGitHubAppClient({
       ref,
       inputs,
     }: DispatchWorkflowInput) {
-      const headers = await withInstallationHeaders();
+      const headers = await withInstallationHeaders().catch(() => {
+        throw new DispatchRejected("GitHub credentials were unavailable before dispatch.");
+      });
       const response = await fetchImpl(
         `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}/actions/workflows/${githubPathSegment(workflowFileName)}/dispatches`,
         {
           method: "POST",
           headers,
+          signal: AbortSignal.timeout(30_000),
           body: JSON.stringify({ ref, return_run_details: true, ...(inputs ? { inputs } : {}) }),
         },
       );
 
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+        throw new DispatchRejected(`GitHub rejected the deployment dispatch (HTTP ${response.status}).`);
+      }
       await requireGitHubStatus(response, [200, 204]);
       // Older GitHub versions may still return no content. Never redispatch:
       // the runtime can discover that accepted dispatch through its read path.
@@ -1226,18 +1236,26 @@ export function createGitHubAppClient({
       name,
       workflowFileName,
       branch,
+      attemptId,
     }: GetLatestWorkflowRunInput) {
       const headers = await withInstallationHeaders();
       const data = await readJson<GitHubWorkflowRunsResponse>(
         await fetchImpl(
-          `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}/actions/workflows/${githubPathSegment(workflowFileName)}/runs?branch=${encodeURIComponent(branch)}&per_page=1`,
+          `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}/actions/workflows/${githubPathSegment(workflowFileName)}/runs?branch=${encodeURIComponent(branch)}&${attemptId ? "event=workflow_dispatch&per_page=100" : "per_page=1"}`,
           {
             method: "GET",
             headers,
           },
         ),
       );
-      const run = data.workflow_runs[0];
+      const matches = attemptId ? data.workflow_runs.filter(run =>
+        run.event === "workflow_dispatch" && run.display_title === `CU Launch ${attemptId}`
+        && run.head_branch === branch && run.path === `.github/workflows/${workflowFileName}`
+        && run.head_repository?.full_name?.toLowerCase() === `${owner}/${name}`.toLowerCase()
+        && Number.isSafeInteger(run.id) && run.id > 0
+      ) : data.workflow_runs;
+      if (attemptId && matches.length > 1) throw new Error("Multiple deployments match this publish attempt.");
+      const run = matches[0];
 
       if (!run) {
         throw new Error(

@@ -144,6 +144,8 @@ function createDeps(
   overrides: Partial<Parameters<typeof preflightPublishingSetup>[1]> = {},
 ) {
   const deps = {
+    withEnvironmentLock: async <T>(_id: string, fn: (db: never) => Promise<T>) =>
+      fn({ appEnvironmentVariable: { findMany: async () => [] } } as never),
     config: {
       resourceGroup: "rg-cu-apps-published",
       appServicePlan: "asp-cu-apps-published",
@@ -161,6 +163,7 @@ function createDeps(
       entraAppObjectId: "entra-object-id",
     },
     arm: {
+      assertOwnedWebApp: vi.fn(),
       appServicePlanId: vi.fn(() => "/plans/asp-cu-apps-published"),
       getAppSettings: vi.fn().mockResolvedValue({
         exists: true,
@@ -292,7 +295,7 @@ describe("publishing setup service", () => {
     const deps = createDeps();
     vi.mocked(deps.arm.putWebApp).mockRejectedValue(new Error("web app unavailable"));
     await expect(repairPublishingSetup("req_123", deps)).rejects.toThrow();
-    expect(prisma.appRequest.update).toHaveBeenCalledWith(expect.objectContaining({
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ azurePostgresServer: deps.config.postgresServer,
         azureDatabaseName: expect.stringMatching(/^db_/) }),
     }));
@@ -301,7 +304,7 @@ describe("publishing setup service", () => {
     findAppRequest.mockResolvedValue({...noFeatureAppRequest,template:{slug:"mcp-server"},submittedConfig:{databaseProvider:"postgresql",entraLogin:true}});
     const deps=createDeps({ensureMcpIdentity:vi.fn().mockRejectedValue(new Error("enrollment required"))});
     await expect(repairPublishingSetup("req_123",deps)).rejects.toThrow();
-    expect(prisma.appRequest.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({azurePostgresServer:deps.config.postgresServer,azureDatabaseName:expect.stringMatching(/^db_/)})}));
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({azurePostgresServer:deps.config.postgresServer,azureDatabaseName:expect.stringMatching(/^db_/)})}));
   });
   it.each(["none","postgresql"] as const)("repairs MCP %s settings through the shared database provisioning path", async (databaseProvider) => {
     findAppRequest.mockResolvedValue({...noFeatureAppRequest,template:{slug:"mcp-server"},submittedConfig:{databaseProvider,entraLogin:true}});
@@ -354,7 +357,7 @@ describe("publishing setup service", () => {
     expect(settings.AUTH_SECRET).toContain("/AUTH-SECRET)");
     expect(settings.AUTH_MICROSOFT_ENTRA_ID_SECRET).toContain("/AUTH-MICROSOFT-ENTRA-ID-SECRET)");
     expect(settings.EXISTING_CUSTOM_SETTING).toBe("keep-me");
-    expect(prisma.appRequest.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ azureKeyVaultUri: vaultUri }) }));
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ azureKeyVaultUri: vaultUri }) }));
   });
 
   it("flags plaintext managed credentials without putting values in check metadata", async () => {
@@ -380,7 +383,7 @@ describe("publishing setup service", () => {
     vi.mocked(deps.createKeyVaultClient).mockReturnValue({ setSecret: vi.fn().mockRejectedValue(new Error("Azure Key Vault request failed: 403")) });
     await expect(repairPublishingSetup("req_123", deps)).rejects.toThrow("Azure Key Vault request failed: 403");
     expect(deps.arm.putAppSettings).not.toHaveBeenCalled();
-    expect(prisma.appRequest.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ publishingSetupStatus: "BLOCKED" }) }));
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ publishingSetupStatus: "BLOCKED" }) }));
   });
 
   it.each(["raw-secret", "@Microsoft.KeyVault(SecretUri=https://other.vault.azure.net/secrets/AUTH-SECRET)", ""])("rejects an unsafe managed reference (%s)", async (authSecret) => {
@@ -410,8 +413,8 @@ describe("publishing setup service", () => {
     expect(deps.arm.putPostgresDatabase).toHaveBeenCalledTimes(1);
     expect(deps.arm.putWebApp).not.toHaveBeenCalled();
     expect(deps.arm.putAppSettings).not.toHaveBeenCalled();
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         publishingSetupStatus: "NEEDS_REPAIR",
         publishingSetupErrorSummary: expect.any(String),
@@ -1135,6 +1138,7 @@ describe("publishing setup service", () => {
       principalId: "identity-principal",
     });
     expect(deps.arm.ensureFederatedIdentityCredential).toHaveBeenCalledWith({
+      appRequestId: appRequest.id,
       resourceGroup: "rg-cu-apps-published",
       identityName: "id-campus-dashboard-req123",
       name: "github-campus-dashboard-req123",
@@ -1152,16 +1156,16 @@ describe("publishing setup service", () => {
         startupCommand: "npm start",
       }),
     );
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         azureManagedIdentityName: "id-campus-dashboard-req123",
         azureManagedIdentityClientId: "identity-client-id",
       }),
     });
     expect("dispatchWorkflow" in deps.github).toBe(false);
-    expect(prisma.appRequest.update).toHaveBeenLastCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenLastCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         publishingSetupStatus: "READY",
         publishingSetupErrorSummary: null,
@@ -1171,11 +1175,11 @@ describe("publishing setup service", () => {
 
   it("does not rewrite the repairing state after the action already claimed it", async () => {
     const deps = createDeps();
-    const attemptClaimedAt = new Date("2026-08-19T13:00:00.000Z");
+    const setupRepairToken = "claim-1";
 
     await repairPublishingSetup("req_123", deps, {
       statusAlreadyClaimed: true,
-      attemptClaimedAt,
+      setupRepairToken,
     });
 
     expect(prisma.appRequest.update).not.toHaveBeenCalledWith({
@@ -1190,8 +1194,10 @@ describe("publishing setup service", () => {
 
   it("treats a lost claim after successful external repair as stale without persisting final results", async () => {
     const deps = createDeps();
-    const attemptClaimedAt = new Date("2026-08-19T13:01:00.000Z");
+    const setupRepairToken = "claim-1";
     vi.mocked(prisma.appRequest.updateMany)
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
@@ -1199,20 +1205,19 @@ describe("publishing setup service", () => {
     await expect(
       repairPublishingSetup("req_123", deps, {
         statusAlreadyClaimed: true,
-        attemptClaimedAt,
+        setupRepairToken,
       }),
     ).rejects.toThrow(/no longer current/i);
 
     expect(deps.arm.putWebApp).toHaveBeenCalledTimes(1);
-    expect(prisma.appRequest.updateMany).toHaveBeenNthCalledWith(3, {
+    expect(prisma.appRequest.updateMany).toHaveBeenNthCalledWith(5, {
       where: {
         id: "req_123",
         publishingSetupStatus: "REPAIRING",
-        updatedAt: attemptClaimedAt,
+        setupRepairToken,
       },
       data: expect.objectContaining({
         azureWebAppName: "app-campus-dashboard-req123",
-        updatedAt: attemptClaimedAt,
       }),
     });
     expect(prisma.publishSetupCheck.deleteMany).not.toHaveBeenCalled();
@@ -1221,18 +1226,18 @@ describe("publishing setup service", () => {
 
   it("does not persist preflight status or checks after a claimed repair loses ownership", async () => {
     const deps = createDeps();
-    const attemptClaimedAt = new Date("2026-08-19T13:02:00.000Z");
+    const setupRepairToken = "claim-1";
     vi.mocked(prisma.appRequest.updateMany).mockResolvedValueOnce({ count: 0 });
 
     await expect(
-      preflightPublishingSetup("req_123", deps, { attemptClaimedAt }),
+      preflightPublishingSetup("req_123", deps, { setupRepairToken }),
     ).rejects.toThrow(/no longer current/i);
 
     expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
       where: {
         id: "req_123",
         publishingSetupStatus: "REPAIRING",
-        updatedAt: attemptClaimedAt,
+        setupRepairToken,
       },
       data: expect.objectContaining({ publishingSetupStatus: "READY" }),
     });
@@ -1242,13 +1247,13 @@ describe("publishing setup service", () => {
 
   it("does not persist repaired resource fields after the attempt loses its claim", async () => {
     const deps = createDeps();
-    const attemptClaimedAt = new Date("2026-08-19T13:03:00.000Z");
+    const setupRepairToken = "claim-1";
     vi.mocked(prisma.appRequest.updateMany).mockResolvedValueOnce({ count: 0 });
 
     await expect(
       repairPublishingSetup("req_123", deps, {
         statusAlreadyClaimed: true,
-        attemptClaimedAt,
+        setupRepairToken,
       }),
     ).rejects.toThrow(/no longer current/i);
 
@@ -1271,13 +1276,13 @@ describe("publishing setup service", () => {
         putWebApp: vi.fn().mockRejectedValue(providerError),
       },
     });
-    const attemptClaimedAt = new Date("2026-08-19T13:04:00.000Z");
+    const setupRepairToken = "claim-1";
     vi.mocked(prisma.appRequest.updateMany).mockResolvedValueOnce({ count: 0 });
 
     await expect(
       repairPublishingSetup("req_123", deps, {
         statusAlreadyClaimed: true,
-        attemptClaimedAt,
+        setupRepairToken,
       }),
     ).rejects.toThrow(/no longer current/i);
 
@@ -1316,6 +1321,7 @@ describe("publishing setup service", () => {
     await repairPublishingSetup("req_123", deps);
 
     expect(deps.arm.ensureFederatedIdentityCredential).toHaveBeenCalledWith({
+      appRequestId: appRequest.id,
       resourceGroup: "rg-cu-apps-published",
       identityName: "id-campus-dashboard-req123",
       name: "github-campus-dashboard-req123",
@@ -1393,8 +1399,8 @@ describe("publishing setup service", () => {
         SCM_MAX_ZIP_PACKAGE_COUNT: "2",
       },
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         azureDatabaseName: null,
       }),
@@ -1461,15 +1467,15 @@ describe("publishing setup service", () => {
         WEBSITE_RUN_FROM_PACKAGE: "1",
       },
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         azureDatabaseName: null,
       }),
     });
     expect(result.setupStatus).toBe("READY");
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         publishingSetupStatus: "READY",
         publishingSetupErrorSummary: null,
@@ -1539,8 +1545,8 @@ describe("publishing setup service", () => {
         WEBSITE_RUN_FROM_PACKAGE: "1",
       },
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         azureDatabaseName: null,
       }),
@@ -1572,8 +1578,8 @@ describe("publishing setup service", () => {
       redirectUri:
         "https://campus-dashboard.cedarville.edu/api/auth/callback/microsoft-entra-id",
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         primaryPublishUrl: "https://campus-dashboard.cedarville.edu",
       }),
@@ -1676,16 +1682,16 @@ describe("publishing setup service", () => {
       applicationObjectId: "entra-object-id",
       redirectUri: "https://campus-api.cedarville.edu/auth/callback",
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         azureDatabaseName: "db_campus_api_req123",
         primaryPublishUrl: "https://campus-api.cedarville.edu",
       }),
     });
     expect(result.setupStatus).toBe("READY");
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req_123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: "req_123", publishingSetupStatus: "REPAIRING", setupRepairToken: expect.any(String) },
       data: expect.objectContaining({
         publishingSetupStatus: "READY",
         publishingSetupErrorSummary: null,

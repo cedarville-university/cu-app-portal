@@ -8,6 +8,7 @@ function auditDb(
   event: { event: string; details: unknown } | null = null,
 ) {
   return {
+    repositoryAccessGrant: { findUnique: vi.fn().mockResolvedValue(null) },
     user: { findUnique: vi.fn().mockResolvedValue({ email: "collaborator@cedarville.edu" }) },
     appRequest: { findUnique: vi.fn().mockResolvedValue({ appName: "Campus Dashboard" }) },
     auditLog: {
@@ -18,6 +19,24 @@ function auditDb(
 }
 
 describe("resolveRepositoryAccessForActor", () => {
+  it.each([
+    { status: "GRANTED", revokedAt: new Date(), revocationRequestedAt: null, expected: "NOT_REQUESTED" },
+    { status: "GRANTED", revokedAt: null, revocationRequestedAt: new Date(), expected: "NOT_REQUESTED" },
+    { status: "PENDING", revokedAt: null, revocationRequestedAt: null, expected: "NOT_REQUESTED" },
+    { status: "INVITED", revokedAt: null, revocationRequestedAt: null, expected: "INVITED" },
+  ])("prefers current grant $status over historic success after removal and re-invitation", async grant => {
+    const db = { ...auditDb({ event: "REPOSITORY_ACCESS_SUCCEEDED", details: { githubUsername: "Casey", accessStatus: "GRANTED" } }),
+      repositoryAccessGrant: { findUnique: vi.fn().mockResolvedValue(grant) } };
+    const result = await resolveRepositoryAccessForActor({
+      requestId: "request", actorUserId: "actor", githubUsername: "Casey", legacyStatus: "GRANTED",
+      legacyNote: "GitHub access is ready for @Casey.",
+    }, db);
+    expect(result.status).toBe(grant.expected);
+    expect(db.auditLog.findFirst).not.toHaveBeenCalled();
+    expect(db.repositoryAccessGrant.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { appRequestId_actorUserId_githubUsername: { appRequestId: "request", actorUserId: "actor", githubUsername: "casey" } },
+    }));
+  });
   it.each([
     ["checking-actor", "actor-name", "REPOSITORY_ACCESS_CONFIRMATION_SUCCEEDED", "GRANTED", "GitHub access is ready for @actor-name."],
     ["checking-actor", "actor-name", "REPOSITORY_ACCESS_CONFIRMATION_FAILED", "FAILED", "GitHub could not confirm repository access for @actor-name. Check the username and try again."],

@@ -119,6 +119,26 @@ export const PUBLISHING_BUNDLE_PATHS = [
 
 export const HTTP_SERVER_START_PATH = "app-portal/http_server_start.py";
 
+export const IMPORT_COMPATIBILITY_READ_PATHS = [
+  "package.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lock",
+  "bun.lockb",
+  "pnpm-workspace.yaml",
+  "turbo.json",
+  "lerna.json",
+  "nx.json",
+  "requirements.txt",
+  "pyproject.toml",
+  "main.py",
+  "app.py",
+  "index.html",
+  HTTP_SERVER_START_PATH,
+  ...PUBLISHING_BUNDLE_PATHS,
+];
+
 export function publishingBundlePathsForRuntime(runtime: ImportedAppRuntime | null) {
   return runtime?.framework === "http-server"
     ? [...PUBLISHING_BUNDLE_PATHS, HTTP_SERVER_START_PATH]

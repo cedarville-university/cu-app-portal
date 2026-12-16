@@ -15,7 +15,8 @@ import {
   prepareExistingAppAction,
   retryRepositoryImport,
   verifyExistingAppPreparationAction,
-} from "./actions";
+} from "./action-handlers";
+import { adoptExistingApp } from "./adoption";
 import { createImportAttempt } from "./attempts";
 import {
   IMPORTED_NEXT_RUNTIME,
@@ -162,16 +163,20 @@ function createJsonResponse(body: unknown, init?: ResponseInit) {
 vi.mock("@/lib/db", () => ({
   prisma: (() => {
     const prismaMock = {
+      $executeRaw: vi.fn(),
       template: { upsert: vi.fn() },
       appRequest: {
+        findUnique: vi.fn(),
+        findMany: vi.fn(),
         create: vi.fn(),
         findFirst: vi.fn(),
         update: vi.fn(),
         updateMany: vi.fn(),
       },
-      repositoryImport: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+      repositoryImport: { upsert: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
       user: { findUnique: vi.fn() },
       userRole: { findFirst: vi.fn() },
+      repositoryAccessGrant: { findUnique: vi.fn(async () => null) },
       auditLog: { findFirst: vi.fn(), create: vi.fn() },
       $transaction: vi.fn((callback) => callback(prismaMock)),
     };
@@ -196,6 +201,13 @@ vi.mock("./queue-import", () => ({
 vi.mock("./attempts", () => ({
   createImportAttempt: vi.fn(),
 }));
+
+function importForm() {
+  const form = new FormData();
+  form.set("databaseProvider", "none");
+  form.set("entraLogin", "true");
+  return form;
+}
 
 describe("repository import actions", () => {
   beforeEach(() => {
@@ -226,6 +238,7 @@ describe("repository import actions", () => {
     vi.mocked(safeNotifyAppEvent).mockReset();
     vi.mocked(prisma.template.upsert).mockReset();
     vi.mocked(prisma.appRequest.create).mockReset();
+    vi.mocked(prisma.appRequest.findMany).mockReset().mockResolvedValue([]);
     vi.mocked(prisma.appRequest.findFirst, { partial: true }).mockReset();
     vi.mocked(prisma.appRequest.update).mockReset();
     vi.mocked(prisma.appRequest.updateMany).mockReset();
@@ -265,7 +278,77 @@ describe("repository import actions", () => {
     vi.mocked(repairPublishingSetupForActor).mockResolvedValue({ status: "READY" });
   });
 
+  describe.each(["portal", "plugin"])("%s managed repository authority", surface => {
+    const url = "https://github.com/Cedarville-IT/Dashboard";
+    async function submit(admin = false) {
+      const actor = { userId: "user", isAdmin: admin };
+      if (surface === "plugin") {
+        return adoptExistingApp(actor, { idempotencyKey: "4fa4af42-55fd-45c3-85e4-5be65aa069ae",
+          appName: "Dashboard", description: "", databaseProvider: "none", entraLogin: true, repositoryUrl: url });
+      }
+      vi.mocked(resolveCurrentUserId).mockResolvedValue(actor.userId);
+      if (admin) vi.mocked(prisma.userRole.findFirst).mockResolvedValue({ id: "admin" } as never);
+      const form = importForm();
+      form.set("appName", "Dashboard");
+      form.set("repositoryUrl", url);
+      return addExistingAppAction(form);
+    }
+    it.each(["owner", "collaborator", "admin"])("resumes the exact app for a %s without provider changes", async role => {
+      vi.mocked(prisma.appRequest.findMany).mockResolvedValue([{
+        id: "existing", userId: role === "owner" ? "user" : "another",
+        collaborators: role === "collaborator" ? [{ userId: "user" }] : [],
+      }] as never);
+      expect(await submit(role === "admin")).toEqual({ requestId: "existing", existingApp: true });
+      expect(createGitHubAppClient).not.toHaveBeenCalled();
+      expect(prisma.appRequest.create).not.toHaveBeenCalled();
+      expect(prisma.appRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { repositoryOwner: { equals: "Cedarville-IT", mode: "insensitive" }, repositoryName: { equals: "Dashboard", mode: "insensitive" } },
+      }));
+    });
+    it("denies unknown and inaccessible repositories quietly, and rejects duplicate bindings", async () => {
+      const foreign = { id: "private-record", userId: "someone-else", collaborators: [] };
+      const unknown = await submit().catch(error => error.message);
+      vi.mocked(prisma.appRequest.findMany).mockResolvedValue([foreign] as never);
+      expect(await submit().catch(error => error.message)).toEqual(unknown);
+      vi.mocked(prisma.appRequest.findMany).mockResolvedValue([foreign, { ...foreign, id: "duplicate" }] as never);
+      await expect(submit(true)).rejects.toThrow();
+      expect(createGitHubAppClient).not.toHaveBeenCalled();
+      expect(prisma.appRequest.create).not.toHaveBeenCalled();
+    });
+    it("admits the first admin adoption and rechecks the binding under the database lock", async () => {
+      const github = { getRepository: vi.fn().mockResolvedValue({ owner: "cedarville-it", name: "dashboard", url, defaultBranch: "main" }),
+        checkDependabotSettings: vi.fn().mockResolvedValue({ alerts: { status: "denied" }, updates: { status: "enabled" } }) };
+      vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue(github);
+      vi.mocked(prisma.template.upsert).mockResolvedValue({ id: "template" } as never);
+      vi.mocked(prisma.appRequest.create).mockResolvedValue({ id: "new" } as never);
+      expect(await submit(true)).toEqual({ requestId: "new" });
+      expect(prisma.$executeRaw).toHaveBeenCalled();
+      expect(prisma.appRequest.findMany).toHaveBeenCalledTimes(2);
+      expect(github.checkDependabotSettings).toHaveBeenCalledOnce();
+      expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: { dependabotChecks: expect.objectContaining({ alerts: { status: "denied" } }) },
+      }));
+    });
+  });
+
+  it.each(["github", "local"])("returns field errors and enforces public confirmation on %s", async source => {
+    vi.mocked(resolveCurrentUserId).mockResolvedValue("user");
+    const form = importForm();
+    form.set("source", source);
+    form.set("appName", "X");
+    form.set("description", "x".repeat(501));
+    form.set("entraLogin", "false");
+    expect(await addExistingAppFormAction({ error: null }, form)).toMatchObject({
+      fields: { appName: [expect.any(String)], description: [expect.any(String)] },
+    });
+    form.set("appName", "New app");
+    form.set("description", "Updated");
+    expect(await addExistingAppFormAction({ error: null }, form)).toMatchObject({ error: expect.stringContaining("Acknowledge") });
+    expect(prisma.appRequest.create).not.toHaveBeenCalled();
+  });
+
   it("creates an imported app request for a shared-org repo", async () => {
+    vi.mocked(prisma.userRole.findFirst).mockResolvedValue({ id: "admin" } as never);
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
     vi.mocked(prisma.template.upsert).mockResolvedValue({
       id: "template-imported",
@@ -275,13 +358,14 @@ describe("repository import actions", () => {
       supportReference: "SUP-123",
     } as Awaited<ReturnType<typeof prisma.appRequest.create>>);
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/cedarville-it/campus-dashboard");
     formData.set("appName", "Campus Dashboard");
     formData.set("description", "Existing dashboard.");
 
     formData.set("databaseProvider", "none");
     formData.set("entraLogin", "false");
+    formData.set("publicAcknowledgement", "true");
 
     await addExistingAppAction(formData, {
       defaultOrg: "cedarville-it",
@@ -344,7 +428,7 @@ describe("repository import actions", () => {
   it("queues an external repository after resolving source access", async () => {
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
     const queue = { send: vi.fn() };
-    const formData = new FormData();
+    const formData = importForm();
     formData.set(
       "repositoryUrl",
       "https://github.com/external-org/Campus-Dashboard",
@@ -369,6 +453,7 @@ describe("repository import actions", () => {
       {
         userId: "user-123",
         appName: "Campus Dashboard",
+        features: { databaseProvider: "none", entraLogin: true },
         description: "Existing dashboard.",
         source: {
           owner: "external-org",
@@ -461,7 +546,7 @@ describe("repository import actions", () => {
     );
   });
 
-  it("creates a managed repository with the app-local portal skill for a local Codex app", async () => {
+  it.each(["true", "false"])("creates a managed repository with the app-local portal skill for a local Codex app (login %s)", async login => {
     const createRepository = vi.fn().mockResolvedValue({
       owner: "cedarville-it",
       name: "campus-dashboard",
@@ -487,83 +572,37 @@ describe("repository import actions", () => {
       supportReference: "SUP-123",
     } as Awaited<ReturnType<typeof prisma.appRequest.create>>);
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("appName", "Campus Dashboard");
     formData.set("description", "Built locally with Codex.");
 
     formData.set("databaseProvider", "none");
-    formData.set("entraLogin", "false");
-    await createManagedRepositoryForLocalAppAction(formData);
-
-    expect(createRepository).toHaveBeenCalledWith({
+    formData.set("entraLogin", login);
+    if (login === "false") formData.set("publicAcknowledgement", "true");
+    formData.set("idempotencyKey", "4fa4af42-55fd-45c3-85e4-5be65aa069ae");
+    const { requestId } = await createManagedRepositoryForLocalAppAction(formData);
+    expect(requestId).toMatch(/^adopt-/);
+    expect(createRepository).toHaveBeenCalledWith(expect.objectContaining({
       owner: "cedarville-it",
-      name: "campus-dashboard",
-      visibility: "private",
-      files: {
-        ".codex/skills/cu-app-portal/SKILL.md": expect.stringContaining(
-          "name: cu-app-portal",
-        ),
-      },
-      defaultBranch: "main",
-      autoInit: false,
-    });
+      name: expect.stringMatching(/^campus-dashboard-adopt-/),
+      reuseIfAlreadyExists: true,
+      ownershipMarker: expect.objectContaining({ description: expect.stringContaining(requestId) }),
+      files: { ".codex/skills/cu-app-portal/SKILL.md": expect.stringContaining("name: cu-app-portal") },
+    }));
     expect(prisma.appRequest.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        userId: "user-123",
-        appName: "Campus Dashboard",
-        submittedConfig: expect.objectContaining({
-          repositoryUrl: "https://github.com/cedarville-it/campus-dashboard",
-          description: "Built locally with Codex.",
-          hostingTarget: "Azure App Service",
-          templateSlug: "imported-web-app",
-          databaseProvider: "none",
-          entraLogin: false,
-          importFeatures: { databaseProvider: "none", entraLogin: false },
-          importRuntime: expect.objectContaining({
-            family: "node",
-            framework: "nextjs",
-            azureRuntimeStack: "NODE|24-lts",
-          }),
-          localOnlySource: true,
-        }),
-        sourceOfTruth: "IMPORTED_REPOSITORY",
-        repositoryProvider: "GITHUB",
-        repositoryOwner: "cedarville-it",
-        repositoryName: "campus-dashboard",
-        repositoryUrl: "https://github.com/cedarville-it/campus-dashboard",
-        repositoryDefaultBranch: "main",
-        repositoryStatus: "READY",
+        userId: "user-123", appName: "Campus Dashboard", repositoryStatus: "PENDING",
+        submittedConfig: expect.objectContaining({ localOnlySource: true, databaseProvider: "none", entraLogin: login === "true" }),
       }),
     });
-    expect(prisma.repositoryImport.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        appRequestId: "req_local",
-        sourceRepositoryUrl: "https://github.com/cedarville-it/campus-dashboard",
-        targetRepositoryUrl: "https://github.com/cedarville-it/campus-dashboard",
-        importStatus: "NOT_REQUIRED",
-        compatibilityStatus: "NOT_SCANNED",
-        preparationStatus: "PENDING_USER_CHOICE",
-      }),
-    });
-    expect(recordAuditEvent).toHaveBeenCalledWith(
-      "EXISTING_APP_ADD_REQUESTED",
-      expect.objectContaining({
-        requestId: "req_local",
-        source: "local-codex-app",
-      }),
-    );
-    expect(safeNotifyAppEvent).toHaveBeenCalledWith({
-      appRequestId: "req_local",
-      eventKey: "EXISTING_APP_IMPORTED",
-      actorUserId: "user-123",
-      directRecipientUserIds: ["user-123"],
-    });
-    expect(safeNotifyAppEvent).toHaveBeenCalledWith({
-      appRequestId: "req_local",
-      eventKey: "REPOSITORY_READY",
-      actorUserId: "user-123",
-      directRecipientUserIds: ["user-123"],
-    });
+    expect(prisma.repositoryImport.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ appRequestId: requestId, importStatus: "NOT_REQUIRED" }),
+    }));
+    for (const eventKey of ["EXISTING_APP_IMPORTED", "REPOSITORY_READY"]) {
+      expect(safeNotifyAppEvent).toHaveBeenCalledWith({
+        appRequestId: requestId, eventKey, actorUserId: "user-123", directRecipientUserIds: ["user-123"],
+      });
+    }
     expect(revalidatePath).toHaveBeenCalledWith("/apps");
   });
 
@@ -583,7 +622,7 @@ describe("repository import actions", () => {
       defaultBranch: "main",
     });
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/external-org/Campus-Dashboard");
     formData.set("appName", "Campus Dashboard");
 
@@ -668,7 +707,7 @@ describe("repository import actions", () => {
         }),
       );
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/external-org/Campus-Dashboard");
     formData.set("appName", "Campus Dashboard");
 
@@ -695,6 +734,7 @@ describe("repository import actions", () => {
   });
 
   it("passes a source GitHub client for app-readable private external repos", async () => {
+    vi.mocked(prisma.userRole.findFirst).mockResolvedValue({ id: "admin" } as never);
     vi.mocked(loadGitHubAppConfig).mockReturnValue({
       appId: "123",
       privateKey: "key",
@@ -749,7 +789,7 @@ describe("repository import actions", () => {
       .mockReturnValueOnce(sourceGithub)
       .mockReturnValueOnce(targetGithub);
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/external-org/Private-Dashboard");
     formData.set("appName", "Private Dashboard");
 
@@ -789,7 +829,7 @@ describe("repository import actions", () => {
         defaultBranch: "main",
       });
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/external-org/Campus-Dashboard");
     formData.set("appName", "Campus Dashboard");
 
@@ -842,7 +882,7 @@ describe("repository import actions", () => {
       }),
     );
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/external-org/Campus-Dashboard");
     formData.set("appName", "Campus Dashboard");
 
@@ -868,8 +908,8 @@ describe("repository import actions", () => {
     );
     expect(prisma.appRequest.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        repositoryOwner: "cedarville-it",
-        repositoryName: "campus-dashboard-99",
+        repositoryOwner: null,
+        repositoryName: null,
         repositoryUrl: null,
         repositoryDefaultBranch: null,
         repositoryStatus: "FAILED",
@@ -910,7 +950,7 @@ describe("repository import actions", () => {
       new Error("Repository import failed while mirroring git history."),
     );
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/external-org/Campus-Dashboard");
     formData.set("appName", "Campus Dashboard");
 
@@ -929,8 +969,8 @@ describe("repository import actions", () => {
 
     expect(prisma.appRequest.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        repositoryOwner: "cedarville-it",
-        repositoryName: "campus-dashboard",
+        repositoryOwner: null,
+        repositoryName: null,
         repositoryUrl: null,
         repositoryDefaultBranch: null,
         repositoryVisibility: "private",
@@ -985,7 +1025,7 @@ describe("repository import actions", () => {
       ),
     );
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/external-org/Campus-Dashboard");
     formData.set("appName", "Campus Dashboard");
 
@@ -1024,6 +1064,7 @@ describe("repository import actions", () => {
   });
 
   it("resolves repository metadata before creating ready records", async () => {
+    vi.mocked(prisma.userRole.findFirst).mockResolvedValue({ id: "admin" } as never);
     vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
     vi.mocked(prisma.template.upsert).mockResolvedValue({
       id: "template-imported",
@@ -1050,7 +1091,7 @@ describe("repository import actions", () => {
     };
     vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue(github);
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/Cedarville-IT/Campus-Dashboard");
     formData.set("appName", "Campus Dashboard");
 
@@ -1110,7 +1151,7 @@ describe("repository import actions", () => {
     };
     vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue(github);
 
-    const formData = new FormData();
+    const formData = importForm();
     formData.set("repositoryUrl", "https://github.com/cedarville-it/campus-dashboard");
     formData.set("appName", "Campus Dashboard");
 
@@ -1136,7 +1177,7 @@ describe("repository import actions", () => {
           ),
         );
 
-      const formData = new FormData();
+      const formData = importForm();
       formData.set(
         "repositoryUrl",
         "https://github.com/external-org/missing-repo",
@@ -1158,7 +1199,7 @@ describe("repository import actions", () => {
     it("returns URL guidance when the value is not a GitHub repository URL", async () => {
       vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
 
-      const formData = new FormData();
+      const formData = importForm();
       formData.set("repositoryUrl", "https://example.com/owner/repo");
       formData.set("appName", "Campus Dashboard");
 
@@ -1172,6 +1213,7 @@ describe("repository import actions", () => {
     });
 
     it("redirects to onboarding when the submission succeeds", async () => {
+    vi.mocked(prisma.userRole.findFirst).mockResolvedValue({ id: "admin" } as never);
       vi.mocked(resolveCurrentUserId).mockResolvedValue("user-123");
       vi.mocked(prisma.template.upsert).mockResolvedValue({
         id: "template-imported",
@@ -1181,7 +1223,7 @@ describe("repository import actions", () => {
         supportReference: "SUP-123",
       } as Awaited<ReturnType<typeof prisma.appRequest.create>>);
 
-      const formData = new FormData();
+      const formData = importForm();
       formData.set(
         "repositoryUrl",
         "https://github.com/cedarville-it/campus-dashboard",
@@ -1209,7 +1251,7 @@ describe("repository import actions", () => {
         new Error("unauthorized"),
       );
 
-      const formData = new FormData();
+      const formData = importForm();
       formData.set(
         "repositoryUrl",
         "https://github.com/cedarville-it/campus-dashboard",
@@ -3051,7 +3093,7 @@ describe("MCP import source identity", () => {
   it("rejects a transferred source before it can become in-place adoption", async () => {
     vi.clearAllMocks();
     const { addExistingAppForActor } = await import("./service");
-    const form = new FormData();
+    const form = importForm();
     form.set("repositoryUrl", "https://github.com/outside/old-name");
     form.set("appName", "Existing app");
     await expect(addExistingAppForActor({ userId: "user-1", isAdmin: false, source: "codex-mcp" }, form, {

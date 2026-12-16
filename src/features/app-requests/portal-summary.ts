@@ -1,3 +1,6 @@
+import { getLaunchShareUrl, getLaunchTarget } from "@/features/launch-links/links";
+import { publishedUrl } from "./published-url";
+import type { ImportedLoginReview } from "@/features/repository-imports/login-review";
 import type {
   GenerationStatus,
   PublishAttemptStage,
@@ -41,6 +44,7 @@ export type PortalPublishAttemptSummary = {
   status: PublishAttemptStatus;
   stage: PublishAttemptStage;
   workflowUrl: string | null;
+  dispatchReviewAt?: Date | null;
   startedAt: Date | null;
   finishedAt: Date | null;
 };
@@ -66,10 +70,20 @@ export type PortalAppSummary = {
   supportReference: string;
   latestAttempt: PortalPublishAttemptSummary | null;
   liveUrl: string | null;
+  targetUrl?: string | null;
+  shareUrl?: string | null;
+  deploymentTriggerMode?: string;
+  lastPublishedAt?: Date | null;
+  managementPaths?: { deployment: string; environment: string; overview: string };
   allowedNextActions: PortalNextAction[];
 };
 
 type PortalAppReadRecord = {
+  loginReview?: Pick<ImportedLoginReview, "status" | "publishingUpdateRequired">;
+  deploymentTriggerMode?: string;
+  launchAlias?: { alias: string } | null;
+  azureWebAppName?: string | null;
+  azureDefaultHostName?: string | null;
   azureDatabaseName?: string | null;
   azurePostgresServer?: string | null;
   azureResourceGroup?: string | null;
@@ -112,6 +126,7 @@ export function summarizePortalPublishAttempt(
     status: attempt.status,
     stage: attempt.stage,
     workflowUrl: attempt.githubWorkflowRunUrl,
+    dispatchReviewAt: attempt.dispatchReviewAt ?? null,
     startedAt: attempt.startedAt,
     finishedAt: attempt.finishedAt,
   };
@@ -125,13 +140,18 @@ function allowedNextActions(
     return ["open_portal_for_advanced_management"];
   }
 
+  if (app.publishStatus === "DELETED") return ["open_portal_for_advanced_management"];
   const actions: PortalNextAction[] = [];
+  const needsLogin = needsImportedLoginReview(app);
+  const review = app.loginReview;
+  const canPublish = !needsLogin || review?.status === "NOT_REQUIRED" ||
+    (review?.status === "REVIEWED" && !review.publishingUpdateRequired);
   if (app.sourceOfTruth === "IMPORTED_REPOSITORY") {
     actions.push("get_app_import_status");
-    if (needsImportedLoginReview(app)) actions.push("review_imported_app_login");
+    if (needsLogin && review?.status === "NEEDS_REVIEW" && !review.publishingUpdateRequired) actions.push("review_imported_app_login");
     const status = app.repositoryImport?.preparationStatus;
     if (app.repositoryStatus === "READY" && repositoryAccess.status === "GRANTED" &&
-      (status === "PENDING_USER_CHOICE" || status === "FAILED" || status === "BLOCKED" || (status === "COMMITTED" && needsImportedLoginReview(app)))) actions.push("prepare_imported_app");
+      (status === "PENDING_USER_CHOICE" || status === "FAILED" || status === "BLOCKED" || (status === "COMMITTED" && review?.publishingUpdateRequired))) actions.push("prepare_imported_app");
     if (status === "PULL_REQUEST_OPENED") actions.push("verify_imported_app");
   }
   const eligibilityInput = {
@@ -149,7 +169,7 @@ function allowedNextActions(
     actions.push("request_github_access");
   }
 
-  if (getPublishEligibility(eligibilityInput, {
+  if (canPublish && getPublishEligibility(eligibilityInput, {
     allowedPublishStatuses: ["NOT_STARTED", "SUCCEEDED"],
   }).eligible) {
     actions.push("publish_app_to_azure");
@@ -159,7 +179,7 @@ function allowedNextActions(
     actions.push("repair_publishing_setup");
   }
 
-  if (getPublishEligibility(eligibilityInput, {
+  if (canPublish && getPublishEligibility(eligibilityInput, {
     allowedPublishStatuses: ["FAILED"],
     allowFailedSetupRetry: true,
   }).eligible) {
@@ -208,7 +228,19 @@ export function summarizePortalApp(
     },
     supportReference: app.supportReference,
     latestAttempt,
-    liveUrl: app.publishUrl ?? app.primaryPublishUrl,
+    liveUrl: publishedUrl(app),
+    targetUrl: app.publishStatus === "DELETED" ? null : app.primaryPublishUrl ?? app.publishUrl,
+    shareUrl: app.launchAlias && getLaunchTarget({
+      ...app, lastPublishedAt: app.lastPublishedAt ?? null,
+      azureWebAppName: app.azureWebAppName ?? null, azureDefaultHostName: app.azureDefaultHostName ?? null,
+    }) ? getLaunchShareUrl(app.launchAlias.alias) : null,
+    lastPublishedAt: app.lastPublishedAt ?? app.publishedAt ?? null,
+    deploymentTriggerMode: app.deploymentTriggerMode,
+    managementPaths: {
+      overview: `/download/${encodeURIComponent(app.id)}`,
+      deployment: `/download/${encodeURIComponent(app.id)}?section=deployment`,
+      environment: `/download/${encodeURIComponent(app.id)}?section=environment`,
+    },
     allowedNextActions: allowedNextActions(app, repositoryAccess),
   };
 }

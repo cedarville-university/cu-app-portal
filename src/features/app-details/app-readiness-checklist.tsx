@@ -6,27 +6,32 @@ export function AppReadinessChecklist({
   repositoryReady,
   publishingReady,
   publishStatus,
+  lastPublishedAt,
   audience,
 }: {
   repositoryReady: boolean;
   publishingReady: boolean;
   publishStatus: string;
+  lastPublishedAt?: Date | null;
   audience: AppAudience;
 }) {
-  const publishingMessage =
-    publishStatus === "SUCCEEDED"
-      ? "Your app is online."
-      : publishStatus === "FAILED"
-        ? "The last publish did not complete."
-        : publishingReady
-        ? "Your app is ready to publish."
-        : "Publishing still needs to be set up.";
+  const publishingMessage = (() => {
+    switch (publishStatus) {
+      case "SUCCEEDED": return "The last publish succeeded. Check the app to confirm it is still online.";
+      case "FAILED": return "The last publish did not complete.";
+      case "DELETED": return "The deployment has been removed.";
+      case "QUEUED": return "Publishing is queued.";
+      case "PROVISIONING":
+      case "DEPLOYING": return "Publishing is in progress.";
+      default: return publishingReady ? "Publishing setup is ready." : "Publishing still needs to be set up.";
+    }
+  })();
 
   const audienceMessage =
     audience === "cedarville"
-      ? "Cedarville sign-in is required."
+      ? "Cedarville sign-in was requested. Test the app to confirm it requires sign-in."
       : audience === "public"
-        ? "This app is openly public: anyone who knows or discovers its address can use it."
+        ? "Public access was requested. Check whether anyone who knows or discovers its address can use it."
         : "The app audience was not recorded for this earlier app.";
 
   return (
@@ -35,11 +40,12 @@ export function AppReadinessChecklist({
       <ul className="checklist" style={{ marginBottom: 0 }}>
         <li>
           {repositoryReady
-            ? "Your private code home is ready."
-            : "Your private code home is still being prepared."}
+            ? "Your code repository is ready."
+            : "Your code repository is unavailable."}
         </li>
         <li>{audienceMessage}</li>
         <li>{publishingMessage}</li>
+        {lastPublishedAt && <li>Last successful publish on {new Date(lastPublishedAt).toLocaleString("en-US", { timeZone: "America/New_York" })} ET.</li>}
       </ul>
     </section>
   );

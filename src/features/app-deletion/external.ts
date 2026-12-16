@@ -1,3 +1,5 @@
+import { assertPortalOwnership } from "@/features/publishing/azure/naming";
+import { createMicrosoftGraphClient } from "@/features/publishing/azure/graph-client";
 import { DefaultAzureCredential } from "@azure/identity";
 import { createAzureArmClient } from "@/features/publishing/azure/arm-client";
 import {
@@ -18,6 +20,9 @@ type DeleteManagedGitHubRepositoryInput = {
 };
 
 export type DeleteAzureDeploymentInput = {
+  appRequestId: string;
+  azureDefaultHostName?: string | null;
+  entraLogin?: boolean;
   resourceGroup: string | null;
   webAppName: string | null;
   postgresServer: string | null;
@@ -33,29 +38,9 @@ export type DeleteAzureDeploymentInput = {
 
 type AzureDeletionDeps = {
   config: AzurePublishConfig;
-  arm: {
-    deleteWebApp(input: {
-      resourceGroup: string;
-      name: string;
-      authorizeMutation?: () => Promise<void>;
-    }): Promise<void>;
-    deletePostgresDatabase(input: {
-      resourceGroup: string;
-      serverName: string;
-      databaseName: string;
-      authorizeMutation?: () => Promise<void>;
-    }): Promise<void>;
-    deleteKeyVault(input: {
-      resourceGroup: string;
-      name: string;
-      authorizeMutation?: () => Promise<void>;
-    }): Promise<void>;
-    deleteUserAssignedIdentity(input: {
-      resourceGroup: string;
-      name: string;
-      authorizeMutation?: () => Promise<void>;
-    }): Promise<void>;
-  };
+  arm: Pick<ReturnType<typeof createAzureArmClient>, "getWebAppMetadata" | "deleteWebApp" |
+    "deletePostgresDatabase" | "deleteKeyVault" | "deleteUserAssignedIdentity">;
+  graph: Pick<ReturnType<typeof createMicrosoftGraphClient>, "removeRedirectUri">;
 };
 
 function createAzureTokenProvider(scope: string) {
@@ -77,6 +62,9 @@ function createDefaultAzureDeletionDeps(): AzureDeletionDeps {
 
   return {
     config,
+    graph: createMicrosoftGraphClient({
+      tokenProvider: createAzureTokenProvider("https://graph.microsoft.com/.default"),
+    }),
     arm: createAzureArmClient({
       subscriptionId: config.azureSubscriptionId,
       tokenProvider: createAzureTokenProvider(
@@ -122,9 +110,29 @@ export async function deleteAzureDeployment(
   const resourceGroup = input.resourceGroup ?? deps.config.resourceGroup;
   const postgresServer = input.postgresServer ?? deps.config.postgresServer;
 
+  const { appRequestId } = input;
   if (input.webAppName) {
-
+    // Retire only the two browser callback paths on the live, verified
+    // Azure hostname. Custom domains and missing sites require review.
+    if (input.entraLogin) {
+      const metadata = await deps.arm.getWebAppMetadata({ resourceGroup, name: input.webAppName });
+      if (metadata.exists) {
+        assertPortalOwnership(metadata.tags, appRequestId, input.webAppName);
+        const host = metadata.defaultHostName;
+        if (!host || !host.endsWith(".azurewebsites.net") || (input.azureDefaultHostName && input.azureDefaultHostName !== host)) {
+          throw new Error("Confirm the managed Azure hostname before removing the sign-in redirect.");
+        }
+        for (const path of ["/api/auth/callback/microsoft-entra-id", "/auth/callback"]) {
+          await deps.graph.removeRedirectUri({
+            applicationObjectId: deps.config.entraAppObjectId,
+            redirectUri: `https://${host}${path}`,
+            authorizeMutation: input.authorizeMutation,
+          });
+        }
+      }
+    }
     await deps.arm.deleteWebApp({
+      appRequestId,
       resourceGroup,
       name: input.webAppName,
       ...(input.authorizeMutation ? { authorizeMutation: input.authorizeMutation } : {}),
@@ -132,8 +140,8 @@ export async function deleteAzureDeployment(
   }
 
   if (input.databaseName) {
-
     await deps.arm.deletePostgresDatabase({
+      appRequestId,
       resourceGroup,
       serverName: postgresServer,
       databaseName: input.databaseName,
@@ -142,8 +150,8 @@ export async function deleteAzureDeployment(
   }
 
   if (input.keyVaultName) {
-
     await deps.arm.deleteKeyVault({
+      appRequestId,
       resourceGroup,
       name: input.keyVaultName,
       ...(input.authorizeMutation ? { authorizeMutation: input.authorizeMutation } : {}),
@@ -151,8 +159,8 @@ export async function deleteAzureDeployment(
   }
 
   if (input.managedIdentityName) {
-
     await deps.arm.deleteUserAssignedIdentity({
+      appRequestId,
       resourceGroup,
       name: input.managedIdentityName,
       ...(input.authorizeMutation ? { authorizeMutation: input.authorizeMutation } : {}),

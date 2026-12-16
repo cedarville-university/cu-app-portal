@@ -1,3 +1,4 @@
+import { getPortalApiOrigin } from "@/features/portal-api/config";
 import { z } from "zod/v3";
 import { adoptionInputSchema } from "@/features/repository-imports/adoption";
 import { loginReviewInputSchema } from "@/features/repository-imports/login-review";
@@ -22,7 +23,13 @@ export function registerImportTools(server: PortalMcpServer, context: PortalMcpT
       const result = await context.adoptExistingApp(actor, input);
       const app = await context.getAccessibleAppSummary(actor, result.requestId);
       const loginGuidance = await context.getImportLoginGuidance(actor, result.requestId);
-      return portalToolSuccess({ ...result, app, loginGuidance }, "The adoption request is recorded. Follow the returned loginGuidance even if the app-local skill is missing. Check repository and import status; this has not published the app.");
+      const statusUrl = new URL(`/onboarding/${encodeURIComponent(result.requestId)}`, getPortalApiOrigin()).href;
+      const message = "existingApp" in result && result.existingApp
+        ? "Resuming an existing CU Launch app. No new import choices were applied."
+        : "failurePhase" in result && result.failurePhase
+          ? "Setup was interrupted. Resume from statusUrl or retry with the same UUID and choices."
+          : "The adoption request is recorded. Follow the returned loginGuidance even if the app-local skill is missing. Check repository and import status. This has not published the app.";
+      return portalToolSuccess({ ...result, statusUrl, app, loginGuidance }, message);
     } catch (error) { return portalToolFailure(error); }
   });
   server.registerTool("get_app_import_status", {
@@ -33,7 +40,9 @@ export function registerImportTools(server: PortalMcpServer, context: PortalMcpT
   }, async (input: z.infer<typeof appInput>) => {
     try {
       await context.claimPortalRateLimit(actor.userId, "read");
-      return portalToolSuccess(await context.getAppImportStatus(actor, input.appId), "Import status checked.");
+      const status = await context.getAppImportStatus(actor, input.appId);
+      const statusUrl = new URL(`/onboarding/${encodeURIComponent(input.appId)}`, getPortalApiOrigin()).href;
+      return portalToolSuccess({ ...status, statusUrl }, "Import status checked.");
     } catch (error) { return portalToolFailure(error); }
   });
   server.registerTool("review_imported_app_login", {
@@ -45,14 +54,14 @@ export function registerImportTools(server: PortalMcpServer, context: PortalMcpT
     try {
       await context.getAccessibleAppSummary(actor, input.appId);
       const { idempotencyKey, ...choices } = input;
-      const recordedReview = await context.executeIdempotentMutation({
+      const recordedReview = await context.executeIdempotentMutationWithMetadata({
         actorUserId: actor.userId, operation: "review_imported_app_login", idempotencyKey, input: choices,
         expiresInSeconds: 604800,
         claimRateLimit: () => context.claimPortalRateLimit(actor.userId, "review_imported_app_login"),
         execute: () => context.reviewImportedAppLogin(actor, choices),
         resultReferences: () => ({ appRequestId: input.appId }),
       });
-      return portalToolSuccess({ recordedReview, status: await context.getAppImportStatus(actor, input.appId) }, "Review confirmation recorded for the requested commit. The returned current status can require another review if code changed. Nothing was published.");
+      return portalToolSuccess({ recordedReview: recordedReview.value, operation: recordedReview.operation, status: await context.getAppImportStatus(actor, input.appId) }, "Review confirmation recorded for the requested commit. The returned current status can require another review if code changed. Nothing was published.");
     } catch (error) { return portalToolFailure(error); }
   });
   server.registerTool("prepare_imported_app", {
@@ -65,7 +74,7 @@ export function registerImportTools(server: PortalMcpServer, context: PortalMcpT
       // Always authorize before looking up a cached result.
       await context.getAccessibleAppSummary(actor, input.appId);
       const { idempotencyKey, ...choices } = input;
-      const result = await context.executeIdempotentMutation({
+      const result = await context.executeIdempotentMutationWithMetadata({
         actorUserId: actor.userId, operation: "prepare_imported_app", idempotencyKey, input: choices,
         expiresInSeconds: 604800,
         claimRateLimit: () => context.claimPortalRateLimit(actor.userId, "prepare_imported_app"),
@@ -75,7 +84,7 @@ export function registerImportTools(server: PortalMcpServer, context: PortalMcpT
           return { appId: input.appId };
         }, resultReferences: () => ({ appRequestId: input.appId }),
       });
-      return portalToolSuccess({ ...result, status: await context.getAppImportStatus(actor, input.appId) }, "Preparation checked. Review its status; preparation is separate from publishing.");
+      return portalToolSuccess({ ...result.value, operation: result.operation, status: await context.getAppImportStatus(actor, input.appId) }, "Preparation checked. Review its status; preparation is separate from publishing.");
     } catch (error) { return portalToolFailure(error); }
   });
   server.registerTool("verify_imported_app", {
@@ -86,7 +95,7 @@ export function registerImportTools(server: PortalMcpServer, context: PortalMcpT
   }, async (input: z.infer<typeof mutationInput>) => {
     try {
       await context.getAccessibleAppSummary(actor, input.appId);
-      const result = await context.executeIdempotentMutation({
+      const result = await context.executeIdempotentMutationWithMetadata({
         actorUserId: actor.userId, operation: "verify_imported_app", idempotencyKey: input.idempotencyKey,
         input: { appId: input.appId }, expiresInSeconds: 604800,
         claimRateLimit: () => context.claimPortalRateLimit(actor.userId, "verify_imported_app"),
@@ -95,7 +104,7 @@ export function registerImportTools(server: PortalMcpServer, context: PortalMcpT
           return { appId: input.appId };
         }, resultReferences: () => ({ appRequestId: input.appId }),
       });
-      return portalToolSuccess({ ...result, status: await context.getAppImportStatus(actor, input.appId) }, "Default-branch preparation checked. The app has not been published by this operation.");
+      return portalToolSuccess({ ...result.value, operation: result.operation, status: await context.getAppImportStatus(actor, input.appId) }, "Default-branch preparation checked. The app has not been published by this operation.");
     } catch (error) { return portalToolFailure(error); }
   });
 }

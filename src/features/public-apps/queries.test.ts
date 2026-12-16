@@ -8,6 +8,7 @@ type PublicAppRow = Prisma.AppRequestGetPayload<{
     id: true;
     appName: true;
     submittedConfig: true;
+    publishStatus: true;
     publishUrl: true;
     primaryPublishUrl: true;
     user: { select: { displayName: true; email: true } };
@@ -34,6 +35,7 @@ describe("listPublicApps", () => {
         id: "req-1",
         appName: "Campus Dashboard",
         submittedConfig: { description: "Live campus stats." },
+        publishStatus: "SUCCEEDED",
         publishUrl: "https://dashboard.example.edu",
         primaryPublishUrl: "https://app-dashboard.azurewebsites.net",
         user: { displayName: "Ada Admin", email: "ada@cedarville.edu" },
@@ -44,7 +46,7 @@ describe("listPublicApps", () => {
 
     expect(prisma.appRequest.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { isPubliclyListed: true },
+        where: { isPubliclyListed: true, publishStatus: { not: "DELETED" } },
       }),
     );
     expect(apps).toEqual([
@@ -65,6 +67,7 @@ describe("listPublicApps", () => {
         id: "req-2",
         appName: "Chapel Signup",
         submittedConfig: { description: "Sign up for chapel seats." },
+        publishStatus: "SUCCEEDED",
         publishUrl: null,
         primaryPublishUrl: "https://app-chapel.azurewebsites.net",
         user: { displayName: "Taylor Reed", email: "taylor@cedarville.edu" },
@@ -82,6 +85,7 @@ describe("listPublicApps", () => {
         id: "req-3",
         appName: "Intramural Scores",
         submittedConfig: null,
+        publishStatus: "SUCCEEDED",
         publishUrl: null,
         primaryPublishUrl: null,
         user: { displayName: "Jordan Lee", email: "jordan@cedarville.edu" },
@@ -90,6 +94,7 @@ describe("listPublicApps", () => {
         id: "req-4",
         appName: "Lost and Found",
         submittedConfig: { description: "   " },
+        publishStatus: "SUCCEEDED",
         publishUrl: null,
         primaryPublishUrl: null,
         user: { displayName: "Morgan Smith", email: "morgan@cedarville.edu" },

@@ -34,6 +34,7 @@ describe("concurrent UI and MCP environment saves", () => {
     }
     let settings: Record<string, string> = {};
     const arm = {
+      assertOwnedWebApp: vi.fn(), assertOwnedVault: vi.fn(),
       getAppSettings: vi.fn(async () => ({ exists: true, settings: { ...settings } })),
       putAppSettings: vi.fn(async (input: { settings: Record<string, string> }) => { settings = { ...input.settings }; }),
       putKeyVault: vi.fn(), ensureSystemAssignedIdentity: vi.fn().mockResolvedValue({ principalId: "principal" }), putRoleAssignment: vi.fn(), keyVaultId: vi.fn(),

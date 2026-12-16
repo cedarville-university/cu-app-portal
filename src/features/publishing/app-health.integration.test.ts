@@ -2,6 +2,15 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { probeMcpDeployment } from "@/features/mcp-servers/deployment-probe";
+import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
+import { inspectHealthWorkflow } from "./health-workflow";
+vi.mock("@/features/mcp-servers/deployment-probe", () => ({ probeMcpDeployment: vi.fn() }));
+vi.mock("@/features/notifications/safe-notify", () => ({ safeNotifyAppEvent: vi.fn() }));
+vi.mock("./health-workflow", () => ({ inspectHealthWorkflow: vi.fn() }));
+import { appAccessWhere } from "@/features/app-requests/access";
+import { getPublishingSetupRepairEligibility } from "./eligibility";
+import { addAppDatabaseForActor, repairPublishingSetupForActor, type RepairPublishingSetupDependencies } from "./setup/repair-publishing-setup";
 import { checkAppHealth } from "./app-health";
 import { updatePublishingStateAction } from "@/features/admin/publishing-actions";
 
@@ -51,6 +60,42 @@ describe.skipIf(!url)("health observations and repair recovery against PostgreSQ
     await db.user.deleteMany({ where: { id: userId } });
   });
   afterAll(async () => { await db?.$disconnect(); });
+
+  it.each([false, true])("keeps the repair token across edits and vault writes (database addition %s)", async addition => {
+    await db.template.update({ where: { id: templateId }, data: { slug: "web-app" } });
+    await db.appRequest.update({ where: { id: appId }, data: {
+      submittedConfig: { databaseProvider: "none", entraLogin: true }, publishingSetupStatus: "NEEDS_REPAIR",
+    } });
+    let token: string | null = null;
+    const dependencies = {
+      prisma: db, appAccessWhere, userHasAdminRole: async () => false, getPublishingSetupRepairEligibility,
+      recordAuditEvent: vi.fn(), safeNotifyAppEvent: vi.fn(),
+      repairPublishingSetup: async () => {
+        const current = await db.appRequest.update({ where: { id: appId }, data: {
+          appName: "renamed", isPubliclyListed: true, azureKeyVaultName: "vault", updatedAt: new Date(Date.now()+1000),
+        } });
+        token = current.setupRepairToken;
+        throw new Error("Simulated provider failure");
+      },
+    } as unknown as RepairPublishingSetupDependencies;
+    await (addition ? addAppDatabaseForActor : repairPublishingSetupForActor)(
+      { actorUserId: userId, requestId: appId, source: "codex-mcp" }, dependencies);
+    expect(token).toBeTruthy();
+    expect(await db.appRequest.findUniqueOrThrow({ where: { id: appId } })).toMatchObject({
+      publishingSetupStatus: "NEEDS_REPAIR", setupRepairToken: null, setupRepairStartedAt: null,
+      appName: "renamed", isPubliclyListed: true, azureKeyVaultName: "vault",
+      submittedConfig: { databaseProvider: addition ? "postgresql" : "none" },
+    });
+  });
+
+  it("expires a stopped repair from its own clock and fences out late writes", async () => {
+    const app = await db.appRequest.update({ where: { id: appId }, data: {
+      isPubliclyListed: true, setupRepairToken: "old", setupRepairStartedAt: new Date(0),
+    } });
+    expect(app.azureNameSuffix).toMatch(/^[a-f0-9]{14}$/);
+    expect((await reset()).error).not.toBe(true);
+    expect(await db.appRequest.updateMany({ where: { id: appId, setupRepairToken: "old" }, data: { publishingSetupStatus: "READY" } })).toEqual({count: 0});
+  });
 
   function reset() {
     const form = new FormData();
@@ -132,5 +177,40 @@ describe.skipIf(!url)("health observations and repair recovery against PostgreSQ
     const saved = await db.appRequest.findUniqueOrThrow({ where: { id: appId } });
     expect(saved.healthStatus).toBe("HEALTHY");
     expect(saved.healthCheckVersion).toBe(1);
+  });
+
+  it.each(["current", "newer attempt", "changed identity"])("commits an MCP recovery only for the verified target (%s)", async race => {
+    await db.template.update({ where: { id: templateId }, data: { slug: "mcp-server" } });
+    await db.appRequest.update({ where: { id: appId }, data: { publishingSetupStatus: "NOT_CHECKED" } });
+    const old = await db.publishAttempt.findFirstOrThrow({ where: { appRequestId: appId } });
+    await db.appMcpConfiguration.create({ data: {
+      appRequestId: appId, tenantId: "tenant", endpointUrl: "https://repair-fixture.azurewebsites.net/api/mcp",
+      setupStatus: "READY", probeStatus: "FAILED", probeAttemptId: old.id, probeCheckedAt: new Date(0),
+    } });
+    const checkedAt = new Date();
+    vi.mocked(safeNotifyAppEvent).mockClear();
+    vi.mocked(probeMcpDeployment).mockImplementationOnce(async () => {
+      if (race === "newer attempt") await db.publishAttempt.create({ data: {
+        appRequestId: appId, status: "RUNNING", stage: "DEPLOYING", createdAt: new Date(old.createdAt.getTime() + 1000),
+      } });
+      if (race === "changed identity") await db.appMcpConfiguration.update({ where: { appRequestId: appId }, data: { tenantId: "changed" } });
+      return { checkedAt, status: "PASSED", currency: "HISTORICAL_ONLY" };
+    });
+    vi.mocked(inspectHealthWorkflow).mockResolvedValue({ status: "completed", conclusion: "success" });
+    const result = await checkAppHealth(appId, userId);
+    const app = await db.appRequest.findUniqueOrThrow({ where: { id: appId }, include: { mcpConfiguration: true } });
+    const attempt = await db.publishAttempt.findUniqueOrThrow({ where: { id: old.id } });
+    if (race === "current") {
+      expect(result).toBe("recovered");
+      expect(app).toMatchObject({ publishStatus: "SUCCEEDED", healthStatus: "HEALTHY", publishingSetupStatus: "READY", lastPublishedAt: checkedAt,
+        mcpConfiguration: { probeStatus: "PASSED", probeAttemptId: old.id, probeCheckedAt: checkedAt, chatGptCallback: null } });
+      expect(attempt).toMatchObject({ verifiedAt: checkedAt, notificationOutcome: "SUCCEEDED" });
+      expect(safeNotifyAppEvent).toHaveBeenCalledExactlyOnceWith({ appRequestId: appId, eventKey: "PUBLISH_SUCCEEDED" });
+    } else {
+      expect(result).toBe("superseded");
+      expect(app).toMatchObject({ publishStatus: "FAILED", lastPublishedAt: null, mcpConfiguration: { probeStatus: "FAILED" } });
+      expect(attempt.status).toBe("FAILED");
+      expect(safeNotifyAppEvent).not.toHaveBeenCalled();
+    }
   });
 });

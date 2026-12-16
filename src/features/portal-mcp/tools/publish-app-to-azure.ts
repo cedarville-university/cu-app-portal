@@ -1,13 +1,11 @@
 import { z } from "zod/v3";
+import { recordPublishRequest } from "../publish-request";
 import { PortalApiError } from "@/features/portal-api/errors";
 import {
   portalMcpInputSchema,
   portalToolFailure,
-  portalToolSuccess,
 } from "../result";
 import type { PortalMcpServer, PortalMcpToolContext } from "../server";
-
-const IDEMPOTENCY_TTL_SECONDS = 604800;
 
 export const publishAppToAzureToolInputSchema = z
   .object({
@@ -53,35 +51,7 @@ export function registerPublishAppToAzureTool(
           );
         }
 
-        const mutationInput = { appId: input.appId };
-        const result = await context.executeIdempotentMutation({
-          actorUserId: context.actor.userId,
-          operation: "publish_app_to_azure",
-          idempotencyKey: input.idempotencyKey,
-          input: mutationInput,
-          expiresInSeconds: IDEMPOTENCY_TTL_SECONDS,
-          claimRateLimit: () =>
-            context.claimPortalRateLimit(
-              context.actor.userId,
-              "publish_app_to_azure",
-            ),
-          execute: () =>
-            context.queuePublishForActor({
-              requestId: input.appId,
-              actorUserId: context.actor.userId,
-              source: "codex-mcp",
-              portalOperation: "publish_app_to_azure",
-              idempotencyKey: input.idempotencyKey,
-            }),
-          resultReferences: (queued) => ({
-            appRequestId: input.appId,
-            publishAttemptId: queued.attemptId,
-          }),
-        });
-        return portalToolSuccess(
-          result,
-          "Publishing was queued. Check the publish status for progress.",
-        );
+        return await recordPublishRequest(context, input, "publish_app_to_azure");
       } catch (error) {
         return portalToolFailure(error);
       }

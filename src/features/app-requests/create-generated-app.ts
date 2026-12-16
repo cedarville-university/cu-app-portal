@@ -61,6 +61,7 @@ export async function createGeneratedApp(
     input: CreateAppRequestInput;
     source: "portal-ui" | "codex-mcp";
     portalOperation?: string;
+    portalOperationId?: string;
     idempotencyKey?: string;
   },
   dependencies: CreateGeneratedAppDependencies = defaultDependencies,
@@ -92,6 +93,7 @@ export async function createGeneratedApp(
   const appRequest = await dependencies.prisma.appRequest.create({
     data: {
       userId: request.actorUserId,
+      portalCreationOperationId: request.portalOperationId,
       templateId: persistedTemplate.id,
       templateVersion: template.version,
       appName,
@@ -148,6 +150,7 @@ export async function createGeneratedApp(
         where: { id: appRequest.id },
         data: {
           repositoryProvider: repository.provider,
+          dependabotChecks: repository.dependabotChecks,
           repositoryOwner: repository.owner,
           repositoryName: repository.name,
           repositoryUrl: repository.url,

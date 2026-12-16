@@ -34,7 +34,7 @@ const semgrepReceipt = z.object({
   repository, revision, checkedAt: timestamp, engine: z.literal("Semgrep CE"), version: key, rulesRevision: revision,
   ruleDirectories: z.array(key).min(1), ruleFiles: z.number().int().positive(), status: z.enum(["complete", "partial"]),
   scanned: z.array(sourcePath), skipped: z.array(sourcePath), errors: z.array(z.unknown()), exitCode: z.number().int(),
-  findings: z.array(z.object({ rule: key, file: sourcePath, line: z.number().int().positive(), severity: key })),
+  findings: z.array(z.object({ rule: key, file: sourcePath, line: z.number().int().positive(), severity: key, fingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional() })),
 }).refine(scan => scan.status === "partial" ||
   (scan.exitCode === 0 && scan.scanned.length > 0 && scan.skipped.length === 0 && scan.errors.length === 0),
   "Complete Semgrep scans require coverage and zero scanner errors.");

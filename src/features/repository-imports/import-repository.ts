@@ -1,3 +1,4 @@
+import type { DependabotChecks } from "@/features/repositories/dependabot-checks";
 import { spawn } from "node:child_process";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,6 +6,7 @@ import { join } from "node:path";
 import type { GitHubRepoVisibility } from "@/features/repositories/config";
 
 export type RepositoryMetadata = {
+  dependabotChecks?: DependabotChecks;
   owner: string;
   name: string;
   url: string;

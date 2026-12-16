@@ -172,9 +172,9 @@ Treat these as current baseline names, not a license to recreate resources blind
 
 ### Deploy pipeline
 
-The workflow `.github/workflows/deploy-azure-app-service.yml` deploys on pushes to `main` and through manual dispatch. It:
+The workflow `.github/workflows/deploy-azure-app-service.yml` deploys on pushes to `main` and through manual dispatch. The read-only verification job runs unit tests, PostgreSQL integration tests and two Chromium suites against disposable fixtures before the deployment job can request Azure credentials. The deployment job then
 
-1. checks out the repository,
+1. checks out the verified commit with full history,
 2. installs dependencies with `npm ci`,
 3. runs `npm run build`,
 4. packages `.next`, production dependencies, Prisma files, `templates/`, `docs/user/`, and public assets into `release/`,
@@ -270,7 +270,7 @@ Keep the local callback only when local normal-auth development is required. Aft
 
 For collaboration-invite validation, the directory application needs Microsoft Graph permission to read users and alias evidence. The expected application permission is `User.Read.All` unless Cedarville has approved a narrower alternative.
 
-For managed publishing, the portal runtime identity uses Microsoft Graph only to add redirect URIs to the shared generated-app registration. GitHub deploy credentials live on each app's own user-assigned managed identity and are managed through Azure Resource Manager, not Graph. A Graph `403 Authorization_RequestDenied` normally means expired/rotated configured credentials or missing Graph permissions; capture the Graph request ID shown in publishing setup status and escalate to the Entra/Azure administrator.
+For managed browser sign-in, the portal and worker coordinate updates to the shared registration through a PostgreSQL lock per registration. Each writer reads the current redirects under that lock and verifies the complete expected set after updating Graph. Azure deletion retires the standard Next.js and FastAPI callbacks only on the live, ownership-verified default Azure hostname. For custom domains or sites already missing in Azure, compare the registration against all active applications before manually retiring obsolete redirects. Avoid editing the registration while publishes, repairs or deletions are running. GitHub deploy credentials live on each app's own user-assigned managed identity and are managed through Azure Resource Manager, not Graph. A Graph `403 Authorization_RequestDenied` normally means expired/rotated configured credentials or missing Graph permissions; capture the Graph request ID shown in publishing setup status and escalate to the Entra/Azure administrator.
 
 ## GitHub App Administration
 
@@ -308,9 +308,14 @@ The portal creates or configures each managed app in the publish resource group:
 - One PostgreSQL database per app only when PostgreSQL is selected.
 - One RBAC-mode Key Vault per app that uses PostgreSQL, Entra login, or secret user-managed environment variables.
 
-Names are deterministic from the app name and the first eight normalized characters of the request ID: Web Apps begin with `app-`, managed identities with `id-`, Key Vaults with `kv-`, databases with `db_`, and federated credential names with `github-`. Every portal-created resource is tagged `managedBy=cu-app-portal` and includes the app request ID and support reference. The portal will refuse to treat an existing, untagged resource as its own.
+Apply migration `20261216193000_app_lifecycle_integrity` before rolling out the portal and publishing worker together. Drain old writers before allowing provisioning, settings edits, repair or deletion. New app rows reserve a unique 14-character random suffix in PostgreSQL. Existing rows retain their saved names and frozen legacy fallback. Renames leave infrastructure names unchanged.
 
-The app record stores the identity name and client ID (`azureManagedIdentityName`, `azureManagedIdentityClientId`). Scoped Azure deletion removes the identity after the Web App.
+### Ownership checks and partial cleanup
+
+- Web Apps, managed identities and Key Vaults must carry both `managedBy=cu-app-portal` and the exact `appRequestId`. Soft-deleted vault recovery also checks the [original vault ID and tags](https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/get-deleted?view=rest-keyvault-keyvault-2024-11-01). If deleted-vault metadata is unavailable to the publishing identity, stop and have an Azure administrator verify the original binding.
+- [PostgreSQL database children](https://learn.microsoft.com/en-us/rest/api/postgresql/databases/get?view=rest-postgresql-2024-08-01) expose a resource ID. For an existing database, confirm the subscription, resource group, server, database name and a single complete portal binding. Treat any conflicting tags or duplicate bindings as an incident requiring manual reconciliation. Compare deployment history, provider activity and the original request before correcting a binding. Never retag a resource based only on a similar name.
+- Publish and repair record each confirmed database, Web App, deploy identity and vault as work proceeds. After a failure, review the saved targets before retrying or choosing scoped Azure deletion. An interruption between Azure acceptance and a database checkpoint can still require manual review. Keep the portal record until any outstanding cleanup is resolved.
+- Settings changes share a per-app lock. After a provider or database failure, check key names and reference status without copying values into logs or support tickets. Retry the retained draft to reconcile any partial changes.
 
 ### Required Azure permissions
 

@@ -12,6 +12,30 @@ const leaseMs = 10 * 60_000;
 const mainSha = /^[0-9a-f]{40}$/;
 const sourceSchema = reviewResults.shape.source.unwrap();
 
+// Carry a decision forward only through consecutive observations of the same
+// match. A partial scan cannot retire findings in files it missed.
+export function trackOccurrences(source: Source, previous: unknown): Source {
+  const prior = sourceSchema.safeParse(previous);
+  const partial = sourceSchema.safeParse(
+    previous && typeof previous === "object" && "partialScan" in previous ? previous.partialScan : null,
+  );
+  const active = new Map<string, string>();
+  for (const receipt of [prior, partial]) {
+    if (!receipt.success) continue;
+    for (const finding of receipt.data.findings) {
+      if (finding.fingerprint && finding.occurrence) active.set(finding.fingerprint, finding.occurrence);
+    }
+  }
+  return {
+    ...source,
+    findings: source.findings.map(f => ({
+      ...f,
+      // Unfingerprinted receipts cannot prove continuity at a reused line.
+      occurrence: (f.fingerprint && active.get(f.fingerprint)) || source.checkedAt,
+    })),
+  };
+}
+
 // Anchor to 07:00 UTC. Late or missed wake-ups continue the most recent due cycle.
 export function nightlyCycle(now: Date) {
   const today = new Date(now);
@@ -75,7 +99,7 @@ export async function scanDueRepositories(db: PrismaClient, provider: ScanProvid
         if (!pinned.count) continue;
       }
       stage = "scan source";
-      const source = sourceSchema.parse(await provider.scan(repository, sha));
+      const source = trackOccurrences(sourceSchema.parse(await provider.scan(repository, sha)), claim.source);
       if (!source.complete && source.coverageWarnings?.length && source.scanErrors) {
         stage = "save results";
         const prior = sourceSchema.safeParse(claim.source);

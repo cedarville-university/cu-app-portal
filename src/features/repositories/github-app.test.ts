@@ -70,17 +70,35 @@ describe("createGitHubAppClient", () => {
   it("logs an authorization failure without attempting to change Dependabot settings", async () => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(json({ token: "admin-token" }))
-      .mockResolvedValueOnce(json({ message: "Forbidden" }, { status: 403 }));
+      .mockResolvedValueOnce(json({ message: "Forbidden" }, { status: 403 }))
+      .mockResolvedValueOnce(json({ enabled: true, paused: false }));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const client = createGitHubAppClient({ appId: "1", privateKey: TEST_PRIVATE_KEY, installationId: "2", fetchImpl });
 
     try {
-      await client.checkDependabotSettings(pilotRepo);
-      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      const checks = await client.checkDependabotSettings(pilotRepo);
+      expect(checks).toMatchObject({ alerts: { status: "denied" }, updates: { status: "enabled" } });
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not verify Dependabot"), expect.objectContaining(pilotRepo));
     } finally {
       warn.mockRestore();
     }
+  });
+  it("retries an alerts timeout and records updates still paused after verification", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ token: "admin-token" }))
+      .mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockImplementation(async (_url, init) => init?.method === "PUT"
+        ? new Response(null, { status: 204 }) : json({ enabled: true, paused: true }));
+    const client = createGitHubAppClient({
+      appId: "1", privateKey: TEST_PRIVATE_KEY, installationId: "2", fetchImpl, sleepImpl: vi.fn(),
+    });
+    expect(await client.checkDependabotSettings(pilotRepo)).toEqual({
+      alerts: { status: "enabled", checkedAt: expect.any(String) },
+      updates: { status: "paused", checkedAt: expect.any(String) },
+    });
+    expect(fetchImpl.mock.calls[1][0]).toBe(fetchImpl.mock.calls[2][0]);
   });
   it("reads all open Dependabot pages using a separate repository-scoped read token", async () => {
     const alert = (number: number) => ({ number, security_advisory: { ghsa_id: "GHSA-test", summary: "Example advisory" }, security_vulnerability: { severity: "high", first_patched_version: { identifier: "1.2.3" } },
@@ -153,6 +171,7 @@ describe("createGitHubAppClient", () => {
         autoInit: false,
       }),
     ).resolves.toEqual({
+      dependabotChecks: expect.objectContaining({ alerts: { status: "enabled", checkedAt: expect.any(String) } }),
       owner: "cedarville-it",
       name: "campus-dashboard",
       url: "https://github.com/cedarville-it/campus-dashboard",
@@ -213,6 +232,7 @@ describe("createGitHubAppClient", () => {
       defaultBranch: "main",
       autoInit: false,
     })).resolves.toEqual({
+      dependabotChecks: expect.objectContaining({ updates: { status: "enabled", checkedAt: expect.any(String) } }),
       owner: "cedarville-it",
       name: "campus-dashboard",
       url: "https://github.com/cedarville-it/campus-dashboard",
@@ -580,6 +600,27 @@ describe("createGitHubAppClient", () => {
       "https://api.github.com/repos/cedarville%20it/campus%2Fdashboard/actions/secrets/AZURE%20CLIENT%2FID",
       expect.objectContaining({ method: "PUT" }),
     );
+  });
+
+  it("selects only the matching manual operation even when a push or another dispatch wins the race", async () => {
+    const run = { event: "workflow_dispatch", display_title: "CU Launch attempt-1", id: 123, head_branch: "main",
+      html_url: "https://github.com/org/app/actions/runs/123", path: ".github/workflows/deploy.yml", head_repository: { full_name: "org/app" } };
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
+      .mockResolvedValueOnce(createJsonResponse({ workflow_runs: [
+        { ...run, id: 456, event: "push" }, { ...run, id: 457, display_title: "CU Launch attempt-2" }, run,
+      ] }));
+    const github = createGitHubAppClient({ appId: "123", privateKey: TEST_PRIVATE_KEY, installationId: "111", fetchImpl });
+    expect(await github.getLatestWorkflowRun({ owner: "org", name: "app", workflowFileName: "deploy.yml", branch: "main", attemptId: "attempt-1" })).toMatchObject({ id: "123" });
+  });
+
+  it("distinguishes a rejected dispatch from an uncertain delivery", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(createJsonResponse({ token: "installation-token" }))
+      .mockResolvedValueOnce(new Response(null, { status: 422 }));
+    const github = createGitHubAppClient({ appId: "123", privateKey: TEST_PRIVATE_KEY, installationId: "111", fetchImpl });
+    await expect(github.dispatchWorkflow({ owner: "org", name: "app", workflowFileName: "deploy.yml", ref: "main" }))
+      .rejects.toThrow("GitHub rejected the deployment dispatch");
   });
 
   it("returns the exact dispatched run without polling the eventually consistent run list", async () => {

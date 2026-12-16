@@ -9,6 +9,7 @@ const config = {
 
 function createArm() {
   return {
+    getWebAppMetadata: vi.fn(),
     deleteWebApp: vi.fn().mockResolvedValue(undefined),
     deletePostgresDatabase: vi.fn().mockResolvedValue(undefined),
     deleteKeyVault: vi.fn().mockResolvedValue(undefined),
@@ -22,16 +23,18 @@ describe("deleteAzureDeployment", () => {
 
     await deleteAzureDeployment(
       {
+        appRequestId: "req1",
         resourceGroup: "rg-cu-apps-published",
         webAppName: "app-campus-dashboard-clx9abc1",
         postgresServer: "psql-cu-apps-published",
         databaseName: "db_campus_dashboard_clx9abc1",
         keyVaultName: "kv-campus-dashb-clx9abc1",
       },
-      { config, arm },
+      { config, arm, graph: { removeRedirectUri: vi.fn() } },
     );
 
     expect(arm.deleteKeyVault).toHaveBeenCalledWith({
+      appRequestId: "req1",
       resourceGroup: "rg-cu-apps-published",
       name: "kv-campus-dashb-clx9abc1",
     });
@@ -42,13 +45,14 @@ describe("deleteAzureDeployment", () => {
 
     await deleteAzureDeployment(
       {
+        appRequestId: "req1",
         resourceGroup: "rg-cu-apps-published",
         webAppName: "app-campus-dashboard-clx9abc1",
         postgresServer: "psql-cu-apps-published",
         databaseName: null,
         keyVaultName: null,
       },
-      { config, arm },
+      { config, arm, graph: { removeRedirectUri: vi.fn() } },
     );
 
     expect(arm.deleteKeyVault).not.toHaveBeenCalled();
@@ -59,6 +63,7 @@ describe("deleteAzureDeployment", () => {
 
     await deleteAzureDeployment(
       {
+        appRequestId: "req1",
         resourceGroup: "rg-cu-apps-published",
         webAppName: "app-campus-dashboard-clx9abc1",
         postgresServer: "psql-cu-apps-published",
@@ -66,10 +71,11 @@ describe("deleteAzureDeployment", () => {
         keyVaultName: null,
         managedIdentityName: "id-campus-dashboard-clx9abc1",
       },
-      { config, arm },
+      { config, arm, graph: { removeRedirectUri: vi.fn() } },
     );
 
     expect(arm.deleteUserAssignedIdentity).toHaveBeenCalledWith({
+      appRequestId: "req1",
       resourceGroup: "rg-cu-apps-published",
       name: "id-campus-dashboard-clx9abc1",
     });
@@ -83,6 +89,7 @@ describe("deleteAzureDeployment", () => {
 
     await deleteAzureDeployment(
       {
+        appRequestId: "req1",
         resourceGroup: "rg-cu-apps-published",
         webAppName: "app-campus-dashboard-clx9abc1",
         postgresServer: "psql-cu-apps-published",
@@ -90,9 +97,33 @@ describe("deleteAzureDeployment", () => {
         keyVaultName: null,
         managedIdentityName: null,
       },
-      { config, arm },
+      { config, arm, graph: { removeRedirectUri: vi.fn() } },
     );
 
     expect(arm.deleteUserAssignedIdentity).not.toHaveBeenCalled();
   });
+});
+
+it("removes browser callbacks only from the verified managed hostname, before deleting the app", async () => {
+  const arm = createArm();
+  const graph = { removeRedirectUri: vi.fn() };
+  const host = "owned.azurewebsites.net";
+  const input = {
+    appRequestId: "one", webAppName: "owned", resourceGroup: "rg", postgresServer: null,
+    databaseName: null, entraLogin: true, azureDefaultHostName: host, primaryPublishUrl: "https://custom.test",
+  };
+  arm.getWebAppMetadata.mockResolvedValue({
+    exists: true, defaultHostName: host, tags: { managedBy: "cu-app-portal", appRequestId: "different" },
+  });
+  await expect(deleteAzureDeployment(input, { config, arm, graph })).rejects.toThrow(/not tagged/);
+  expect(arm.deleteWebApp).not.toHaveBeenCalled();
+  expect(graph.removeRedirectUri).not.toHaveBeenCalled();
+  arm.getWebAppMetadata.mockResolvedValue({
+    exists: true, defaultHostName: host, tags: { managedBy: "cu-app-portal", appRequestId: "one" },
+  });
+  await deleteAzureDeployment(input, { config, arm, graph });
+  expect(graph.removeRedirectUri.mock.calls.map(([input]) => input.redirectUri)).toEqual([
+    `https://${host}/api/auth/callback/microsoft-entra-id`, `https://${host}/auth/callback`,
+  ]);
+  expect(graph.removeRedirectUri.mock.invocationCallOrder[1]).toBeLessThan(arm.deleteWebApp.mock.invocationCallOrder[0]);
 });

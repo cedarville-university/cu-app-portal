@@ -190,13 +190,14 @@ export async function removeAppCollaboratorAction(
 ) {
   const actorUserId = await requireAdminUserId();
 
-  await removeAppCollaborator({
+  const outcome = await removeAppCollaborator({
     appRequestId,
     targetUserId: userId,
     actorUserId,
   });
 
   revalidateAdminViews(appRequestId);
+  return outcome;
 }
 
 export async function reassignAppOwnerAction(

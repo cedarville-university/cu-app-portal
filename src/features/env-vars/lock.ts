@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import type { EnvVarAppRequest } from "./service";
 import { hasActiveMaintenance } from "@/features/app-operations/state";
 import { PortalApiError } from "@/features/portal-api/errors";
 
@@ -12,7 +13,7 @@ export type EnvironmentLockDatabase = {
     options: { maxWait: number; timeout: number; isolationLevel: "ReadCommitted" },
   ): Promise<T>;
 };
-export type EnvironmentLock = <T>(appId: string, execute: (database: EnvironmentDatabase) => Promise<T>) => Promise<T>;
+export type EnvironmentLock = <T>(appId: string, execute: (database: EnvironmentDatabase, app?: EnvVarAppRequest) => Promise<T>) => Promise<T>;
 
 export function createEnvironmentLock(db: EnvironmentLockDatabase): EnvironmentLock {
   return (appId, execute) => db.$transaction(async transaction => {
@@ -22,8 +23,13 @@ export function createEnvironmentLock(db: EnvironmentLockDatabase): EnvironmentL
     await transaction.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtextextended(${`app-environment:${appId}`}, 0))
     `;
-    const app = await transaction.appRequest.findUnique({ where: { id: appId }, select: { maintenanceLeaseToken: true, maintenanceLeaseExpiresAt: true } });
-    if (app && hasActiveMaintenance(app)) throw new PortalApiError("CONFLICT", "App maintenance is active. Wait before changing settings.");
-    return execute(transaction);
+    const app = await transaction.appRequest.findUnique({ where: { id: appId }, select: {
+      id: true, appName: true, infrastructureName: true, azureNameSuffix: true,
+      azureResourceGroup: true, azureWebAppName: true, azureKeyVaultName: true, azureKeyVaultUri: true,
+      maintenanceLeaseToken: true, maintenanceLeaseExpiresAt: true,
+    } });
+    if (!app) throw new PortalApiError("NOT_FOUND", "App not found.");
+    if (hasActiveMaintenance(app)) throw new PortalApiError("CONFLICT", "App maintenance is active. Wait before changing settings.");
+    return execute(transaction, app);
   }, { maxWait: 10_000, timeout: 120_000, isolationLevel: "ReadCommitted" });
 }

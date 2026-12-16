@@ -49,7 +49,7 @@ describe("setPublicListingAction", () => {
       }),
     );
     expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "req-1" },
+      where: { id: "req-1", publishStatus: { not: "DELETED" } },
       data: { isPubliclyListed: true },
     });
     expect(recordAuditEvent).toHaveBeenCalledWith(

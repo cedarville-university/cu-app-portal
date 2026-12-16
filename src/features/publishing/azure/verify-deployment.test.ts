@@ -3,16 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 import { verifyPublishedUrl } from "./verify-deployment";
 
 describe("verifyPublishedUrl", () => {
-  it.each([500, 302, 401])("strict refresh rejects contradictory health %i even when the homepage works", async status => {
+  it.each([500, 503, 302, 401])("verification rejects contradictory health %i even when the homepage works", async status => {
     const fetchImpl = vi.fn().mockResolvedValueOnce(new Response(null, { status }))
       .mockResolvedValueOnce(new Response("App", { status: 200 }));
-    await expect(verifyPublishedUrl("https://app.example.test", { fetchImpl, strictHealth: true })).rejects.toThrow(/health/i);
+    await expect(verifyPublishedUrl("https://app.example.test", { fetchImpl })).rejects.toThrow(/health/i);
   });
 
-  it("strict refresh allows a missing health route only with an explicit root-only warning", async () => {
+  it("verification allows a missing health route only with an explicit root-only warning", async () => {
     const fetchImpl = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(new Response("App", { status: 200 }));
-    expect(await verifyPublishedUrl("https://app.example.test", { fetchImpl, strictHealth: true }))
+    expect(await verifyPublishedUrl("https://app.example.test", { fetchImpl }))
       .toMatchObject({ warningSummary: expect.stringContaining("missing") });
   });
 
@@ -29,7 +29,7 @@ describe("verifyPublishedUrl", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it.each([404, 500, 302])("publishes with a warning when health returns %i but root returns 200", async (status) => {
+  it.each([404, 410])("publishes with a warning when health returns %i but root returns 200", async (status) => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status }))
       .mockResolvedValueOnce(new Response("App", { status: 200 }));
@@ -37,17 +37,17 @@ describe("verifyPublishedUrl", () => {
     const result = await verifyPublishedUrl("https://app.example.test/nested", { fetchImpl });
     expect(result).toEqual({ verifiedAt: expect.any(Date), warningSummary: expect.stringContaining("/api/health") });
     if (status === 404) expect(result.warningSummary).toMatch(/missing/i);
-    if (status === 500) expect(result.warningSummary).toContain("500");
+
     expect(fetchImpl).toHaveBeenLastCalledWith("https://app.example.test/", {
       method: "GET", redirect: "manual", cache: "no-store", signal: expect.any(AbortSignal),
     });
   });
 
-  it("accepts root 200 after a health network failure", async () => {
+  it("reports root 200 but rejects publication after a health network failure", async () => {
     const fetchImpl = vi.fn().mockRejectedValueOnce(new Error("timeout"))
       .mockResolvedValueOnce(new Response("App", { status: 200 }));
     await expect(verifyPublishedUrl("https://app.example.test", { fetchImpl }))
-      .resolves.toEqual({ verifiedAt: expect.any(Date), warningSummary: expect.stringContaining("could not be reached") });
+      .rejects.toThrow(/unreachable.*Homepage.*200/);
   });
 
   it.each([302, 404, 500])("rejects a missing health route when root returns %i", async (status) => {

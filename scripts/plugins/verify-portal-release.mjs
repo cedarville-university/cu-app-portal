@@ -123,6 +123,25 @@ export function verifyPortalRelease({ expected, deployed, pluginVersion = null, 
     verifiedAt: new Date().toISOString(), pendingChecks: ["Workspace plugin sync", "Fresh host chat tool visibility and safe invocation"] };
 }
 
+// Compare a fresh Plugin Creator get_plugin_files readback, independent of
+// MCP discovery. The App-backed manifests have different presentation fields.
+export async function verifyPublishedInstructions(contents, version) {
+  const directory = resolve(root, "plugins/cedarville-app-portal");
+  const plugin = JSON.parse(await readFile(resolve(directory, ".codex-plugin/plugin.json"), "utf8"));
+  if (plugin.version !== version) fail("VERSION_MISMATCH", "Listed plugin version differs from source.");
+  const paths = [
+    "skills/cedarville-app-portal-workspace/SKILL.md",
+    "skills/cedarville-app-portal-workspace/references/mcp-server-plugin-creator.md",
+    "skills/cu-launch-security-remediation/SKILL.md",
+    "skills/cu-launch-utilities/SKILL.md",
+  ];
+  for (const path of paths) {
+    if (contents?.[path] !== await readFile(resolve(directory, path), "utf8"))
+      fail("INSTRUCTION_DRIFT", `Listed instructions differ at ${path}.`);
+  }
+  return { verified: true, version, paths };
+}
+
 export async function readLocalReleaseSnapshot() {
   const serverModule = await import("../../src/features/portal-mcp/server.ts");
   const catalogModule = await import("../../src/features/portal-mcp/tool-catalog.ts");
@@ -146,6 +165,12 @@ export async function readLocalReleaseSnapshot() {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args.length === 2 && args[0] === "--instructions") {
+    const { contents, plugin } = JSON.parse(await readFile(resolve(args[1]), "utf8"));
+    const checked = await verifyPublishedInstructions(contents, plugin?.version);
+    process.stdout.write(JSON.stringify(checked) + "\n");
+    return;
+  }
   if (!(args.length === 1 && args[0] === "--snapshot") && !(args.length === 2 && args[0] === "--url")) fail("INVALID_INPUT", "Use --snapshot or --url with the approved MCP endpoint; tokens come from the environment only.");
   const snapshot = await readLocalReleaseSnapshot();
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();

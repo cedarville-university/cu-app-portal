@@ -50,6 +50,7 @@ export async function configureAppSecretStore(input: {
   appRequest: {
     id: string;
     infrastructureName: string;
+    azureNameSuffix?: string | null;
     azureKeyVaultName: string | null;
     azureKeyVaultUri: string | null;
   };
@@ -74,6 +75,7 @@ export async function configureAppSecretStore(input: {
     vaultName ??= buildPublishTargetNames({
       requestId: appRequest.id,
       appName: appRequest.infrastructureName,
+      azureNameSuffix: appRequest.azureNameSuffix,
     }).keyVaultName;
     await authorizeProviderMutation?.();
     const vault = await deps.arm.putKeyVault({
@@ -91,7 +93,7 @@ export async function configureAppSecretStore(input: {
     });
   }
 
-  if (vaultName && vaultUri) {
+  if (needsVault && vaultName && vaultUri) {
     let principalId = input.webAppPrincipalId;
     if (!principalId) {
       await authorizeProviderMutation?.();

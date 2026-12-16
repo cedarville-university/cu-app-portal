@@ -73,7 +73,7 @@ export function registerRequestGitHubAccessTool(
           githubUsername: input.githubUsername,
           ...(input.accessPurpose ? { accessPurpose: input.accessPurpose } : {}),
         };
-        const result = await context.executeIdempotentMutation({
+        const result = await context.executeIdempotentMutationWithMetadata({
           actorUserId: context.actor.userId,
           operation: "request_github_access",
           idempotencyKey: input.idempotencyKey,
@@ -96,7 +96,11 @@ export function registerRequestGitHubAccessTool(
             }),
           resultReferences: () => ({ appRequestId: input.appId }),
         });
-        return portalToolSuccess(result, result.note);
+        const access = result.operation.execution === "REPLAYED"
+          ? { ...result.value, status: app.repositoryAccess.status, note: app.repositoryAccess.note }
+          : result.value;
+        return portalToolSuccess({ ...access, appId: input.appId, operation: result.operation },
+          result.operation.execution === "REPLAYED" ? `Current recorded GitHub access is ${access.status}. No invitation was sent again.` : result.value.note);
       } catch (error) {
         return portalToolFailure(error);
       }

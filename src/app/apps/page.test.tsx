@@ -94,10 +94,22 @@ afterEach(() => {
 
 describe("My Apps short URLs", () => {
   const app = {
+    template: { slug: "web-app" }, azureWebAppName: "rooms",
     id: "short-app", appName: "Room Reservations", createdAt: new Date(), updatedAt: new Date(),
     publishStatus: "SUCCEEDED" as const, publishingSetupStatus: "READY" as const, publishUrl: "https://rooms.azurewebsites.net",
     primaryPublishUrl: null, repositoryUrl: null, launchAlias: { alias: "room-reservations" },
   };
+
+  it("does not advertise provisional or removed deployments", async () => {
+    vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
+    findApps.mockResolvedValue([{ ...app, publishStatus: "DELETED", lastPublishedAt: new Date() },
+      { ...app, id: "new-app", publishStatus: "NOT_STARTED" }]);
+    render(await MyAppsPage());
+    expect(screen.getByText("Deployment removed")).toBeVisible();
+    expect(screen.queryByLabelText("Published app URL")).toBeNull();
+    expect(screen.queryByRole("button", { name: /copy short/i })).toBeNull();
+    expect(screen.getAllByText("Continue Setup")).toHaveLength(1);
+  });
 
   it.each(["https://launch.cedarville.edu/launch", "https://www.cedarville.edu/launch"])("shows and copies the saved alias using %s", async prefix => {
     vi.stubEnv("LAUNCH_SHARE_BASE_URL", prefix);
@@ -120,7 +132,7 @@ describe("My Apps short URLs", () => {
     const unshared = within(screen.getByRole("heading", { name: "Unshared App" }).closest("li")!);
     expect(unshared.queryByRole("button", { name: /copy/i })).not.toBeInTheDocument();
     expect(unshared.queryByText("Short URL:")).not.toBeInTheDocument();
-    expect(prisma.appRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ include: { launchAlias: { select: { alias: true } } } }));
+    expect(prisma.appRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ launchAlias: { select: { alias: true } } }) }));
   });
 
   it("selects the absolute short URL for manual copying if clipboard access is unavailable", async () => {
@@ -129,7 +141,7 @@ describe("My Apps short URLs", () => {
     vi.stubEnv("AUTH_URL", "");
     vi.stubEnv("NEXTAUTH_URL", "");
     vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("user-123");
-    findApps.mockResolvedValue([{ ...app, publishStatus: "FAILED" }]);
+    findApps.mockResolvedValue([{ ...app, lastPublishedAt: new Date(), publishStatus: "FAILED" }]);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     render(await MyAppsPage());
     fireEvent.click(screen.getByRole("button", { name: "Copy short URL for Room Reservations" }));
@@ -217,7 +229,7 @@ describe("MyAppsPage", () => {
         repositoryOwner: "cedarville-it",
         repositoryName: "campus-dashboard",
         repositoryDefaultBranch: "main",
-        publishUrl: "https://dashboard.example.edu",
+        lastPublishedAt: new Date(), publishUrl: "https://dashboard.example.edu",
         primaryPublishUrl:
           "https://app-campus-dashboard-clx9abc1.azurewebsites.net",
         azureWebAppName: "app-campus-dashboard-clx9abc1",

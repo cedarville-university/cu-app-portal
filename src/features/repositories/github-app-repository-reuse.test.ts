@@ -180,6 +180,7 @@ describe("createGitHubAppClient repository reuse", () => {
     });
 
     expect(repository).toEqual({
+      dependabotChecks: expect.objectContaining({ alerts: { status: "enabled", checkedAt: expect.any(String) } }),
       owner: "cedarville-it",
       name: "campus-dashboard",
       url: "https://github.com/cedarville-it/campus-dashboard",

@@ -1,5 +1,7 @@
 # CU Launch
 
+See [lifecycle rollout and regression coverage](docs/portal/lifecycle-rollout.md) for deployment order, app and repository ownership checks, verification and recovery.
+
 [Self-service ChatGPT connections](docs/portal/mcp-enrollment.md) let MCP server owners register a callback from their app overview or Codex after the isolated enrollment worker is enabled.
 
 Generated and imported app skills include the verified Azure WebJobs setup, UTC and user-defined scheduling patterns, scheduled-run verification, and Linux pause/resume guidance. The recipe extends an app's own deployment workflow using its existing app-scoped identity. See [WebJob skill guidance](docs/portal/template-authoring.md#webjob-guidance-in-app-skills).
@@ -118,7 +120,7 @@ setting.
 - `npm run dev` starts the Next.js development server.
 - `npm run build` generates release notes in the ignored `.generated/` directory, then creates a production build. Portal development also generates release notes automatically. Tests use fixed fixtures; worker builds and tests do not generate portal release notes.
 - `npm test` runs the Vitest suite.
-- `npm run preflight:workers` rebuilds and scans the repository import and publishing worker images locally before a push. See [worker preflight](docs/portal/setup.md#worker-preflight-before-pushing).
+- `npm run preflight:workers` rebuilds and scans the repository import and publishing worker images locally before a push. Use `npm run preflight:workers -- --all` to include the enrollment worker. See [worker preflight](docs/portal/setup.md#worker-preflight-before-pushing).
 - `npm run prisma:seed` syncs the in-code template catalog into the database.
 - `npm run docs:pdf` regenerates the downloadable CU Launch user documentation from `docs/user/` after the Python requirements in `scripts/docs/requirements.txt` are installed.
 

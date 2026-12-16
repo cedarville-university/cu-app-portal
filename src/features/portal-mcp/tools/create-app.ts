@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/db";
 import { z } from "zod/v3";
 import { createAppSchema } from "@/features/create-app/validation";
 import { getTemplatePolicy } from "@/features/templates/policy";
@@ -89,7 +90,7 @@ export function registerCreateAppTool(
             ? { publicAcknowledgement: true as const }
             : {}),
         };
-        const result = await context.executeIdempotentMutation({
+        const result = await context.executeIdempotentMutationWithMetadata({
           actorUserId: context.actor.userId,
           operation: "create_app",
           idempotencyKey: input.idempotencyKey,
@@ -97,37 +98,37 @@ export function registerCreateAppTool(
           expiresInSeconds: IDEMPOTENCY_TTL_SECONDS,
           claimRateLimit: () =>
             context.claimPortalRateLimit(context.actor.userId, "create_app"),
-          execute: async () => {
+          reconcile: async portalCreationOperationId => {
+            const app = await prisma.appRequest.findUnique({ where: { portalCreationOperationId }, select: { id: true } });
+            return app ? { requestId: app.id } : null;
+          },
+          execute: async portalOperationId => {
             const creation = await context.createGeneratedApp({
               actorUserId: context.actor.userId,
               source: "codex-mcp",
               portalOperation: "create_app",
+              portalOperationId,
               idempotencyKey: input.idempotencyKey,
               input: {
                 ...mutationInput,
                 hostingTarget: template.hostingTarget,
               },
             });
-            const app = await context.getAccessibleAppSummary(
-              context.actor,
-              creation.requestId,
-            );
-            return {
-              ...creation,
-              allowedNextActions: app.allowedNextActions,
-            };
+            return { requestId: creation.requestId };
           },
           resultReferences: (creation) => ({
             appRequestId: creation.requestId,
           }),
         });
 
-        return portalToolSuccess(
-          result,
-          result.repositoryStatus === "READY"
-            ? "The app and managed repository are ready. The app has not been published."
-            : "The app record was created, but the managed repository needs attention. The app has not been published.",
-        );
+        // Every response, including an older cached receipt, requires current access.
+        const app = await context.getAccessibleAppSummary(context.actor, result.value.requestId);
+        return portalToolSuccess({
+          requestId: app.id, supportReference: app.supportReference,
+          generationStatus: app.generationStatus, repositoryStatus: app.repositoryStatus,
+          repositoryUrl: app.repository.url, allowedNextActions: app.allowedNextActions,
+          publishStatus: app.publishStatus, operation: result.operation,
+        }, `${result.operation.execution === "REPLAYED" ? "Existing app found. " : "App recorded. "}Current repository status is ${app.repositoryStatus}. Current publishing status is ${app.publishStatus}.`);
       } catch (error) {
         return portalToolFailure(error);
       }

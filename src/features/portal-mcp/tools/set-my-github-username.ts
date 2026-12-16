@@ -11,7 +11,7 @@ export function registerSetMyGitHubUsernameTool(server: PortalMcpServer, context
   }, async (input) => {
     try {
       const parsed = parseProfileInput(setMyGitHubUsernameSchema, input);
-      const result = await context.executeIdempotentMutation({
+      const result = await context.executeIdempotentMutationWithMetadata({
         actorUserId: context.actor.userId,
         operation: "set_my_github_username",
         idempotencyKey: parsed.idempotencyKey,
@@ -20,7 +20,10 @@ export function registerSetMyGitHubUsernameTool(server: PortalMcpServer, context
         claimRateLimit: () => context.claimPortalRateLimit(context.actor.userId, "set_my_github_username"),
         execute: () => context.setMyGitHubUsername(context.actor, parsed.githubUsername),
       });
-      return portalToolSuccess(result, "GitHub username saved in your CU Launch profile. Read get_my_profile for its current value.");
+      const replay = result.operation.execution === "REPLAYED";
+      const { githubUsername } = replay ? await context.getMyProfile(context.actor) : result.value;
+      return portalToolSuccess({ githubUsername, operation: result.operation },
+        replay ? "Returning the current profile username. No change was made." : "GitHub username saved in your CU Launch profile.");
     } catch (error) { return portalToolFailure(error); }
   });
 }

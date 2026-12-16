@@ -27,7 +27,7 @@ export function registerSetAppSecurityFindingReviewedTool(server: PortalMcpServe
       const userId = context.actor.userId;
       const owner = await prisma.appRequest.findFirst({ where: { id: appId, userId }, select: { id: true } });
       if (!owner) throw new PortalApiError("NOT_FOUND", "App not found.");
-      const result = await context.executeIdempotentMutation({
+      const result = await context.executeIdempotentMutationWithMetadata({
         actorUserId: userId, operation: "set_app_security_finding_reviewed", idempotencyKey,
         input: { appId, findingId, reviewed }, expiresInSeconds: 604800,
         claimRateLimit: () => context.claimPortalRateLimit(userId, "set_app_security_finding_reviewed"),
@@ -42,7 +42,14 @@ export function registerSetAppSecurityFindingReviewedTool(server: PortalMcpServe
           return { appId, findingId, reviewed };
         },
       });
-      return portalToolSuccess(result, reviewed
+      if (result.operation.execution === "REPLAYED") {
+        const { findings } = await ownedSecurityReview(appId, userId);
+        const current = findings.find(item => "findingId" in item && item.findingId === findingId);
+        return portalToolSuccess({ appId, findingId, operation: result.operation,
+          reviewed: current && "reviewed" in current ? current.reviewed : null },
+          current ? "Returning the current review decision." : "This finding has changed. Read the latest security review.");
+      }
+      return portalToolSuccess({ ...result.value, operation: result.operation }, reviewed
         ? "Recorded as reviewed. CU Launch reminders were muted. Read the current review to verify status."
         : "Restored reminder eligibility under the owner's email settings. Read the current review to verify status.");
     } catch (error) {

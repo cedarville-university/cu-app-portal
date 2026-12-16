@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { catalogDigest, readMcpCatalog, verifyPortalRelease, readLocalReleaseSnapshot } from "./verify-portal-release.mjs";
+import { verifyPublishedInstructions, catalogDigest, readMcpCatalog, verifyPortalRelease, readLocalReleaseSnapshot } from "./verify-portal-release.mjs";
 
 const tool = { name: "get_app", description: "Recorded app state", inputSchema: { type: "object", properties: { appId: { type: "string" } }, required: ["appId"] }, annotations: { readOnlyHint: true } };
 const serverInfo = { name: "cedarville-app-portal", version: "1.5.0" };
@@ -78,12 +78,27 @@ describe("portal release catalog verification", () => {
     expect(() => verifyPortalRelease({ expected: snapshot, deployed: { ...snapshot, serverInfo: { ...serverInfo, version: "old" } } })).toThrow(/version/i);
   });
 
+  it("rejects stale instructions even if tool names and the plugin version match", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const read = (path: string) => readFile(resolve("plugins/cedarville-app-portal", path), "utf8");
+    const manifest = JSON.parse(await read(".codex-plugin/plugin.json"));
+    const files = Object.fromEntries(await Promise.all([
+      "skills/cedarville-app-portal-workspace/SKILL.md",
+      "skills/cedarville-app-portal-workspace/references/mcp-server-plugin-creator.md",
+      "skills/cu-launch-security-remediation/SKILL.md",
+      "skills/cu-launch-utilities/SKILL.md",
+    ].map(async path => [path, await read(path)])));
+    await expect(verifyPublishedInstructions(files, manifest.version)).resolves.toMatchObject({ verified: true });
+    files["skills/cedarville-app-portal-workspace/SKILL.md"] = "old instructions";
+    await expect(verifyPublishedInstructions(files, manifest.version)).rejects.toThrow(/instructions/);
+  });
+
   it("reads the actual local protocol catalog and checks packaged/operator tool coverage", async () => {
     const snapshot = await readLocalReleaseSnapshot();
     expect(snapshot.tools.some((item: { name: string }) => item.name === "refresh_app_status")).toBe(true);
     expect(snapshot.tools.some((item: { name: string }) => item.name === "get_app_security_review")).toBe(true);
     expect(snapshot.tools.some((item: { name: string }) => item.name === "set_app_security_finding_reviewed")).toBe(true);
-    expect(snapshot).toMatchObject({ serverInfo: { name: "cedarville-app-portal", version: "1.9.0" }, catalogRevision: "2026-12-15.mcp-enrollment" });
+    expect(snapshot).toMatchObject({ serverInfo: { name: "cedarville-app-portal", version: "1.10.0" }, catalogRevision: "2026-12-16.lifecycle" });
     expect(catalogDigest(snapshot.tools)).toMatch(/^[a-f0-9]{64}$/);
   });
 });

@@ -17,7 +17,7 @@ async function restartHealth(app: OwnerApp) {
         await probeMcpDeployment(app.mcpConfiguration, { maxAttempts: 1 });
         return { status: "HEALTHY", checkedAt: new Date().toISOString() };
       }
-      const result = await verifyPublishedUrl(url, { timeoutMs: 5_000, strictHealth: true });
+      const result = await verifyPublishedUrl(url, { timeoutMs: 5_000 });
       return { status: result.warningSummary ? "WARNING" : "HEALTHY", checkedAt: result.verifiedAt.toISOString() };
     } catch { /* No raw provider payloads in results. */ }
     if (index < 2) await new Promise(resolve => setTimeout(resolve, 1000));

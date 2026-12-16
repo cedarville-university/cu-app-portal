@@ -10,7 +10,8 @@ describe("ConfirmDeleteForm", () => {
     });
 
     render(
-      <ConfirmDeleteForm action={action} className="form-stack">
+      <ConfirmDeleteForm snapshot="snapshot" github="group/campus" appName="Campus" azure={["PostgreSQL database example and all its data"]} action={action} className="form-stack">
+        <input name="deleteAzure" type="checkbox" defaultChecked />
         <label>
           <input name="deleteGithub" type="checkbox" />
           Delete GitHub repository
@@ -34,6 +35,9 @@ describe("ConfirmDeleteForm", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /delete selected resources/i }),
     );
+    expect(screen.getByRole("dialog")).toHaveTextContent("Campus");
+    expect(screen.getByRole("dialog")).toHaveTextContent("PostgreSQL database example and all its data");
+    expect(screen.getByRole("dialog")).toHaveTextContent("GitHub repository group/campus");
     fireEvent.change(screen.getByLabelText(/type delete to confirm/i), {
       target: { value: "delete" },
     });

@@ -1,6 +1,8 @@
 // @vitest-environment node
 
+vi.mock("@/features/notifications/safe-notify", () => ({ safeNotifyAppEvent: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { appAccessWhere } from "@/features/app-requests/access";
 import { PortalApiError } from "@/features/portal-api/errors";
 import { recordAuditEvent } from "@/lib/audit";
@@ -365,6 +367,7 @@ describe("queuePublishForActor", () => {
       },
     });
     expect(dependencies.queue!.send).not.toHaveBeenCalled();
+    expect(safeNotifyAppEvent).toHaveBeenCalledWith({ appRequestId: "request-123", eventKey: "PUBLISH_FAILED" });
   });
 
   it("settles the queued claim when the final access read fails", async () => {

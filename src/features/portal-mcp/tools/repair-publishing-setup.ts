@@ -55,7 +55,7 @@ export function registerRepairPublishingSetupTool(
         }
 
         const mutationInput = { appId: input.appId };
-        const result = await context.executeIdempotentMutation({
+        const result = await context.executeIdempotentMutationWithMetadata({
           actorUserId: context.actor.userId,
           operation: "repair_publishing_setup",
           idempotencyKey: input.idempotencyKey,
@@ -77,8 +77,9 @@ export function registerRepairPublishingSetupTool(
           resultReferences: () => ({ appRequestId: input.appId }),
         });
         return portalToolSuccess(
-          result,
-          `Publishing setup status: ${result.status}. No deployment was dispatched.`,
+          { appId: input.appId, operation: result.operation, status: result.operation.execution === "REPLAYED" ? app.publishingSetupStatus : result.value.status },
+          result.operation.execution === "REPLAYED" ? `Previous repair request found. Current setup status is ${app.publishingSetupStatus}.`
+            : `Publishing setup status is ${result.value.status}. No deployment was dispatched.`,
         );
       } catch (error) {
         return portalToolFailure(error);

@@ -84,6 +84,7 @@ vi.mock("@/features/repositories/actions", () => ({
 
 vi.mock("@/features/repository-imports/actions", () => ({
   prepareExistingAppAction: vi.fn(),
+  retryLocalUploadAction: vi.fn(),
   retryRepositoryImportAction: vi.fn(),
   verifyExistingAppPreparationAction: vi.fn(),
 }));
@@ -106,6 +107,7 @@ vi.mock("@/lib/db", () => ({
     appRequest: {
       findFirst: pageDb.findApp,
     },
+    repositoryAccessGrant: { findUnique: vi.fn(async () => null) },
     auditLog: {
       findFirst: pageDb.findAccess,
     },
@@ -719,6 +721,18 @@ describe("AppOnboardingPage generated apps", () => {
 });
 
 describe("AppOnboardingPage imported and local preparation", () => {
+  it.each(["PENDING", "FAILED"] as const)("offers a resumable local upload before an import record exists (%s)", async repositoryStatus => {
+    vi.mocked(getCurrentUserIdOrNull).mockResolvedValue("owner-123");
+    pageDb.findApp.mockResolvedValue(generatedApp({
+      sourceOfTruth: "IMPORTED_REPOSITORY", submittedConfig: { localOnlySource: true },
+      repositoryStatus, repositoryUrl: null, repositoryImport: null,
+    }));
+    await renderPage();
+    expect(screen.getByRole("button", { name: "Resume upload" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Check setup status" })).toHaveAttribute("href", "/onboarding/req_123");
+    expect(pageDb.findAccess).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["PENDING", /your app is queued to be copied/i, /waiting for a protected worker/i],
     ["RUNNING", /your app is being copied/i, /copying the repository history/i],
@@ -1346,6 +1360,18 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
     expect(workflowButtons()).toHaveLength(1);
   });
 
+  it("explains when a deployment needs support review and keeps retry unavailable", async () => {
+    pageDb.findApp.mockResolvedValue(preparedImportedApp({
+      publishingSetupStatus: "READY", publishStatus: "DEPLOYING",
+      publishAttempts: [{ status: "RUNNING", stage: "DEPLOYING", dispatchReviewAt: new Date() } as PublishAttempt],
+    }));
+    await renderPage();
+    expect(screen.getByRole("heading", { name: "This deployment needs review" })).toBeInTheDocument();
+    expect(document.body).toHaveTextContent(/contact support with reference SUP-/i);
+    expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/no action is needed/i)).not.toBeInTheDocument();
+  });
+
   it.each(["QUEUED", "PROVISIONING", "DEPLOYING"] as const)(
     "shows automatic progress and a deployment log while publish is %s",
     async (publishStatus) => {
@@ -1369,6 +1395,10 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
               workerLeaseExpiresAt: null,
               workerHeartbeatAt: null,
               dispatchStartedAt: null,
+              dispatchCheckoutRef: null,
+              notificationOutcome: null,
+              dispatchReviewAt: null,
+              portalOperationId: null,
               deploymentStartedAt: null,
               verifiedAt: null,
               finishedAt: null,
@@ -1609,7 +1639,7 @@ describe("AppOnboardingPage publishing setup and recovery", () => {
       "href",
       "/apps",
     );
-    expect(screen.getByText(/contact the portal support team/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "App details" })).toHaveAttribute("href", "/download/req_123");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

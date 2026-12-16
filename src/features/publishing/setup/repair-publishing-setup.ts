@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
   Prisma,
   PublishingSetupStatus,
@@ -16,7 +17,7 @@ import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { getPublishingSetupRepairEligibility } from "@/features/publishing/eligibility";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
-import { repairPublishingSetup } from "./service";
+import { repairPublishingSetup, StalePublishingSetupRepairAttemptError } from "./service";
 import { databaseAdditionConfig } from "./database-addition";
 import { getAddAppDatabaseEligibility } from "./database-state";
 
@@ -24,6 +25,7 @@ const SETUP_REPAIR_FAILURE_SUMMARY =
   "Publishing setup could not be completed. Share the support reference with the portal support team.";
 
 type RepairableAppRequest = {
+  setupRepairToken?: string | null;
   maintenanceLeaseToken?: string | null;
   maintenanceLeaseExpiresAt?: Date | null;
   id: string;
@@ -183,7 +185,7 @@ async function notifyBlockedActor(
 async function restoreClaimAfterAuthorizationLoss(
   input: RepairPublishingSetupInput,
   appRequest: RepairableAppRequest,
-  attemptClaimedAt: Date,
+  setupRepairToken: string,
   dependencies: RepairPublishingSetupDependencies,
   restoreConfig: boolean,
 ) {
@@ -191,9 +193,10 @@ async function restoreClaimAfterAuthorizationLoss(
     where: {
       id: input.requestId,
       publishingSetupStatus: "REPAIRING",
-      updatedAt: attemptClaimedAt,
+      setupRepairToken,
     },
     data: {
+      setupRepairToken: null, setupRepairStartedAt: null,
       publishingSetupStatus: appRequest.publishingSetupStatus,
       publishingSetupErrorSummary: appRequest.publishingSetupErrorSummary,
       ...(restoreConfig ? { submittedConfig: appRequest.submittedConfig as Prisma.InputJsonObject } : {}),
@@ -241,7 +244,7 @@ async function runSetupRepairForActor(
   }
   const unconfirmedStatus = addition ? "NEEDS_REPAIR" : appRequest.publishingSetupStatus;
 
-  const attemptClaimedAt = new Date();
+  const setupRepairToken = randomUUID();
   const claimed = await dependencies.prisma.appRequest.updateMany({
     where: {
       id: input.requestId,
@@ -262,7 +265,8 @@ async function runSetupRepairForActor(
     data: {
       publishingSetupStatus: "REPAIRING",
       publishingSetupErrorSummary: null,
-      updatedAt: attemptClaimedAt,
+      setupRepairToken,
+      setupRepairStartedAt: new Date(),
       ...(addition ? { submittedConfig: addition.config } : {}),
     },
   });
@@ -302,7 +306,7 @@ async function runSetupRepairForActor(
     await restoreClaimAfterAuthorizationLoss(
       input,
       appRequest,
-      attemptClaimedAt,
+      setupRepairToken,
       dependencies,
       Boolean(addition),
     );
@@ -312,9 +316,12 @@ async function runSetupRepairForActor(
   try {
     await dependencies.repairPublishingSetup(input.requestId, undefined, {
       statusAlreadyClaimed: true,
-      attemptClaimedAt,
+      setupRepairToken,
       authorizeProviderMutation: async () => {
-        await loadAccessibleAppRequest(input, dependencies);
+        const current = await loadAccessibleAppRequest(input, dependencies);
+        if (current.setupRepairToken !== setupRepairToken || current.publishingSetupStatus !== "REPAIRING") {
+          throw new StalePublishingSetupRepairAttemptError();
+        }
       },
     });
 
@@ -348,9 +355,10 @@ async function runSetupRepairForActor(
       where: {
         id: input.requestId,
         publishingSetupStatus: "REPAIRING",
-        updatedAt: attemptClaimedAt,
+        setupRepairToken,
       },
       data: {
+        setupRepairToken: null, setupRepairStartedAt: null,
         publishingSetupStatus: failureStatus,
         publishingSetupErrorSummary: SETUP_REPAIR_FAILURE_SUMMARY,
       },

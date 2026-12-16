@@ -14,7 +14,7 @@ export function registerSetAppEnvironmentTool(server: PortalMcpServer, context: 
       // Cached results also require current app access. The service checks again
       // on actual execution before reading variables or constructing providers.
       await context.authorizeEnvironmentApp(context.actor, parsed.appId);
-      const result = await context.executeIdempotentMutation({
+      const result = await context.executeIdempotentMutationWithMetadata({
         actorUserId: context.actor.userId,
         operation: "set_app_environment",
         idempotencyKey: parsed.idempotencyKey,
@@ -24,7 +24,9 @@ export function registerSetAppEnvironmentTool(server: PortalMcpServer, context: 
         execute: () => context.setAppEnvironment(context.actor, parsed),
         resultReferences: () => ({ appRequestId: parsed.appId }),
       });
-      return portalToolSuccess(result, result.application === "live_settings_update"
+      return portalToolSuccess({ ...result.value, operation: result.operation }, result.operation.execution === "REPLAYED"
+        ? "Historical save receipt. Read get_app_environment for current settings. No settings were applied again."
+        : result.value.application === "live_settings_update"
         ? "Environment batch saved with one Azure settings update. The live app may briefly restart."
         : "Environment batch saved for the next publish.");
     } catch (error) { return portalToolFailure(error); }

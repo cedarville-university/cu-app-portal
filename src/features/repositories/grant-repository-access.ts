@@ -35,7 +35,7 @@ type RepositoryAccessDb = {
     update(args: Prisma.UserUpdateArgs): Promise<unknown>;
   };
   repositoryAccessGrant: {
-    findUnique(args: Prisma.RepositoryAccessGrantFindUniqueArgs): Promise<{ status: string; revokedAt: Date | null } | null>;
+    findUnique(args: Prisma.RepositoryAccessGrantFindUniqueArgs): Promise<{ status: string; revokedAt: Date | null; revocationRequestedAt?: Date | null } | null>;
     upsert(args: Prisma.RepositoryAccessGrantUpsertArgs): Promise<{ id: string }>;
     update(args: Prisma.RepositoryAccessGrantUpdateArgs): Promise<unknown>;
   };
@@ -145,10 +145,13 @@ export async function grantRepositoryAccessForActor(
       "Save this GitHub username in your CU Launch settings before requesting repository access.",
     );
   }
-  const priorGrant = input.accessPurpose ? null : await dependencies.prisma.repositoryAccessGrant.findUnique({
+  const priorGrant = await dependencies.prisma.repositoryAccessGrant.findUnique({
     where: { appRequestId_actorUserId_githubUsername: { appRequestId: input.requestId, actorUserId: input.actorUserId, githubUsername } },
-    select: { status: true, revokedAt: true },
+    select: { status: true, revokedAt: true, revocationRequestedAt: true },
   });
+  if (priorGrant?.revocationRequestedAt) {
+    throw new PortalApiError("ACTION_REQUIRED", "Ask the app owner to finish GitHub access removal before requesting a new invitation.");
+  }
   const accessPurpose = input.accessPurpose ?? (
     priorGrant && !priorGrant.revokedAt && ["INVITED", "GRANTED"].includes(priorGrant.status)
       ? "confirmation" : "invitation"
@@ -230,7 +233,7 @@ export async function grantRepositoryAccessForActor(
     }
     await dependencies.prisma.repositoryAccessGrant.update({
       where: { id: accessGrant.id },
-      data: { status, ...(revokedAt ? { revokedAt } : {}) },
+      data: { status, ...(revokedAt ? { revokedAt, revocationRequestedAt: null } : { revokedAt: null, revocationRequestedAt: new Date() }) },
     });
     throw authorizationError;
   }

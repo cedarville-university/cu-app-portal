@@ -1,3 +1,5 @@
+import { publishedUrl } from "@/features/app-requests/published-url";
+import { dependabotChecksSchema } from "@/features/repositories/dependabot-checks";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { PortalActor } from "@/features/portal-api/principal";
@@ -9,6 +11,8 @@ const ownerSelect = {
   id: true, displayName: true, email: true
 } as const;
 const summarySelect = {
+  launchAlias: { select: { alias: true } }, lastPublishedAt: true, publishedAt: true,
+  dependabotChecks: true, setupRepairStartedAt: true,
   healthStatus: true, healthCheckedAt: true, deploymentTriggerMode: true,
   id: true, appName: true, user: { select: ownerSelect }, template: { select: { slug: true, name: true } }, sourceOfTruth: true, generationStatus: true, repositoryStatus: true, publishingSetupStatus: true, publishStatus: true, repositoryUrl: true, publishUrl: true, primaryPublishUrl: true, supportReference: true, createdAt: true, updatedAt: true
 } satisfies Prisma.AppRequestSelect;
@@ -16,11 +20,14 @@ type SummaryRecord = Prisma.AppRequestGetPayload<{
   select: typeof summarySelect;
 }>;
 function summary(app: SummaryRecord) {
+  const checks = dependabotChecksSchema.safeParse(app.dependabotChecks);
   return {
+    alias: app.launchAlias?.alias ?? null, lastPublishedAt: app.lastPublishedAt ?? app.publishedAt ?? null,
+    setupRepairStartedAt: app.setupRepairStartedAt, dependabotChecks: checks.success ? checks.data : null,
     healthStatus: app.healthStatus, healthCheckedAt: app.healthCheckedAt, deploymentTriggerMode: app.deploymentTriggerMode,
     id: app.id, appName: app.appName, owner: {
       id: app.user.id, displayName: app.user.displayName, email: app.user.email
-    }, template: { slug: app.template.slug, name: app.template.name }, sourceOfTruth: app.sourceOfTruth, generationStatus: app.generationStatus, repositoryStatus: app.repositoryStatus, publishingSetupStatus: app.publishingSetupStatus, publishStatus: app.publishStatus, repositoryUrl: app.repositoryUrl, liveUrl: app.publishUrl ?? app.primaryPublishUrl, supportReference: app.supportReference, createdAt: app.createdAt, updatedAt: app.updatedAt
+    }, template: { slug: app.template.slug, name: app.template.name }, sourceOfTruth: app.sourceOfTruth, generationStatus: app.generationStatus, repositoryStatus: app.repositoryStatus, publishingSetupStatus: app.publishingSetupStatus, publishStatus: app.publishStatus, repositoryUrl: app.repositoryUrl, liveUrl: publishedUrl(app), targetUrl: app.primaryPublishUrl ?? app.publishUrl, supportReference: app.supportReference, createdAt: app.createdAt, updatedAt: app.updatedAt
   };
 }
 export async function adminListApps(actor: PortalActor, input: AdminListAppsInput, db = prisma) {
@@ -52,7 +59,7 @@ export async function adminDebugApp(actor: PortalActor, input: AdminDebugAppInpu
           checkKey: true, status: true, message: true, checkedAt: true
         } }, publishAttempts: {
         take: 10, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: {
-          id: true, status: true, stage: true, errorSummary: true, createdAt: true, startedAt: true, finishedAt: true, githubWorkflowRunId: true, githubWorkflowRunUrl: true, deploymentStartedAt: true, verifiedAt: true, workerHeartbeatAt: true, workerLeaseExpiresAt: true
+          id: true, status: true, stage: true, errorSummary: true, createdAt: true, startedAt: true, finishedAt: true, githubWorkflowRunId: true, githubWorkflowRunUrl: true, deploymentStartedAt: true, verifiedAt: true, dispatchReviewAt: true, workerHeartbeatAt: true, workerLeaseExpiresAt: true
         }
       }
     } });
@@ -68,7 +75,7 @@ export async function adminDebugApp(actor: PortalActor, input: AdminDebugAppInpu
       checkKey: c.checkKey, status: c.status, message: safeMessage(c.message), checkedAt: c.checkedAt
     })),
     attempts: app.publishAttempts.map(a => ({
-      id: a.id, status: a.status, stage: a.stage, errorSummary: safeMessage(a.errorSummary), createdAt: a.createdAt, startedAt: a.startedAt, finishedAt: a.finishedAt, githubWorkflowRunId: a.githubWorkflowRunId, workflowUrl: a.githubWorkflowRunUrl, deploymentStartedAt: a.deploymentStartedAt, verifiedAt: a.verifiedAt, workerHeartbeatAt: a.workerHeartbeatAt, workerLeaseExpiresAt: a.workerLeaseExpiresAt
+      id: a.id, status: a.status, stage: a.stage, errorSummary: safeMessage(a.errorSummary), createdAt: a.createdAt, startedAt: a.startedAt, finishedAt: a.finishedAt, githubWorkflowRunId: a.githubWorkflowRunId, workflowUrl: a.githubWorkflowRunUrl, deploymentStartedAt: a.deploymentStartedAt, verifiedAt: a.verifiedAt, dispatchReviewAt: a.dispatchReviewAt, workerHeartbeatAt: a.workerHeartbeatAt, workerLeaseExpiresAt: a.workerLeaseExpiresAt
     }))
   };
 }

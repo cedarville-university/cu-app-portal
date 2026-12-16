@@ -193,3 +193,15 @@ describe("assertPortalOwnership", () => {
     );
   });
 });
+
+it("keeps the full reservation even for similar long labels and fixed-prefix import IDs", () => {
+  const targets = ["adoption1234", "adoption1235", "clx9abc123zzzzzzzzzz"].map((id, index) =>
+    resolvePublishTargetNames({
+      id, infrastructureName: "An extremely long app name".repeat(8) + index,
+      azureNameSuffix: `123456789abcd${index}`,
+    }));
+  for (const field of ["webAppName", "databaseName", "managedIdentityName", "keyVaultName", "federatedCredentialName"] as const) {
+    expect(new Set(targets.map(target => target[field])).size).toBe(3);
+  }
+  for (const target of targets) expect(target.keyVaultName.length).toBeLessThanOrEqual(24);
+});

@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
+vi.mock("@/features/notifications/safe-notify", () => ({ safeNotifyAppEvent: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db";
 import { verifyPublishedUrl } from "./azure/verify-deployment";
@@ -13,7 +15,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
 } }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: vi.fn() }));
 vi.mock("./recovery", () => ({ defaultRecoveryEvidence: { workflow: vi.fn() }, recoveredWarning: (_app: unknown, warning?: string) => warning ?? null }));
-vi.mock("./azure/verify-deployment", () => ({ verifyPublishedUrl: vi.fn() }));
+vi.mock("./azure/verify-deployment", async original => ({ ...await original<typeof import("./azure/verify-deployment")>(), verifyPublishedUrl: vi.fn() }));
 vi.mock("@/features/mcp-servers/deployment-probe", () => ({ probeMcpDeployment: vi.fn() }));
 vi.mock("./queue", () => ({ createPublishQueue: vi.fn() }));
 vi.mock("@/features/repositories/github-app", () => ({ createGitHubAppClient: vi.fn() }));
@@ -51,6 +53,7 @@ describe("app health", () => {
   it("recovers a successful rerun and records health without invoking publishing", async () => {
     expect(await checkAppHealth("app", "actor", { health, workflow })).toBe("recovered");
     expect(createPublishQueue).not.toHaveBeenCalled();
+    expect(safeNotifyAppEvent).toHaveBeenCalledExactlyOnceWith({ appRequestId: "app", eventKey: "PUBLISH_SUCCEEDED" });
     expect(createGitHubAppClient).not.toHaveBeenCalled();
     expect(workflow).toHaveBeenCalledWith(expect.objectContaining({ id: "attempt", appRequest: expect.objectContaining({ id: "app" }) }));
     expect(prisma.publishAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCEEDED", verifiedAt: expect.any(Date) }) }));

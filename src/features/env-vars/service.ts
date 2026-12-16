@@ -23,6 +23,7 @@ export type EnvVarAppRequest = {
   id: string;
   appName: string;
   infrastructureName: string;
+  azureNameSuffix?: string | null;
   azureResourceGroup?: string | null;
   azureWebAppName: string | null;
   azureKeyVaultName: string | null;
@@ -37,7 +38,7 @@ export type EnvVarServiceDeps = {
     location: string;
     azureTenantId: string;
   };
-  arm: {
+  arm: Pick<ReturnType<typeof createAzureArmClient>, "assertOwnedVault" | "assertOwnedWebApp"> & {
     keyVaultId(resourceGroup: string, name: string): string;
     putKeyVault(input: {
       resourceGroup: string;
@@ -136,6 +137,7 @@ async function ensureKeyVault(
   await deps.prisma.appRequest.update({
     where: { id: appRequest.id },
     data: {
+      azureResourceGroup: deps.config.resourceGroup,
       azureKeyVaultName: names.keyVaultName,
       azureKeyVaultUri: vault.vaultUri,
     },
@@ -180,14 +182,17 @@ export async function saveEnvironmentVariables(
   input: { appRequest: EnvVarAppRequest; changes: EnvVarChange[] },
 ): Promise<Array<{ operation: "set" | "delete"; key: string; isSecret: boolean }>> {
   if (!input.changes.length) return [];
-  return deps.withEnvironmentLock(input.appRequest.id, (database) =>
-    saveLockedEnvironmentVariables({ ...deps, config: withPersistedAzureScope(deps.config, input.appRequest), prisma: database }, input),
+  return deps.withEnvironmentLock(input.appRequest.id, (database, appRequest = input.appRequest) =>
+    saveLockedEnvironmentVariables({
+      ...deps, config: withPersistedAzureScope(deps.config, appRequest), prisma: database,
+    }, { ...input, appRequest }, deps.prisma),
   );
 }
 
 async function saveLockedEnvironmentVariables(
   deps: EnvVarServiceDeps,
   input: { appRequest: EnvVarAppRequest; changes: EnvVarChange[] },
+  checkpointDb: EnvironmentDatabase,
 ): Promise<Array<{ operation: "set" | "delete"; key: string; isSecret: boolean }>> {
   const existing = await deps.prisma.appEnvironmentVariable.findMany({
     where: { appRequestId: input.appRequest.id },
@@ -227,13 +232,26 @@ async function saveLockedEnvironmentVariables(
   );
   if (!changes.length) return [];
 
+  const { id: appRequestId, azureWebAppName, azureKeyVaultName, azureKeyVaultUri } = input.appRequest;
+  const resourceGroup = deps.config.resourceGroup;
+  if (azureWebAppName) {
+    await deps.arm.assertOwnedWebApp({ appRequestId, resourceGroup, name: azureWebAppName });
+  }
+  const touchesSecret = changes.some(change => change.operation === "set"
+    ? change.isSecret : existing.some(variable => variable.key === change.key && variable.isSecret));
+  if (touchesSecret && azureKeyVaultUri) {
+    if (!azureKeyVaultName) throw new Error("The saved vault has no verified name.");
+    await deps.arm.assertOwnedVault({ appRequestId, resourceGroup, name: azureKeyVaultName, vaultUri: azureKeyVaultUri });
+  }
   const secretChanges = changes.filter(
     (change): change is Extract<EnvVarChange, { operation: "set" }> =>
       change.operation === "set" && change.isSecret,
   );
   let vaultUri = input.appRequest.azureKeyVaultUri;
   if (secretChanges.length) {
-    const vault = await ensureKeyVault(deps, input.appRequest);
+    // Keep the confirmed vault visible to cleanup even when the variable
+    // transaction later rolls back after a provider failure.
+    const vault = await ensureKeyVault({ ...deps, prisma: checkpointDb }, input.appRequest);
     vaultUri = vault.uri;
     const client = deps.createKeyVaultClient(vault.uri);
     for (const change of secretChanges) {

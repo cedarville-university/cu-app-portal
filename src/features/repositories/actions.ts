@@ -68,7 +68,7 @@ export async function retryRepositoryBootstrapAction(requestId: string) {
   const { appRequest, actorUserId } =
     await loadAccessibleAppRequestForActor(requestId);
 
-  if (appRequest.repositoryStatus !== "FAILED") {
+  if (appRequest.sourceOfTruth === "IMPORTED_REPOSITORY" || appRequest.repositoryStatus !== "FAILED") {
     throw new Error("Only failed repository bootstraps can be retried.");
   }
 
@@ -159,6 +159,7 @@ export async function retryRepositoryBootstrapAction(requestId: string) {
       data: {
         generationStatus: "SUCCEEDED",
         repositoryProvider: repository.provider,
+        dependabotChecks: repository.dependabotChecks,
         repositoryOwner: repository.owner,
         repositoryName: repository.name,
         repositoryUrl: repository.url,

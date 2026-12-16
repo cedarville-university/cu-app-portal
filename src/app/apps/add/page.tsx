@@ -1,14 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
-import { PendingSubmitButton } from "@/features/forms/pending-submit-button";
-import { createManagedRepositoryForLocalAppAction } from "@/features/repository-imports/actions";
 import { AddExistingAppForm } from "@/features/repository-imports/add-existing-app-form";
 import { OnboardingProgress } from "@/features/onboarding/step-shell";
-
-import { ImportFeatureFields } from "@/features/repository-imports/import-feature-fields";
 
 type SourcePath = "github" | "local" | null;
 
@@ -16,13 +13,6 @@ function getSourcePath(value: string | string[] | undefined): SourcePath {
   const source = Array.isArray(value) ? value[0] : value;
 
   return source === "github" || source === "local" ? source : null;
-}
-
-async function submitLocalCodexAppAction(formData: FormData) {
-  "use server";
-
-  const result = await createManagedRepositoryForLocalAppAction(formData);
-  redirect(`/onboarding/${result.requestId}`);
 }
 
 function SupportedAppsHelp() {
@@ -109,8 +99,10 @@ export default async function AddExistingAppPage({
           </h2>
           <p style={{ color: "var(--text-secondary)", marginBottom: "1rem" }}>
             GitHub is a secure website where app files can be saved online.
-            Paste your app&rsquo;s web address. The portal will check it, then make
-            the Cedarville copy needed to help put it online.
+            Paste your app&rsquo;s web address. Starting an import copies its code and Git history
+            into a managed repository. A repository already in the shared organization stays in place.
+            If you already have access to its CU Launch app, the portal opens it without applying these choices.
+            This step does not publish your app.
           </p>
           <AddExistingAppForm initialValues={githubInitialValues} />
           </div>
@@ -122,48 +114,10 @@ export default async function AddExistingAppPage({
               Only on my computer
             </h2>
             <p style={{ color: "var(--text-secondary)", marginBottom: "1rem" }}>
-              The portal will create an empty online home for your app first. On
-              the next page, follow simple steps to add your local app to that
-              home.
+              CU Launch will create a managed GitHub repository with setup instructions.
+              Your local files stay on your computer until you upload them in the next step.
             </p>
-            <form id="local-app" action={submitLocalCodexAppAction} className="form-stack">
-              <div className="form-group">
-                <label htmlFor="localAppName" className="form-label">
-                  Local App Name
-                </label>
-                <input
-                  id="localAppName"
-                  name="appName"
-                  type="text"
-                  required
-                  className="form-control"
-                />
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="localDescription" className="form-label">
-                  Local App Description
-                </label>
-                <textarea
-                  id="localDescription"
-                  name="description"
-                  rows={4}
-                  className="form-control"
-                />
-              </div>
-
-              <ImportFeatureFields />
-
-              <div>
-                <PendingSubmitButton
-                  idleLabel="Create online home"
-                  pendingLabel="Creating online home..."
-                  statusText="Creating a private online space for your app."
-                  variant="primary-solid"
-                  title="Creates a private online space, then shows steps for adding your app files"
-                />
-              </div>
-            </form>
+            <AddExistingAppForm localKey={randomUUID()} />
           </div>
         ) : null}
       </div>

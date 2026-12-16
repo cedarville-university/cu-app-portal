@@ -15,7 +15,7 @@ Current scope of the implemented phase:
 - template seeding
 - local docs and Playwright coverage
 
-The app is past scaffolding and has a working create-to-managed-repository vertical slice.
+See [the lifecycle rollout guide](docs/portal/lifecycle-rollout.md) for the current workflow and regression coverage.
 
 ## Read First
 
@@ -89,31 +89,9 @@ Core flow:
 
 ## Current Product State
 
-Working today:
+My Apps includes owned and collaborator apps. The Cedarville Apps directory lists shared apps. The plugin lists owned apps and accepts an accessible app ID for direct lookup. The protected `/download/[requestId]` route is App details. Generated and imported source lives in managed GitHub repositories.
 
-- portal runs locally
-- create flow works
-- source snapshots are sent directly to GitHub during repository creation
-- seeded template catalog works
-- app details page works
-- end-to-end Playwright proof exists
-
-Not yet a full product:
-
-- no “My Apps” history/management UI
-- no browse/shared-apps experience
-- limited failure UX and recovery flows
-- local/test auth story is functional but intentionally temporary in places
-
-## Recommended Next Areas
-
-The most natural next features are:
-
-1. `My Apps` / request history
-2. better generation and repository setup failure UX
-3. richer request metadata on the app details page
-4. template authoring improvements and more templates
-5. production hardening around repositories, retention, and audits
+Creation, adoption, publishing, repair, health recovery, environment updates, security reviews and owner callback registration use shared services. Keep role checks and durable operation identities consistent across the website, MCP tools and workers. See [plugin operations](docs/portal/codex-workspace-plugin.md) for the catalog and intentional differences.
 
 ## Working Style Expectations
 

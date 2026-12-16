@@ -4,6 +4,7 @@ import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { loadAzurePublishConfig } from "./azure/config";
+import { DispatchRejected } from "./dispatch";
 import { runPublishAttempt } from "./run-publish-attempt";
 import { persistPublishProgress } from "./worker-lease";
 
@@ -30,9 +31,13 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     publishAttempt: {
       findUnique: findPublishAttempt,
+      findFirst: findPublishAttempt,
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       update: vi.fn(),
     },
+    $transaction: vi.fn(async callback => callback(prisma)),
     appRequest: {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       update: vi.fn(),
     },
   },
@@ -56,6 +61,8 @@ describe("runPublishAttempt", () => {
     findPublishAttempt.mockReset();
     vi.mocked(prisma.publishAttempt.update).mockReset();
     vi.mocked(prisma.appRequest.update).mockReset();
+    vi.mocked(prisma.publishAttempt.updateMany).mockClear();
+    vi.mocked(prisma.appRequest.updateMany).mockClear();
     vi.mocked(recordAuditEvent).mockReset();
     vi.mocked(safeNotifyAppEvent).mockReset();
     vi.mocked(loadAzurePublishConfig).mockReset();
@@ -75,6 +82,23 @@ describe("runPublishAttempt", () => {
     }, undefined, claim)).rejects.toThrow("dispatch response lost");
     expect(persistPublishProgress).toHaveBeenCalledWith(claim, "request-123", { dispatchStartedAt: expect.any(Date) }, undefined);
     expect(vi.mocked(persistPublishProgress).mock.calls.some(([, , data]) => data.status === "FAILED")).toBe(false);
+  });
+
+  it("closes and notifies a definitive rejection even after dispatch began", async () => {
+    findPublishAttempt.mockResolvedValue({ id: "attempt", appRequestId: "app", appRequest: { id: "app" } });
+    await expect(runPublishAttempt("attempt", {
+      provisionInfrastructure: vi.fn().mockResolvedValue({}),
+      deployRepository: async (_id, options) => {
+        await options?.onWorkflowDispatching?.("github.sha");
+        throw new DispatchRejected("Provider error");
+      },
+      verifyDeployment: vi.fn(),
+    }, undefined, { attemptId: "attempt", token: "worker" })).rejects.toThrow("GitHub rejected");
+    expect(prisma.publishAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ workerToken: "worker" }),
+      data: expect.objectContaining({ status: "FAILED", notificationOutcome: "FAILED" }),
+    }));
+    expect(safeNotifyAppEvent).toHaveBeenCalledExactlyOnceWith({ appRequestId: "app", eventKey: "PUBLISH_FAILED" });
   });
 
   it("saves an identified workflow before the runtime can be interrupted", async () => {
@@ -136,8 +160,8 @@ describe("runPublishAttempt", () => {
         publishStatus: "DEPLOYING",
       }),
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-123" }),
       data: expect.objectContaining({
         publishStatus: "SUCCEEDED",
         publishWarningSummary: null,
@@ -162,8 +186,8 @@ describe("runPublishAttempt", () => {
       deployRepository: vi.fn().mockResolvedValue({ publishUrl: "https://app.example.test" }),
       verifyDeployment: vi.fn().mockResolvedValue({ verifiedAt: new Date(), warningSummary }),
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-123" }),
       data: expect.objectContaining({ publishStatus: "SUCCEEDED", publishWarningSummary: warningSummary, publishErrorSummary: null }),
     });
   });
@@ -210,13 +234,13 @@ describe("runPublishAttempt", () => {
         azureWebAppName: "app-campus-dashboard-clx9abc1",
         azurePostgresServer: "psql-cu-apps-published",
         azureDatabaseName: "db_campus_dashboard_clx9abc1",
-        azureKeyVaultName: null,
-        azureKeyVaultUri: null,
         azureDefaultHostName: "app-campus-dashboard-clx9abc1.azurewebsites.net",
         primaryPublishUrl:
           "https://app-campus-dashboard-clx9abc1.azurewebsites.net",
       }),
     });
+    expect(vi.mocked(prisma.appRequest.update).mock.calls[1][0].data).not.toHaveProperty("azureKeyVaultName");
+    expect(vi.mocked(prisma.appRequest.update).mock.calls[1][0].data).not.toHaveProperty("azureKeyVaultUri");
     expect(prisma.publishAttempt.update).toHaveBeenCalledWith({
       where: { id: "attempt-123" },
       data: expect.objectContaining({
@@ -226,8 +250,8 @@ describe("runPublishAttempt", () => {
         deploymentStartedAt: expect.any(Date),
       }),
     });
-    expect(prisma.publishAttempt.update).toHaveBeenCalledWith({
-      where: { id: "attempt-123" },
+    expect(prisma.publishAttempt.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "attempt-123" }),
       data: expect.objectContaining({
         status: "SUCCEEDED",
         stage: "COMPLETED",
@@ -355,8 +379,8 @@ describe("runPublishAttempt", () => {
     );
 
     expect(deployRepository).not.toHaveBeenCalled();
-    expect(prisma.publishAttempt.update).toHaveBeenCalledWith({
-      where: { id: "attempt-456" },
+    expect(prisma.publishAttempt.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "attempt-456" }),
       data: expect.objectContaining({
         status: "FAILED",
         stage: "FAILED",
@@ -364,8 +388,8 @@ describe("runPublishAttempt", () => {
           "Publishing setup failed: Publishing setup needs to be repaired.",
       }),
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-456" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-456" }),
       data: {
         publishStatus: "FAILED",
         publishErrorSummary:
@@ -412,8 +436,8 @@ describe("runPublishAttempt", () => {
       "Publishing setup failed: Microsoft Graph permission is missing for Entra publishing setup.",
     );
 
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-blocked" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-blocked" }),
       data: {
         publishStatus: "FAILED",
         publishErrorSummary:
@@ -466,8 +490,8 @@ describe("runPublishAttempt", () => {
       "Publishing setup failed: Publishing setup needs to be repaired.",
     );
 
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-654" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-654" }),
       data: {
         publishStatus: "FAILED",
         publishErrorSummary:
@@ -517,8 +541,8 @@ describe("runPublishAttempt", () => {
       "Publishing setup failed: Publishing credentials are out of date and need to be refreshed.",
     );
 
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-655" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-655" }),
       data: {
         publishStatus: "FAILED",
         publishErrorSummary:
@@ -575,8 +599,8 @@ describe("runPublishAttempt", () => {
       "Publishing failed after deployment started. Try again or share the support reference with the portal support team.",
     );
 
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-789" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-789" }),
       data: {
         publishStatus: "FAILED",
         publishErrorSummary:
@@ -621,8 +645,8 @@ describe("runPublishAttempt", () => {
       "Publishing failed after deployment started. Try again or share the support reference with the portal support team.",
     );
 
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-987" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-987" }),
       data: {
         publishStatus: "FAILED",
         publishErrorSummary:
@@ -661,8 +685,8 @@ describe("runPublishAttempt", () => {
         publishErrorSummary: null,
       },
     });
-    expect(prisma.publishAttempt.update).toHaveBeenCalledWith({
-      where: { id: "attempt-123" },
+    expect(prisma.publishAttempt.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "attempt-123" }),
       data: expect.objectContaining({
         status: "FAILED",
         stage: "FAILED",
@@ -670,8 +694,8 @@ describe("runPublishAttempt", () => {
           "Publishing setup failed: Publishing setup needs to be repaired.",
       }),
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-123" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-123" }),
       data: {
         publishStatus: "FAILED",
         publishErrorSummary:
@@ -709,8 +733,8 @@ describe("runPublishAttempt", () => {
     ).catch((error: unknown) => error);
 
     expect(provisionInfrastructure).not.toHaveBeenCalled();
-    expect(prisma.publishAttempt.update).toHaveBeenCalledWith({
-      where: { id: "attempt-auth" },
+    expect(prisma.publishAttempt.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "attempt-auth" }),
       data: expect.objectContaining({
         status: "FAILED",
         stage: "FAILED",
@@ -718,8 +742,8 @@ describe("runPublishAttempt", () => {
           "Publishing stopped because app access could not be confirmed.",
       }),
     });
-    expect(prisma.appRequest.update).toHaveBeenCalledWith({
-      where: { id: "request-auth" },
+    expect(prisma.appRequest.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "request-auth" }),
       data: {
         publishStatus: "FAILED",
         publishErrorSummary:

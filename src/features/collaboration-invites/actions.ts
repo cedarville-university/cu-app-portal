@@ -702,7 +702,7 @@ export async function removeAppCollaboratorAction(
     );
   }
 
-  await removeAppCollaborator({
+  const outcome = await removeAppCollaborator({
     appRequestId,
     targetUserId,
     actorUserId,
@@ -712,6 +712,7 @@ export async function removeAppCollaboratorAction(
   revalidatePath("/apps");
   revalidatePath(`/admin/apps/${appRequestId}`);
   revalidatePath("/admin/apps");
+  return outcome;
 }
 
 export async function revokeCollaborationInviteAction(

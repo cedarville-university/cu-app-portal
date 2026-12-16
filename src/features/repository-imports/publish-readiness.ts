@@ -5,6 +5,7 @@ import {
 import { parseDatabaseCapability } from "@/features/app-operations/probe-capability";
 import {
   HTTP_SERVER_START_PATH,
+  IMPORT_COMPATIBILITY_READ_PATHS,
   IMPORTED_HTTP_SERVER_RUNTIME,
   PUBLISHING_BUNDLE_PATHS,
   publishingBundlePathsForRuntime,
@@ -35,26 +36,6 @@ type VerifyImportedPublishReadinessInput = {
   github: GitHubReadinessClient;
   features?: ImportedAppFeatures;
 };
-
-const READINESS_PATHS = [
-  "package.json",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  "pnpm-workspace.yaml",
-  "turbo.json",
-  "lerna.json",
-  "nx.json",
-  "requirements.txt",
-  "pyproject.toml",
-  "main.py",
-  "app.py",
-  "index.html",
-  HTTP_SERVER_START_PATH,
-  ...PUBLISHING_BUNDLE_PATHS,
-];
 
 const PUBLISHING_SKILL_PATHS = new Set([
   PORTAL_SKILL_PATH,
@@ -176,7 +157,7 @@ export async function verifyImportedPublishReadiness({
     owner,
     name,
     ref: defaultBranch,
-    paths: READINESS_PATHS,
+    paths: IMPORT_COMPATIBILITY_READ_PATHS,
   });
   const compatibility = scanRepositoryCompatibility(
     removePublishingBundlePaths(files),

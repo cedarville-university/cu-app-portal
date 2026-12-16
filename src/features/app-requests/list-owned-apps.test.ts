@@ -5,19 +5,17 @@ const mocks = vi.hoisted(() => ({
   appListWhereForUser: vi.fn(),
   appRequestFindMany: vi.fn(),
   userFindUnique: vi.fn(),
-  resolveRepositoryAccessForActor: vi.fn(),
+  grants: vi.fn(), audits: vi.fn(),
 }));
 
 vi.mock("@/features/app-requests/access", () => ({
   appListWhereForUser: mocks.appListWhereForUser,
 }));
 
-vi.mock("@/features/repositories/actor-access", () => ({
-  resolveRepositoryAccessForActor: mocks.resolveRepositoryAccessForActor,
-}));
-
 vi.mock("@/lib/db", () => ({
   prisma: {
+    repositoryAccessGrant: { findMany: mocks.grants },
+    $queryRaw: mocks.audits,
     appRequest: { findMany: mocks.appRequestFindMany },
     user: { findUnique: mocks.userFindUnique },
   },
@@ -62,13 +60,24 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.appListWhereForUser.mockReturnValue({ OR: [{ userId: "owner-1" }] });
   mocks.userFindUnique.mockResolvedValue({ githubUsername: "owner-name" });
-  mocks.resolveRepositoryAccessForActor.mockResolvedValue({
-    status: "NOT_REQUESTED",
-    note: null,
-  });
+  mocks.grants.mockResolvedValue([]);
+  mocks.audits.mockResolvedValue([]);
 });
 
 describe("listOwnedAppSummaries", () => {
+  it.each([1, 50, 200])("uses bounded grant and history reads for %i apps", async count => {
+    mocks.appRequestFindMany.mockResolvedValue(Array.from({ length: count }, (_, index) => ({
+      ...app("PORTAL_MANAGED_REPO"), id: String(index),
+    })));
+    mocks.grants.mockResolvedValue([{ appRequestId: "0", status: "GRANTED", revokedAt: new Date() }]);
+    mocks.audits.mockResolvedValue([{ requestId: "1", event: "REPOSITORY_ACCESS_SUCCEEDED",
+      details: { githubUsername: "owner-name", accessStatus: "INVITED" } }]);
+    const result = await listOwnedAppSummaries(owner);
+    expect(mocks.grants).toHaveBeenCalledOnce();
+    expect(mocks.audits).toHaveBeenCalledTimes(count > 1 ? 1 : 0);
+    expect(result[0].repositoryAccess.status).toBe("NOT_REQUESTED");
+    if (count > 1) expect(result[1].repositoryAccess.status).toBe("INVITED");
+  });
   it.each([false, true])("only queries owned apps with admin=%s", async (isAdmin) => {
     mocks.appRequestFindMany.mockImplementation(async ({ where }) =>
       where.userId === "owner-1" ? [app("PORTAL_MANAGED_REPO")] :

@@ -1,3 +1,4 @@
+import { publishedUrl } from "@/features/app-requests/published-url";
 import { prisma } from "@/lib/db";
 
 export type PublicAppListItem = {
@@ -31,12 +32,13 @@ function getSubmittedDescription(submittedConfig: unknown): string | null {
 
 export async function listPublicApps(): Promise<PublicAppListItem[]> {
   const appRequests = await prisma.appRequest.findMany({
-    where: { isPubliclyListed: true },
+    where: { isPubliclyListed: true, publishStatus: { not: "DELETED" } },
     orderBy: { appName: "asc" },
     select: {
       id: true,
       appName: true,
       submittedConfig: true,
+      publishStatus: true, publishedAt: true, lastPublishedAt: true,
       publishUrl: true,
       primaryPublishUrl: true,
       user: { select: { displayName: true, email: true } },
@@ -47,7 +49,7 @@ export async function listPublicApps(): Promise<PublicAppListItem[]> {
     id: appRequest.id,
     name: appRequest.appName,
     description: getSubmittedDescription(appRequest.submittedConfig),
-    url: appRequest.publishUrl ?? appRequest.primaryPublishUrl,
+    url: publishedUrl(appRequest),
     ownerName: appRequest.user.displayName,
     ownerEmail: appRequest.user.email,
   }));

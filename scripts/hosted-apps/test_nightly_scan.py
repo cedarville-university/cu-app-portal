@@ -10,10 +10,25 @@ from unittest.mock import patch
 
 scanner = Path(os.getenv("CU_SECURITY_SCANNER_DIR", "/opt/cu-security"))
 sys.path.insert(0, str(scanner))
-from scan import scan_tree, run_semgrep
+from scan import scan_tree, run_semgrep, summarized_matches
 
 
 class WorkerScannerTest(unittest.TestCase):
+    def test_match_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def receipt(text, line):
+                (root / "file.py").write_text(text)
+                match = {"path": "file.py", "check_id": "example",
+                         "extra": {"severity": "warning", "fingerprint": "requires login"},
+                         "start": {"line": line}}
+                return list(summarized_matches([match, match], root, ["file.py"]))
+            first, duplicate = receipt("example(value)", 1)
+            self.assertNotIn("value", str(first))
+            self.assertNotEqual(first["fingerprint"], duplicate["fingerprint"])
+            self.assertEqual(first["fingerprint"], receipt("\nexample(value)", 2)[0]["fingerprint"])
+            self.assertNotEqual(first["fingerprint"], receipt("example(other)", 1)[0]["fingerprint"])
+
     def test_regular_blobs_and_test_directories_at_the_selected_commit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

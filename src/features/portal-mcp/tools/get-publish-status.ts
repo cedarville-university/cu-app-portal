@@ -53,7 +53,9 @@ export function registerGetPublishStatusTool(
             publishWarningSummary: app.publishWarningSummary ?? null,
             allowedNextActions: app.allowedNextActions,
           },
-          `Publish status: ${attempt.status}; stage: ${attempt.stage}.`,
+          attempt.dispatchReviewAt
+            ? `GitHub may have accepted this deployment. Contact support with reference ${app.supportReference} before retrying.`
+            : `Publish status is ${attempt.status} at stage ${attempt.stage}.`,
         );
       } catch (error) {
         return portalToolFailure(error);

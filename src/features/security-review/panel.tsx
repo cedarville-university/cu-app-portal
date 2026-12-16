@@ -1,6 +1,6 @@
-import { filterFindings, type FindingControls } from "./finding-keys";
+import { type FindingControls } from "./finding-keys";
 import React from "react";
-import { securityReviewDisposition } from "./disposition";
+import { reviewSummary, securityReviewDisposition } from "./disposition";
 import type { SavedSecurityReview } from "./owner-results";
 import { UpdateReview, type UpdateControls } from "./update-review";
 import { CopyFixInstructions } from "./copy-instructions";
@@ -56,14 +56,7 @@ export function SecurityReviewPanel({ appName, repository, review, controls, sho
     return <div className="card"><p>{resolution.message}</p><p>{resolution.detail}</p>{reviewLink}</div>;
   }
   const reviewed = new Set(findingControls?.reviewed);
-  const results = filterFindings(review.results, key => !reviewed.has(key));
-  // A dismissal is a reminder decision, never evidence of a passing rescan.
-  const allReviewed = hasSecurityFindings(review.results) && !hasSecurityFindings(results);
-  const resolution = allReviewed ? {
-    state: "REVIEWED",
-    message: "All current findings have been reviewed",
-    detail: "Email reminders are off for these findings. Scans continue, and you can still see the original results below.",
-  } : securityReviewDisposition({ ...review, results });
+  const { results, resolution } = reviewSummary(review, reviewed);
   const alerts = results.dependency?.alerts ?? [];
   const updates = (results.dependency?.updates ?? []).filter(u => alerts.some(a => u.alerts.includes(a.number)));
   const covered = new Set(updates.flatMap(u => u.alerts));

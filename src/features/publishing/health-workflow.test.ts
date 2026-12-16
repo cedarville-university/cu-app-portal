@@ -7,7 +7,7 @@ vi.mock("./recovery", () => ({ defaultRecoveryEvidence: { workflow: vi.fn() } })
 vi.mock("@/features/repositories/config", () => ({ loadGitHubAppConfig: () => ({ appId: "1", privateKey: "key", installationIdsByOrg: { org: "2" } }) }));
 vi.mock("@/features/repositories/github-app", () => ({ createGitHubAppClient: vi.fn() }));
 const latest = vi.fn(), head = vi.fn();
-const run = { id: "456", status: "completed", conclusion: "success", headSha: "a".repeat(40), headBranch: "main", path: ".github/workflows/deploy-azure-app-service.yml", createdAt: "2026-11-19T15:00:00Z" };
+const run = { id: "456", event: "push", headRepositoryFullName: "org/app", status: "completed", conclusion: "success", headSha: "a".repeat(40), headBranch: "main", path: ".github/workflows/deploy-azure-app-service.yml", createdAt: "2026-11-19T15:00:00Z" };
 const attempt = { id: "failed", status: "FAILED", createdAt: new Date("2026-11-19T14:00:00Z"), githubWorkflowRunId: "123", appRequest: { repositoryOwner: "org", repositoryName: "app", repositoryDefaultBranch: "main" } } as RecoveryAttempt;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -20,6 +20,7 @@ it("recognizes a later successful deployment of current default-branch code", as
   expect(latest).toHaveBeenCalledWith({ owner: "org", name: "app", branch: "main", workflowFileName: "deploy-azure-app-service.yml" });
 });
 it.each([
+  { event: "pull_request" }, { headRepositoryFullName: "other/app" },
   { createdAt: "2026-11-18T14:00:00Z" }, { headBranch: "other" }, { path: ".github/workflows/tests.yml" },
   { status: "in_progress" }, { conclusion: "failure" }, { createdAt: undefined }, { headSha: undefined },
 ])("does not recover with unrelated or incomplete evidence %j", async (change) => {

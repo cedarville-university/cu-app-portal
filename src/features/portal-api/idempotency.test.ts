@@ -262,6 +262,23 @@ describe("executeIdempotentMutation", () => {
     });
   });
 
+  it("reconstructs a lost receipt from the durable operation link without repeating provider work", async () => {
+    const store = new InMemoryOperationStore();
+    vi.spyOn(store, "update").mockRejectedValueOnce(new Error("receipt unavailable"));
+    const execute = vi.fn(async (operationId: string) => ({ attemptId: operationId + "-attempt" }));
+    const reconcile = vi.fn(async (operationId: string) => ({ attemptId: operationId + "-attempt" }));
+    const options = { ...mutationOptions(store), operation: "retry_publish", execute, reconcile,
+      resultReferences: ({ attemptId }: { attemptId: string }) => ({ appRequestId: "app", publishAttemptId: attemptId }) };
+    await expect(executeIdempotentMutationWithMetadata(options)).rejects.toThrow("receipt unavailable");
+    await expect(executeIdempotentMutationWithMetadata({ ...options, input: { appName: "different" } })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(reconcile).not.toHaveBeenCalled();
+    const replay = await executeIdempotentMutationWithMetadata(options);
+    expect(replay).toMatchObject({ value: { attemptId: "op-1-attempt" }, operation: { id: "op-1", execution: "REPLAYED" } });
+    expect(store.all()[0]).toMatchObject({ state: "SUCCEEDED", publishAttemptId: "op-1-attempt" });
+    expect(reconcile).toHaveBeenCalledExactlyOnceWith("op-1");
+    expect(execute).toHaveBeenCalledExactlyOnceWith("op-1");
+  });
+
   it("persists app and publish references from a successful mutation", async () => {
     const store = new InMemoryOperationStore();
     const result = { requestId: "req-1", attemptId: "attempt-1" };

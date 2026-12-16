@@ -5,17 +5,21 @@ cd "$(dirname "$0")/../.."
 
 if [ "$#" -eq 0 ]; then
   set -- repository-import publish
+elif [ "$#" -eq 1 ] && [ "$1" = "--all" ]; then
+  set -- repository-import publish mcp-enrollment
 fi
 
 for worker do
   case "$worker" in
     repository-import|publish|mcp-enrollment) ;;
     *)
-      printf 'Usage: npm run preflight:workers -- [repository-import|publish|mcp-enrollment ...]\n' >&2
+      printf 'Usage: npm run preflight:workers -- [--all | repository-import|publish|mcp-enrollment ...]\n' >&2
       exit 2
       ;;
   esac
 done
+
+printf 'Selected worker images: %s\n' "$*"
 
 if ! docker info >/dev/null 2>&1; then
   printf 'Start Docker and make sure the current account can access it before running the worker preflight.\n' >&2

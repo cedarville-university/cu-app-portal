@@ -20,6 +20,11 @@ function text(body: string, init: ResponseInit) {
   });
 }
 
+const tags = { managedBy: "cu-app-portal", appRequestId: "request-123" };
+const vaultId = "/subscriptions/sub/resourceGroups/rg-cu-apps-published/providers/Microsoft.KeyVault/vaults/kv-campus-dashb-clx9abc1";
+const dbId = "/subscriptions/sub/resourceGroups/rg-cu-apps-published/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-cu-apps-published/databases/db_campus_dashboard_clx9abc1";
+const owner = { id: "request-123", azureResourceGroup: "rg-cu-apps-published", azurePostgresServer: "psql-cu-apps-published" };
+
 describe("createAzureArmClient", () => {
   it("restarts exactly the saved Web App after the last authorization check", async () => {
     const order: string[] = [];
@@ -36,14 +41,16 @@ describe("createAzureArmClient", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
   it("does not dispatch deletion when the claim expires during token acquisition", async () => {
-    const fetchImpl = vi.fn(); const order: string[] = [];
+    const fetchImpl = vi.fn().mockResolvedValueOnce(json({ tags })); const order: string[] = [];
     const client = createAzureArmClient({ subscriptionId: "sub", fetchImpl, tokenProvider: async () => { order.push("token"); return "private"; } });
-    await expect(client.deleteWebApp({ resourceGroup: "rg", name: "app", authorizeMutation: async () => { order.push("fence"); throw new Error("expired"); } } as never)).rejects.toThrow("expired");
-    expect(order).toEqual(["token", "fence"]); expect(fetchImpl).not.toHaveBeenCalled();
+    await expect(client.deleteWebApp({ appRequestId: tags.appRequestId, resourceGroup: "rg", name: "app", authorizeMutation: async () => { order.push("fence"); throw new Error("expired"); } } as never)).rejects.toThrow("expired");
+    expect(order).toEqual(["token", "token", "fence"]); expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][1].method).toBe("GET");
   });
   it("creates or updates a web app with app settings and startup command", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(text("not found", { status: 404 }))
       .mockResolvedValue(json({ id: "resource-id", properties: {} }));
     const client = createAzureArmClient({
       subscriptionId: "sub",
@@ -93,8 +100,10 @@ describe("createAzureArmClient", () => {
   it("creates or updates a PostgreSQL database on the shared server", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(text("not found", { status: 404 }))
       .mockResolvedValue(json({ id: "database-id" }));
     const client = createAzureArmClient({
+      databaseOwners: async () => [],
       subscriptionId: "sub",
       tokenProvider: async () => "token",
       fetchImpl,
@@ -130,7 +139,8 @@ describe("createAzureArmClient", () => {
   it("creates or updates web app settings", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(json({ properties: {} }));
+      .mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json({ properties: { DATABASE_URL: "postgresql://example", NODE_ENV: "production" } }));
     const client = createAzureArmClient({
       subscriptionId: "sub",
       tokenProvider: async () => "token",
@@ -204,7 +214,7 @@ describe("createAzureArmClient", () => {
     );
   });
 
-  it("throws the ARM response status and text when app settings cannot be read", async () => {
+  it("keeps provider error bodies private when app settings cannot be read", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValue(text("forbidden", { status: 403 }));
@@ -219,36 +229,42 @@ describe("createAzureArmClient", () => {
         resourceGroup: "rg-cu-apps-published",
         name: "app-campus-dashboard-clx9abc1",
       }),
-    ).rejects.toThrow("Azure ARM request failed: 403 forbidden");
+    ).rejects.toThrow("Azure ARM settings read failed: 403");
   });
 
   it("deletes the app web app and only the selected PostgreSQL database", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(new Response(null, { status: 202 }));
+      .mockResolvedValueOnce(json({ tags }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(json({ id: dbId }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }));
     const client = createAzureArmClient({
       subscriptionId: "sub",
+      databaseOwners: async () => [owner],
       tokenProvider: async () => "token",
       fetchImpl,
     });
 
     await client.deleteWebApp({
+      appRequestId: tags.appRequestId,
       resourceGroup: "rg-cu-apps-published",
       name: "app-campus-dashboard-clx9abc1",
     });
     await client.deletePostgresDatabase({
+      appRequestId: tags.appRequestId,
       resourceGroup: "rg-cu-apps-published",
       serverName: "psql-cu-apps-published",
       databaseName: "db_campus_dashboard_clx9abc1",
     });
 
     expect(fetchImpl).toHaveBeenNthCalledWith(
-      1,
+      2,
       "https://management.azure.com/subscriptions/sub/resourceGroups/rg-cu-apps-published/providers/Microsoft.Web/sites/app-campus-dashboard-clx9abc1?api-version=2023-12-01",
       expect.objectContaining({ method: "DELETE" }),
     );
     expect(fetchImpl).toHaveBeenNthCalledWith(
-      2,
+      4,
       "https://management.azure.com/subscriptions/sub/resourceGroups/rg-cu-apps-published/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-cu-apps-published/databases/db_campus_dashboard_clx9abc1?api-version=2023-06-01-preview",
       expect.objectContaining({ method: "DELETE" }),
     );
@@ -285,6 +301,7 @@ describe("createAzureArmClient", () => {
   it("creates an rbac key vault and returns its uri", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(text("not found", { status: 404 }))
       .mockResolvedValue(
         json({
           properties: { vaultUri: "https://kv-campus-dashb-clx9abc1.vault.azure.net/" },
@@ -327,7 +344,9 @@ describe("createAzureArmClient", () => {
   it("retries with createMode recover when the vault name is soft-deleted", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(text("VaultAlreadyExists", { status: 409 }))
+      .mockResolvedValueOnce(text("not found", { status: 404 }))
+      .mockResolvedValueOnce(json({ error: { code: "VaultAlreadyExists" } }, { status: 409 }))
+      .mockResolvedValueOnce(json({ properties: { tags, vaultId } }))
       .mockResolvedValueOnce(
         json({
           properties: { vaultUri: "https://kv-campus-dashb-clx9abc1.vault.azure.net/" },
@@ -347,12 +366,12 @@ describe("createAzureArmClient", () => {
       tags: { managedBy: "cu-app-portal", appRequestId: "request-123" },
     });
 
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
     expect(result).toEqual({
       vaultUri: "https://kv-campus-dashb-clx9abc1.vault.azure.net",
     });
     expect(fetchImpl).toHaveBeenNthCalledWith(
-      2,
+      4,
       "https://management.azure.com/subscriptions/sub/resourceGroups/rg-cu-apps-published/providers/Microsoft.KeyVault/vaults/kv-campus-dashb-clx9abc1?api-version=2023-07-01",
       expect.objectContaining({
         method: "PUT",
@@ -373,25 +392,29 @@ describe("createAzureArmClient", () => {
   it("deletes a key vault and tolerates a missing vault", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ tags }))
       .mockResolvedValueOnce(new Response(null, { status: 200 }))
       .mockResolvedValueOnce(text("not found", { status: 404 }));
     const client = createAzureArmClient({
       subscriptionId: "sub",
+      databaseOwners: async () => [owner],
       tokenProvider: async () => "token",
       fetchImpl,
     });
 
     await client.deleteKeyVault({
+      appRequestId: tags.appRequestId,
       resourceGroup: "rg-cu-apps-published",
       name: "kv-campus-dashb-clx9abc1",
     });
     await client.deleteKeyVault({
+      appRequestId: tags.appRequestId,
       resourceGroup: "rg-cu-apps-published",
       name: "kv-missing",
     });
 
     expect(fetchImpl).toHaveBeenNthCalledWith(
-      1,
+      2,
       "https://management.azure.com/subscriptions/sub/resourceGroups/rg-cu-apps-published/providers/Microsoft.KeyVault/vaults/kv-campus-dashb-clx9abc1?api-version=2023-07-01",
       expect.objectContaining({ method: "DELETE" }),
     );
@@ -529,6 +552,7 @@ describe("createAzureArmClient", () => {
   it("creates a user-assigned identity and returns its client and principal ids", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(text("not found", { status: 404 }))
       .mockResolvedValue(
         json(
           {
@@ -608,14 +632,17 @@ describe("createAzureArmClient", () => {
   it("deletes a user-assigned identity and tolerates a missing identity", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ tags }))
       .mockResolvedValueOnce(text("", { status: 200 }))
       .mockResolvedValueOnce(text("ResourceNotFound", { status: 404 }));
     const client = createAzureArmClient({
       subscriptionId: "sub",
+      databaseOwners: async () => [owner],
       tokenProvider: async () => "token",
       fetchImpl,
     });
     const input = {
+      appRequestId: tags.appRequestId,
       resourceGroup: "rg-cu-apps-published",
       name: "id-campus-dashboard-clx9abc1",
     };
@@ -623,7 +650,7 @@ describe("createAzureArmClient", () => {
     await expect(client.deleteUserAssignedIdentity(input)).resolves.toBeUndefined();
     await expect(client.deleteUserAssignedIdentity(input)).resolves.toBeUndefined();
     expect(fetchImpl).toHaveBeenNthCalledWith(
-      1,
+      2,
       "https://management.azure.com/subscriptions/sub/resourceGroups/rg-cu-apps-published/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-campus-dashboard-clx9abc1?api-version=2023-01-31",
       expect.objectContaining({ method: "DELETE" }),
     );
@@ -673,6 +700,7 @@ describe("createAzureArmClient", () => {
 
   describe("ensureFederatedIdentityCredential", () => {
     const identity = {
+      appRequestId: tags.appRequestId,
       resourceGroup: "rg-cu-apps-published",
       identityName: "id-campus-dashboard-clx9abc1",
     };
@@ -695,6 +723,7 @@ describe("createAzureArmClient", () => {
     it("leaves a matching credential untouched", async () => {
       const fetchImpl = vi
         .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({ tags }))
         .mockResolvedValueOnce(
           json({
             value: [credential("github-campus-dashboard-clx9abc1", expectedSubject)],
@@ -712,12 +741,13 @@ describe("createAzureArmClient", () => {
         subject: expectedSubject,
       });
 
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
 
     it("replaces a same-named credential whose subject changed", async () => {
       const fetchImpl = vi
         .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({ tags }))
         .mockResolvedValueOnce(
           json({
             value: [
@@ -742,7 +772,7 @@ describe("createAzureArmClient", () => {
       });
 
       expect(fetchImpl).toHaveBeenNthCalledWith(
-        2,
+        3,
         `${credentialsUrl}/github-campus-dashboard-clx9abc1?api-version=2023-01-31`,
         expect.objectContaining({
           method: "PUT",
@@ -760,6 +790,7 @@ describe("createAzureArmClient", () => {
     it("deletes credentials the portal did not name before creating its own", async () => {
       const fetchImpl = vi
         .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({ tags }))
         .mockResolvedValueOnce(
           json({ value: [credential("someone-else", expectedSubject)] }),
         )
@@ -778,12 +809,12 @@ describe("createAzureArmClient", () => {
       });
 
       expect(fetchImpl).toHaveBeenNthCalledWith(
-        2,
+        3,
         `${credentialsUrl}/someone-else?api-version=2023-01-31`,
         expect.objectContaining({ method: "DELETE" }),
       );
       expect(fetchImpl).toHaveBeenNthCalledWith(
-        3,
+        4,
         `${credentialsUrl}/github-campus-dashboard-clx9abc1?api-version=2023-01-31`,
         expect.objectContaining({ method: "PUT" }),
       );
@@ -792,6 +823,7 @@ describe("createAzureArmClient", () => {
     it("retries after a concurrent-write conflict", async () => {
       const fetchImpl = vi
         .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({ tags }))
         .mockResolvedValueOnce(json({ value: [] }))
         .mockResolvedValueOnce(text("Conflict", { status: 409 }))
         .mockResolvedValueOnce(json({ name: "github-campus-dashboard-clx9abc1" }));
@@ -809,8 +841,57 @@ describe("createAzureArmClient", () => {
         subject: expectedSubject,
       });
 
-      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      expect(fetchImpl).toHaveBeenCalledTimes(4);
       expect(sleepImpl).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("provider ownership before Azure mutations", () => {
+  const vault = { name: "kv-campus-dashb-clx9abc1", resourceGroup: owner.azureResourceGroup, tags, tenantId: "tenant", location: "eastus" };
+  const target = { appRequestId: tags.appRequestId, resourceGroup: owner.azureResourceGroup, name: "one" };
+  const options = { subscriptionId: "sub", tokenProvider: async () => "token" };
+  it.each([{}, { ...tags, appRequestId: "another-app" }, { ...tags, managedBy: "other" }])("refuses a conflicting or untagged target (%j)", async other => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => json({ tags: other }));
+    const arm = createAzureArmClient({ ...options, fetchImpl });
+    for (const action of [
+      () => arm.putWebApp({ ...target, tags, location: "eastus", appServicePlanId: "plan", runtimeStack: "node", startupCommand: "" }),
+      () => arm.putUserAssignedIdentity({ ...target, tags, location: "eastus" }),
+      () => arm.putKeyVault(vault),
+      () => arm.ensureFederatedIdentityCredential({ ...target, identityName: "deploy", subject: "unused" }),
+      () => arm.deleteUserAssignedIdentity(target),
+      () => arm.deleteWebApp(target),
+      () => arm.deleteKeyVault(target),
+    ]) await expect(action()).rejects.toThrow(/not tagged/);
+    expect(fetchImpl.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    ["Conflict", vaultId, tags],
+    ["VaultAlreadyExists", vaultId, { ...tags, appRequestId: "foreign" }],
+    ["VaultAlreadyExists", vaultId.replace("rg-cu-apps-published", "other"), tags],
+  ] as const)("does not recover a vault without matching deletion evidence (%s)", async (code, vaultId, tags) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(text("", { status: 404 }))
+      .mockResolvedValueOnce(json({ error: { code } }, { status: 409 }))
+      .mockResolvedValueOnce(json({ properties: { vaultId, tags } }));
+    await expect(createAzureArmClient({ ...options, fetchImpl }).putKeyVault(vault)).rejects.toThrow();
+    expect(fetchImpl.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
+  });
+
+  it.each([[], [owner, { ...owner, id: "other" }], [{ ...owner, id: "other" }]].map(owners => ({ owners })))("refuses unbound or ambiguous database ownership", async ({ owners }) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => json({ id: dbId }));
+    const arm = createAzureArmClient({ ...options, fetchImpl, databaseOwners: async () => owners });
+    const db = { databaseName: "db_campus_dashboard_clx9abc1", resourceGroup: owner.azureResourceGroup, serverName: owner.azurePostgresServer };
+    await expect(arm.putPostgresDatabase({ ...db, tags })).rejects.toThrow(/ambiguous/);
+    await expect(arm.deletePostgresDatabase({ ...db, appRequestId: owner.id })).rejects.toThrow(/ambiguous/);
+    expect(fetchImpl.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+  });
+
+  it("fails settings verification without disclosing values", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json({}))
+      .mockResolvedValueOnce(json({ properties: { VARIABLE: "unexpected" } }));
+    await expect(createAzureArmClient({ ...options, fetchImpl }).putAppSettings({
+      ...target, settings: { VARIABLE: "sensitive" },
+    })).rejects.toThrow(/^Azure did not confirm the saved app settings. Retry the change.$/);
   });
 });

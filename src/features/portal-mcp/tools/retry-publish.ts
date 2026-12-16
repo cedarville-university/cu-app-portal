@@ -1,13 +1,11 @@
 import { z } from "zod/v3";
+import { recordPublishRequest } from "../publish-request";
 import { PortalApiError } from "@/features/portal-api/errors";
 import {
   portalMcpInputSchema,
   portalToolFailure,
-  portalToolSuccess,
 } from "../result";
 import type { PortalMcpServer, PortalMcpToolContext } from "../server";
-
-const IDEMPOTENCY_TTL_SECONDS = 604800;
 
 export const retryPublishToolInputSchema = z
   .object({
@@ -51,32 +49,7 @@ export function registerRetryPublishTool(
           );
         }
 
-        const mutationInput = { appId: input.appId };
-        const result = await context.executeIdempotentMutation({
-          actorUserId: context.actor.userId,
-          operation: "retry_publish",
-          idempotencyKey: input.idempotencyKey,
-          input: mutationInput,
-          expiresInSeconds: IDEMPOTENCY_TTL_SECONDS,
-          claimRateLimit: () =>
-            context.claimPortalRateLimit(context.actor.userId, "retry_publish"),
-          execute: () =>
-            context.retryPublishForActor({
-              requestId: input.appId,
-              actorUserId: context.actor.userId,
-              source: "codex-mcp",
-              portalOperation: "retry_publish",
-              idempotencyKey: input.idempotencyKey,
-            }),
-          resultReferences: (queued) => ({
-            appRequestId: input.appId,
-            publishAttemptId: queued.attemptId,
-          }),
-        });
-        return portalToolSuccess(
-          result,
-          "The publish retry was queued. Check the new attempt status for progress.",
-        );
+        return await recordPublishRequest(context, input, "retry_publish");
       } catch (error) {
         return portalToolFailure(error);
       }

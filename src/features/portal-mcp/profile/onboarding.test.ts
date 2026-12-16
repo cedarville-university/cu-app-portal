@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { executeIdempotentMutation } from "@/features/portal-api/idempotency";
+import { executeIdempotentMutationWithMetadata } from "@/features/portal-api/idempotency";
 import type { PortalActor } from "@/features/portal-api/principal";
 import type { PortalAppSummary } from "@/features/app-requests/portal-summary";
 import { InMemoryPortalOperationStore } from "@/test/portal-operation-store";
@@ -57,7 +57,7 @@ function fixture(savedUsername: string | null) {
   const store = new InMemoryPortalOperationStore();
   const deps: Partial<PortalMcpDependencies> = {
     claimPortalRateLimit: vi.fn(async () => {}),
-    executeIdempotentMutation: (options) => executeIdempotentMutation({ ...options, store }),
+    executeIdempotentMutationWithMetadata: (options) => executeIdempotentMutationWithMetadata({ ...options, store }),
     createGeneratedApp: vi.fn(async () => ({ requestId: "app-1", supportReference: "SUP-1", generationStatus: "SUCCEEDED" as const, repositoryStatus: "READY" as const, repositoryUrl: app.repository.url! })),
     getAccessibleAppSummary: vi.fn(async () => ({ ...app, repositoryAccess: recordedAccess })),
     grantRepositoryAccessForActor: (input) => grantRepositoryAccessForActor(input, {
@@ -139,7 +139,7 @@ describe("profile, creation, and invitation integration", () => {
     const failedAccess = await f.access(inviteKey);
     expect(failedAccess).toMatchObject({ structuredContent: { status: "FAILED" } });
     expect(JSON.stringify(failedAccess)).not.toContain("credential");
-    expect(await f.create()).toEqual(creation);
+    expect(await f.create()).toMatchObject({ structuredContent: { requestId: creation.structuredContent.requestId, operation: { execution: "REPLAYED" } } });
     expect(f.deps.createGeneratedApp).toHaveBeenCalledTimes(1);
     expect(f.deps.queuePublishForActor).not.toHaveBeenCalled();
   });

@@ -71,3 +71,17 @@ it("pins discovery to the verified run SHA", async () => {
   expect(await deployedDatabaseCapability(app as never)).toMatchObject({ deploymentIdentity: `github-run:123@${run.headSha}` });
   expect(mocks.files).toHaveBeenCalledWith(expect.objectContaining({ ref: run.headSha }));
 });
+
+it.each([
+  { event: "workflow_dispatch", pin: "b".repeat(40), expected: "b".repeat(40) },
+  { event: "workflow_dispatch", pin: "github.sha", expected: run.headSha },
+  { event: "push", pin: "b".repeat(40), expected: run.headSha },
+])("checks the imported app manifest at the actual checkout for $event with $pin", async ({ event, pin, expected }) => {
+  const workflow = "on:\n  workflow_dispatch:\n    inputs:\n      cu_launch_commit_sha:\n        type: string\njobs:\n  deploy:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ inputs.cu_launch_commit_sha || github.sha }}\n";
+  mocks.latest.mockResolvedValue({ ...run, event });
+  mocks.files.mockImplementation(async ({ ref }) => ({ ...manifest(ref === expected), [run.path]: workflow }));
+  const imported = { ...app, publishAttempts: [{ githubWorkflowRunId: run.id, dispatchCheckoutRef: pin }] };
+  expect(await deployedDatabaseCapability(imported as never)).toMatchObject({
+    syntheticPersistence: true, deploymentIdentity: `github-run:123@${expected}`,
+  });
+});

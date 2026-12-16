@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { filterFindings, reviewedFields, reviewedKeys } from "../security-review/finding-keys";
+import { reviewedFields, reviewedKeys } from "../security-review/finding-keys";
 import { refreshDependencyReview } from "@/features/security-review/dependency-cache";
-import { securityReviewDisposition } from "@/features/security-review/disposition";
+import { reviewSummary, securityReviewDisposition } from "@/features/security-review/disposition";
 import { ownerSecurityReview, withDependencyReview } from "@/features/security-review/owner-results";
 import { hasSecurityFindings, isFreshDependencyReview, savedDependencyObservation, type ReviewResults } from "@/features/security-review/results";
 import { securityReviewFields } from "@/features/security-review/saved-data";
@@ -72,7 +72,7 @@ function affectedApps(apps: DigestRegistration[], scans: Map<string, NightlyScan
     const review = withDependencyReview(saved, savedDependencyObservation(cached ?? null));
     if (!review) return [];
     const reviewed = new Set(reviewedKeys(app));
-    const open = filterFindings(review.results, key => !reviewed.has(key));
+    const { results: open } = reviewSummary(review, reviewed);
     const results = permitted ? open : criticalFindings(open);
     const candidate = {
       id: app.id, name: app.appName, repository: app.repositoryUrl, checkedAt: review.checkedAt,

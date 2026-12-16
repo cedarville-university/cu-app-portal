@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PortalApiError } from "@/features/portal-api/errors";
-import { executeIdempotentMutation } from "@/features/portal-api/idempotency";
+import { executeIdempotentMutationWithMetadata } from "@/features/portal-api/idempotency";
 import { InMemoryPortalOperationStore } from "@/test/portal-operation-store";
 import type { PortalActor } from "@/features/portal-api/principal";
 import { createPortalMcpHandler, type PortalMcpDependencies } from "../server";
@@ -16,7 +16,7 @@ function fixture() {
     getMyProfile: vi.fn(async () => ({ displayName: "Employee", email: "employee@cedarville.edu", githubUsername })),
     setMyGitHubUsername: vi.fn(async (_actor: PortalActor, value: string) => { githubUsername = value; return { githubUsername }; }),
     claimPortalRateLimit: vi.fn(async () => {}),
-    executeIdempotentMutation: ((options) => executeIdempotentMutation({ ...options, store })) as PortalMcpDependencies["executeIdempotentMutation"],
+    executeIdempotentMutationWithMetadata: ((options) => executeIdempotentMutationWithMetadata({ ...options, store })) as PortalMcpDependencies["executeIdempotentMutationWithMetadata"],
   };
   const handler = createPortalMcpHandler(actor, deps);
   async function request(method: string, params: Record<string, unknown>) {
@@ -56,7 +56,7 @@ describe("self-profile MCP tools through the real handler", () => {
     expect(first).toMatchObject({ structuredContent: { githubUsername: "first-user" } });
     expect(f.deps.setMyGitHubUsername).toHaveBeenCalledWith(actor, "first-user");
     await f.invoke("set_my_github_username", { githubUsername: "new-user", idempotencyKey: secondKey });
-    expect(await f.invoke("set_my_github_username", { githubUsername: "first-user", idempotencyKey: firstKey })).toEqual(first);
+    expect(await f.invoke("set_my_github_username", { githubUsername: "first-user", idempotencyKey: firstKey })).toMatchObject({ structuredContent: { githubUsername: "new-user", operation: { execution: "REPLAYED" } } });
     expect(f.deps.setMyGitHubUsername).toHaveBeenCalledTimes(2);
     expect(f.deps.claimPortalRateLimit).toHaveBeenCalledTimes(2);
     expect(f.deps.claimPortalRateLimit).toHaveBeenCalledWith("employee", "set_my_github_username");

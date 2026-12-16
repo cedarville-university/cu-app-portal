@@ -1,3 +1,7 @@
+import { RemovalStatus } from "@/features/collaboration-invites/removal-status";
+import { pendingRevocations } from "@/features/collaboration-invites/remove-collaborator";
+import { removeAndReport } from "@/features/collaboration-invites/removal-actions";
+import { DependabotStatus } from "@/features/repositories/dependabot-status";
 import { AppHealthPanel } from "@/features/app-details/app-health-panel";
 import { getAppDetailsFields, getAppDetailsHeader } from "@/features/app-details/data";
 import { getAppSecurityData, securityReviewFields } from "@/features/security-review/saved-data";
@@ -24,6 +28,7 @@ import {
   getPublishEligibility,
   getPublishingSetupRepairEligibility,
 } from "@/features/publishing/eligibility";
+import { azureResources, deletionSnapshot } from "@/features/app-deletion/targets";
 import { ConfirmDeleteForm } from "@/features/app-deletion/confirm-delete-form";
 import { deleteAppFormAction } from "@/features/app-deletion/actions";
 import { repairPublishingSetupAction } from "@/features/publishing/setup/actions";
@@ -38,7 +43,6 @@ import {
   prepareExistingAppAction,
   verifyExistingAppPreparationAction,
 } from "@/features/repository-imports/actions";
-import { removeAppCollaboratorAction } from "@/features/collaboration-invites/actions";
 import { CollaborationInvitePanel } from "@/features/collaboration-invites/invite-panel";
 import { EnvVarsPanel } from "@/features/env-vars/env-vars-panel";
 import { AppReadinessChecklist } from "@/features/app-details/app-readiness-checklist";
@@ -251,10 +255,10 @@ function renderAppAccessSummary({
                   </span>
                   {canManageCollaborators && appRequestId ? (
                     <form
-                      action={removeAppCollaboratorAction.bind(
+                      action={removeAndReport.bind(
                         null,
                         appRequestId,
-                        collaborator.user.id,
+                        collaborator.user.id, false,
                       )}
                     >
                       <PendingSubmitButton
@@ -457,11 +461,7 @@ function renderImportedRepositoryStatus({
   }
 
   const prepareAction = prepareExistingAppAction.bind(null, requestId);
-  const verifyAction = verifyExistingAppPreparationAction.bind(
-    null,
-    requestId,
-    undefined,
-  );
+  const verifyAction = verifyExistingAppPreparationAction.bind(null, requestId);
   const hasPublishingFileConflict =
     repositoryImport.preparationStatus === "BLOCKED" &&
     repositoryImport.compatibilityStatus === "CONFLICTED";
@@ -621,6 +621,7 @@ function renderPublishAction({
   publishingSetupStatus: PublishingSetupStatus | null | undefined;
 }) {
   if (repositoryStatus === "FAILED") {
+    if (sourceOfTruth === "IMPORTED_REPOSITORY") return <a href={`/onboarding/${requestId}`}>Resume import</a>;
     const retryAction = retryRepositoryBootstrapAction.bind(null, requestId);
     return (
       <form action={retryAction}>
@@ -847,7 +848,13 @@ function renderPushToDeployButton(request: {
 }
 
 function renderDeletePanel(request: {
-  mcpIdentity?: boolean;
+  appName: string;
+  repositoryUrl: string | null;
+  azureResourceGroup: string | null;
+  azurePostgresServer: string | null;
+  azureKeyVaultName: string | null;
+  azureManagedIdentityName: string | null;
+  mcpConfiguration: { applicationObjectId: string | null } | null;
   id: string;
   repositoryOwner: string | null;
   repositoryName: string | null;
@@ -859,18 +866,21 @@ function renderDeletePanel(request: {
   const deleteAction = deleteAppFormAction.bind(null, request.id);
   const canDeleteGitHub =
     request.repositoryStatus !== "DELETED" &&
-    Boolean(request.repositoryOwner && request.repositoryName);
-  const canDeleteAzure =
-    request.publishStatus !== "DELETED" &&
-    Boolean(request.azureWebAppName || request.azureDatabaseName);
+    Boolean(request.repositoryUrl && request.repositoryOwner && request.repositoryName);
+  const azure = azureResources(request);
+  const canDeleteAzure = azure.length > 0;
 
   return (
     <details className="delete-panel">
       <summary>Delete App</summary>
       <div className="delete-panel__content">
-        <ConfirmDeleteForm action={deleteAction} className="form-stack">
+        <ConfirmDeleteForm
+          appName={request.appName}
+          snapshot={deletionSnapshot(request)}
+          github={canDeleteGitHub ? `${request.repositoryOwner}/${request.repositoryName}` : undefined}
+          azure={azure} action={deleteAction} className="form-stack">
           <p className="delete-warning">
-            Anything you leave unchecked must be deleted manually later.
+            Remove tracked Azure resources before or together with the portal record. Unchecked repositories require manual cleanup.
           </p>
           <fieldset>
             <legend>Resources to delete</legend>
@@ -904,15 +914,8 @@ function renderDeletePanel(request: {
               <label>
                 <input name="deleteAzure" type="checkbox" />
                 <span>
-                  Delete Azure deployment
-                  {request.mcpIdentity ? " and its owned MCP identity" : ""}
-                  {request.azureWebAppName ? (
-                    <>: Web App {request.azureWebAppName}</>
-                  ) : null}
-                  {request.azureDatabaseName ? (
-                    <> and PostgreSQL database {request.azureDatabaseName}</>
-                  ) : null}
-                </span>
+                  Delete Azure deployment — {azure.join(", ")}
+                  </span>
               </label>
             ) : (
               <p
@@ -978,7 +981,7 @@ export default async function DownloadPage({
   searchParams,
 }: {
   params: Promise<{ requestId: string }>;
-  searchParams?: Promise<{ section?: string | string[] }>;
+  searchParams?: Promise<{ section?: string | string[]; resumed?: string; removal?: string }>;
 }) {
   const [{ requestId }, query] = await Promise.all([params, searchParams]);
   const details = await getAppDetailsHeader(requestId);
@@ -988,7 +991,7 @@ export default async function DownloadPage({
   const publishFailed = app.publishStatus === "FAILED";
   const section = getAppDetailsSection(query?.section, publishFailed);
   if (!canOpenAppDetailsSection(section, app, userId, isAdmin)) {
-    redirect(`/onboarding/${app.id}`);
+    redirect(`/onboarding/${app.id}${query?.resumed === "1" ? "?resumed=1" : ""}`);
   }
 
   const canDeleteAppRequest = isAdmin || app.userId === userId;
@@ -1020,7 +1023,7 @@ export default async function DownloadPage({
         publishAttempts: {
           orderBy: { createdAt: "desc" },
           take: 1,
-          select: { status: true, githubWorkflowRunUrl: true },
+          select: { status: true, githubWorkflowRunUrl: true, dispatchReviewAt: true },
         },
         publishSetupChecks: {
           orderBy: { checkedAt: "desc" },
@@ -1051,7 +1054,9 @@ export default async function DownloadPage({
           <section className="card app-details__publishing" aria-labelledby="app-publishing-heading">
             <h3 id="app-publishing-heading" className="section-title">Azure publishing</h3>
 
-            {isAdmin && appRequest.publishErrorSummary &&
+            {appRequest.publishAttempts[0]?.dispatchReviewAt ? (
+              <div className="warning-box">GitHub may have accepted this deployment. Contact support to verify the run before retrying.</div>
+            ) : isAdmin && appRequest.publishErrorSummary &&
             appRequest.repositoryStatus !== "FAILED" ? (
               <div
                 className="warning-box"
@@ -1183,6 +1188,10 @@ export default async function DownloadPage({
       break;
     }
     case "listing": {
+      if (app.publishStatus === "DELETED") {
+        content = <p>Deployment removed. This app cannot be listed.</p>;
+        break;
+      }
       const { isPubliclyListed } = await readSection({ isPubliclyListed: true });
       content = (
         <>
@@ -1220,6 +1229,7 @@ export default async function DownloadPage({
       }) : { ...await readSection(collaboratorFields), collaborationInvites: null };
       content = (
         <>
+          {canDeleteAppRequest && <RemovalStatus appId={app.id} pending={await pendingRevocations(app.id)} outcome={query?.removal} />}
           {renderAppAccessSummary({
             owner: user,
             collaborators,
@@ -1240,6 +1250,7 @@ export default async function DownloadPage({
       const [repositoryFields, currentUser] = await Promise.all([
         readSection({
           publishErrorSummary: isAdmin,
+          dependabotChecks: canDeleteAppRequest,
           repositoryAccessNote: true,
           repositoryAccessStatus: true,
           repositoryDefaultBranch: true,
@@ -1312,6 +1323,7 @@ export default async function DownloadPage({
         <>
           <div className="card">
             <h3 className="section-title">Your Code Repository</h3>
+            {canDeleteAppRequest && appRequest.repositoryStatus === "READY" && <DependabotStatus checks={appRequest.dependabotChecks} />}
             {appRequest.repositoryStatus === "READY" && appRequest.repositoryUrl ? (
               <>
                 <div className="status-table" style={{ marginBottom: "1rem" }}>
@@ -1494,18 +1506,30 @@ export default async function DownloadPage({
       const appRequest = { ...app, ...await readSection({
         supportReference: true,
         template: canDeleteAppRequest && { select: { slug: true } },
+        repositoryUrl: canDeleteAppRequest,
         repositoryOwner: canDeleteAppRequest,
         repositoryName: canDeleteAppRequest,
         repositoryStatus: canDeleteAppRequest,
         azureWebAppName: canDeleteAppRequest,
         azureDatabaseName: canDeleteAppRequest,
+        azureManagedIdentityName: canDeleteAppRequest,
+        azureResourceGroup: canDeleteAppRequest,
+        azurePostgresServer: canDeleteAppRequest,
+        azureKeyVaultName: canDeleteAppRequest,
+        mcpConfiguration: canDeleteAppRequest && { select: { applicationObjectId: true } },
       }) };
       content = (
         <>
           {renderSupportReference(appRequest.supportReference)}
           {canDeleteAppRequest
             ? renderDeletePanel({
-                mcpIdentity: appRequest.template.slug === "mcp-server",
+                appName: appRequest.appName,
+                repositoryUrl: appRequest.repositoryUrl,
+                azureResourceGroup: appRequest.azureResourceGroup,
+                azurePostgresServer: appRequest.azurePostgresServer,
+                azureKeyVaultName: appRequest.azureKeyVaultName,
+                azureManagedIdentityName: appRequest.azureManagedIdentityName,
+                mcpConfiguration: appRequest.mcpConfiguration,
                 id: appRequest.id,
                 repositoryOwner: appRequest.repositoryOwner,
                 repositoryName: appRequest.repositoryName,
@@ -1592,7 +1616,11 @@ export default async function DownloadPage({
               scanCheckedAt={savedReview?.scanCheckedAt}
             />
           )}
+          {query?.resumed === "1" && <p role="status">Resuming an existing CU Launch app. Your new import choices were not applied.</p>}
+          {isLocalCodexSource(appRequest.submittedConfig) && ["PENDING", "FAILED"].includes(appRequest.repositoryStatus)
+            && <a href={`/onboarding/${app.id}`}>Resume upload</a>}
           <AppReadinessChecklist
+            lastPublishedAt={appRequest.lastPublishedAt}
             repositoryReady={appRequest.repositoryStatus === "READY"}
             publishingReady={effectivePublishingSetupStatus === "READY"}
             publishStatus={appRequest.publishStatus}
@@ -1608,7 +1636,7 @@ export default async function DownloadPage({
             />
           ) : null}
           {canDeleteAppRequest ? <RenameAppPanel appRequestId={app.id} appName={app.appName} /> : null}
-          {appRequest.template.slug !== "mcp-server" ? (
+          {app.publishStatus === "DELETED" ? <p>Deployment removed. Any existing share link is reserved and inactive.</p> : appRequest.template.slug !== "mcp-server" ? (
             <ShareLinkPanel
               appRequestId={app.id}
               appName={app.appName}

@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+vi.mock("@/features/notifications/safe-notify", () => ({ safeNotifyAppEvent: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appAccessWhere } from "@/features/app-requests/access";
 import { getPublishEligibility } from "./eligibility";

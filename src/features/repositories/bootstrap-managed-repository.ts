@@ -1,3 +1,4 @@
+import type { DependabotChecks } from "@/features/repositories/dependabot-checks";
 import { createHash } from "node:crypto";
 import type { CreateAppRequestInput } from "@/features/app-requests/types";
 import {
@@ -18,6 +19,7 @@ type BootstrapManagedRepositoryInput = {
 
 export type BootstrapManagedRepositoryResult = {
   provider: "GITHUB";
+  dependabotChecks?: DependabotChecks;
   owner: string;
   name: string;
   url: string;
@@ -135,6 +137,7 @@ export async function bootstrapManagedRepository({
 
   return {
     provider: "GITHUB",
+    dependabotChecks: repository.dependabotChecks,
     owner: repository.owner,
     name: repository.name,
     url: repository.url,

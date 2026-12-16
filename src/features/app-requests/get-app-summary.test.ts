@@ -3,12 +3,18 @@ import { PortalApiError } from "@/features/portal-api/errors";
 import type { PortalActor } from "@/features/portal-api/principal";
 
 const mocks = vi.hoisted(() => ({
+  getLoginReview: vi.fn(),
   appAccessWhere: vi.fn(),
   appListWhereForUser: vi.fn(),
   appRequestFindFirst: vi.fn(),
   publishAttemptFindFirst: vi.fn(),
   userFindUnique: vi.fn(),
   resolveRepositoryAccessForActor: vi.fn(),
+}));
+
+vi.mock("@/features/repository-imports/login-review", async importOriginal => ({
+  ...await importOriginal<typeof import("@/features/repository-imports/login-review")>(),
+  getImportedLoginReview: mocks.getLoginReview,
 }));
 
 vi.mock("@/features/app-requests/access", () => ({
@@ -105,6 +111,41 @@ beforeEach(() => {
 });
 
 describe("getAccessibleAppSummary", () => {
+  it("exposes an uncertain dispatch without returning provider details", async () => {
+    const dispatchReviewAt = new Date();
+    const attempt = { ...managedApp().publishAttempts[0], status: "RUNNING", stage: "DEPLOYING",
+      dispatchReviewAt, githubWorkflowRunUrl: null, errorSummary: "raw provider detail" };
+    mocks.appRequestFindFirst.mockResolvedValue(managedApp({ publishStatus: "DEPLOYING", publishAttempts: [attempt] }));
+    mocks.publishAttemptFindFirst.mockResolvedValue({ ...attempt, appRequest: { id: "app-1" } });
+    const app = await getAccessibleAppSummary(collaborator, "app-1");
+    const status = await getAccessiblePublishAttemptSummary(collaborator, attempt.id);
+    expect(app.latestAttempt).toMatchObject({ dispatchReviewAt, workflowUrl: null });
+    expect(status).toEqual(app.latestAttempt);
+    expect(status).not.toHaveProperty("errorSummary");
+  });
+
+  it.each([
+    ["NEEDS_REVIEW", false, "review_imported_app_login"],
+    ["UNAVAILABLE", false, "get_app_import_status"],
+    ["REVIEWED", true, "prepare_imported_app"],
+    ["REVIEWED", false, "publish_app_to_azure"],
+  ] as const)("advertises only current import actions for %s, workflow update %s", async (status, publishingUpdateRequired, next) => {
+    mocks.appRequestFindFirst.mockResolvedValue(managedApp({
+      sourceOfTruth: "IMPORTED_REPOSITORY", submittedConfig: { entraLogin: true },
+      repositoryImport: { preparationStatus: "COMMITTED" }, publishingSetupStatus: "READY",
+      publishAttempts: [], publishStatus: "NOT_STARTED", primaryPublishUrl: "https://target.example", publishUrl: null,
+    }));
+    mocks.resolveRepositoryAccessForActor.mockResolvedValue({ status: "GRANTED", note: null });
+    mocks.getLoginReview.mockResolvedValue({ status, publishingUpdateRequired });
+    const app = await getAccessibleAppSummary(collaborator, "app-1");
+    expect(app.liveUrl).toBeNull();
+    expect(app.targetUrl).toBe("https://target.example");
+    expect(app.allowedNextActions).toContain(next);
+    for (const action of ["review_imported_app_login", "prepare_imported_app", "publish_app_to_azure"]) {
+      if (action !== next) expect(app.allowedNextActions).not.toContain(action);
+    }
+  });
+
   it("offers scoped refresh when publishing may be stranded", async () => {
     mocks.appRequestFindFirst.mockResolvedValue(managedApp({ publishStatus: "DEPLOYING", submittedConfig: { databaseProvider: "none" } }));
     expect(await getAccessibleAppSummary(collaborator, "app-1")).toMatchObject({
@@ -156,7 +197,7 @@ describe("getAccessibleAppSummary", () => {
         id: "attempt-1",
         workflowUrl: "https://github.com/cedarville-it/campus-forms/actions/runs/1",
       },
-      liveUrl: "https://campus-forms.azurewebsites.net",
+      liveUrl: null, targetUrl: "https://campus-forms.azurewebsites.net",
       allowedNextActions: [
         "request_github_access",
         "repair_publishing_setup",
@@ -171,11 +212,14 @@ describe("getAccessibleAppSummary", () => {
       "allowedNextActions",
       "appName",
       "database",
+      "deploymentTriggerMode",
       "generationStatus",
       "id",
       "integrationFramework",
+      "lastPublishedAt",
       "latestAttempt",
       "liveUrl",
+      "managementPaths",
       "mcp",
       "publishStatus",
       "publishWarningSummary",
@@ -183,8 +227,10 @@ describe("getAccessibleAppSummary", () => {
       "repository",
       "repositoryAccess",
       "repositoryStatus",
+      "shareUrl",
       "sourceOfTruth",
       "supportReference",
+      "targetUrl",
       "template",
     ]);
     expect(summary).not.toHaveProperty("publishingSetupErrorSummary");

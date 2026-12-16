@@ -9,6 +9,10 @@ test("owners replace share links with a warning; old aliases are removed and del
     throw new Error("Run launch-link fixtures against a local test database.");
   }
   const db = new PrismaClient({ datasourceUrl: databaseUrl });
+  const reactErrors: string[] = [];
+  page.on("console", message => {
+    if (message.type() === "error" && /hydration|cannot (?:be|contain)|validateDOMNesting|React error/i.test(message.text())) reactErrors.push(message.text());
+  });
   const fixture = `e2e-launch-${randomUUID()}`;
   const replacement = `${fixture}-new`;
   const taken = `${fixture}-taken`;
@@ -57,6 +61,7 @@ test("owners replace share links with a warning; old aliases are removed and del
     await expect(page.getByRole("heading", { name: `Renamed ${fixture}`, exact: true })).toBeVisible();
     const after = await snapshot();
     expect(after).toEqual({ ...before, appName: `Renamed ${fixture}`, appNameKey: `renamed ${fixture}`, updatedAt: expect.any(Date) });
+    expect(reactErrors).toEqual([]);
     expect(after.infrastructureName).toBe(fixture);
     const audit = await db.auditLog.findFirst({ where: { event: "APP_DISPLAY_NAME_CHANGED", details: { path: ["requestId"], equals: fixture } } });
     expect(audit?.details).toMatchObject({ oldName: fixture, newName: `Renamed ${fixture}`, actorUserId: user.id });

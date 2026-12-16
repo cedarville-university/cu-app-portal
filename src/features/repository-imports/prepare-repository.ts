@@ -1,6 +1,5 @@
 import {
-  HTTP_SERVER_START_PATH,
-  PUBLISHING_BUNDLE_PATHS,
+  IMPORT_COMPATIBILITY_READ_PATHS,
   type CompatibilityFinding,
   type ImportedAppRuntime,
   scanRepositoryCompatibility,
@@ -58,26 +57,6 @@ type PrepareImportedRepositoryInput = {
   features?: ImportedAppFeatures;
   github: GitHubPreparationClient;
 };
-
-export const IMPORT_COMPATIBILITY_READ_PATHS = [
-  "package.json",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  "pnpm-workspace.yaml",
-  "turbo.json",
-  "lerna.json",
-  "nx.json",
-  "requirements.txt",
-  "pyproject.toml",
-  "main.py",
-  "app.py",
-  "index.html",
-  HTTP_SERVER_START_PATH,
-  ...PUBLISHING_BUNDLE_PATHS,
-];
 
 function buildPullRequestBody(
   appName: string,

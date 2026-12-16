@@ -125,6 +125,17 @@ describe("grantRepositoryAccessForActor", () => {
     expect(deps.persistRepositoryAccessOutcome).toHaveBeenCalledWith(expect.objectContaining({ accessPurpose, correlationKey: "correlation-123", idempotencyKey: "correlation-123" }));
   });
 
+  it("blocks new invitations while prior removal is unresolved", async () => {
+    vi.mocked(deps.prisma.repositoryAccessGrant.findUnique).mockResolvedValue({
+      status: "GRANTED", revokedAt: null, revocationRequestedAt: new Date(),
+    });
+    await expect(grantRepositoryAccessForActor({
+      requestId: "request-123", actorUserId: "actor-123", githubUsername: "actor-name",
+      source: "portal-ui", accessPurpose: "invitation",
+    }, deps)).rejects.toMatchObject({ code: "ACTION_REQUIRED" });
+    expect(deps.grantManagedRepositoryAccess).not.toHaveBeenCalled();
+    expect(deps.prisma.repositoryAccessGrant.upsert).not.toHaveBeenCalled();
+  });
   it("generates a shared correlation key for portal requests", async () => {
     await grantRepositoryAccessForActor({ requestId: "request-123", actorUserId: "actor-123", githubUsername: "actor-name", source: "portal-ui", accessPurpose: "confirmation" }, deps);
     const details = vi.mocked(deps.recordAuditEvent).mock.calls[0][1];
@@ -447,7 +458,7 @@ describe("grantRepositoryAccessForActor", () => {
     });
     expect(deps.prisma.repositoryAccessGrant.update).toHaveBeenCalledWith({
       where: { id: "grant-1" },
-      data: { status: "INVITED", revokedAt: expect.any(Date) },
+      data: { status: "INVITED", revokedAt: expect.any(Date), revocationRequestedAt: null },
     });
   });
 });

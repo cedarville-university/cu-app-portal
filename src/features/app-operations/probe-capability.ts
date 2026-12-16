@@ -11,21 +11,30 @@ export function parseDatabaseCapability(manifest: unknown) {
   const result = z.object({ diagnostics: z.object({ database: databaseCapabilitySchema }) }).safeParse(manifest);
   return result.success ? result.data.diagnostics.database : null;
 }
-function confirmsCheckoutSource(workflow: string, sha: string, repository: string, event: string) {
+function checkoutSource(workflow: string, sha: string, repository: string, event: string, dispatchRef?: string | null) {
   try {
-    if (typeof workflow !== "string" || workflow.length > 128_000) return false;
+    if (typeof workflow !== "string" || workflow.length > 128_000) return null;
     const document = parseDocument(workflow);
-    if (document.errors.length) return false;
-    const steps = document.toJS({ maxAliasCount: 0 })?.jobs?.deploy?.steps;
-    if (!Array.isArray(steps)) return false;
+    if (document.errors.length) return null;
+    const definition = document.toJS({ maxAliasCount: 0 });
+    const steps = definition?.jobs?.deploy?.steps;
+    if (!Array.isArray(steps)) return null;
     const checkouts = steps.filter(step => typeof step?.uses === "string" && /^actions\/checkout@/.test(step.uses));
-    if (checkouts.length !== 1) return false;
+    if (checkouts.length !== 1) return null;
     const options = checkouts[0].with;
-    if (options?.repository !== undefined && options.repository !== repository) return false;
+    if (options?.repository !== undefined && options.repository !== repository) return null;
     const ref = options?.ref;
-    return ref === undefined || ref === "" || ref === sha || ref === "${{ github.sha }}"
-      || event === "push" && ref === "${{ inputs.cu_launch_commit_sha || github.sha }}";
-  } catch { return false; }
+    if (ref === undefined || ref === "" || ref === sha || ref === "${{ github.sha }}") return sha;
+    if (ref !== "${{ inputs.cu_launch_commit_sha || github.sha }}") return null;
+    if (event === "push") return sha;
+    if (event !== "workflow_dispatch" || !dispatchRef) return null;
+    const input = definition?.on?.workflow_dispatch?.inputs?.cu_launch_commit_sha;
+    if (input?.type !== "string") return null;
+    if (/^[a-f0-9]{40}$/i.test(dispatchRef)) return dispatchRef;
+    // A workflow-defined default could select another revision when the
+    // portal sent no pin. Resolve only the known empty-input fallback.
+    return dispatchRef === "github.sha" && !input.default ? sha : null;
+  } catch { return null; }
 }
 // Auto-deploy runs need not have a portal PublishAttempt. Inspect the newest
 // managed workflow run's immutable source, never a moving branch or older opt-in.
@@ -45,9 +54,13 @@ export async function deployedDatabaseCapability(app: OwnerApp) {
     throw new Error("The latest workflow is not correlated to a managed deployment.");
   const path = "app-portal/deployment-manifest.json";
   const files = await github.readRepositoryTextFiles({ owner, name, ref: run.headSha, paths: [path, AZURE_DEPLOY_WORKFLOW_PATH] });
-  if (!confirmsCheckoutSource(files[AZURE_DEPLOY_WORKFLOW_PATH], run.headSha, `${owner}/${name}`, run.event!))
+  const checkout = checkoutSource(files[AZURE_DEPLOY_WORKFLOW_PATH], run.headSha, `${owner}/${name}`, run.event!,
+    recordedDispatch ? app.publishAttempts[0].dispatchCheckoutRef : null);
+  if (!checkout)
     throw new Error("The deployment checkout source could not be confirmed.");
-  try { const capability = parseDatabaseCapability(JSON.parse(files[path]));
-    return capability ? { ...capability, deploymentIdentity: `github-run:${run.id}@${run.headSha}` } : null;
+  const source = checkout === run.headSha ? files :
+    await github.readRepositoryTextFiles({ owner, name, ref: checkout, paths: [path] });
+  try { const capability = parseDatabaseCapability(JSON.parse(source[path]));
+    return capability ? { ...capability, deploymentIdentity: `github-run:${run.id}@${checkout}` } : null;
   } catch { return null; }
 }

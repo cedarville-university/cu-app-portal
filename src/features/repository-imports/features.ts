@@ -11,17 +11,6 @@ const featuresSchema = z.object({
   entraLogin: z.boolean(),
 });
 
-export function readImportedFeatures(formData: FormData): ImportedAppFeatures | undefined {
-  const databaseProvider = formData.get("databaseProvider");
-  const login = formData.get("entraLogin");
-  // Older callers retain runtime defaults; new forms always submit both choices.
-  if (databaseProvider === null && login === null) return undefined;
-  return featuresSchema.parse({
-    databaseProvider,
-    entraLogin: z.enum(["true", "false"]).parse(login) === "true",
-  });
-}
-
 export function savedImportedFeatures(config: unknown): ImportedAppFeatures | undefined {
   if (!config || typeof config !== "object" || !("importFeatures" in config)) return undefined;
   return featuresSchema.parse(config.importFeatures);

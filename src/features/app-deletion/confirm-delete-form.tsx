@@ -12,9 +12,17 @@ const initialDeleteAppFormState: DeleteAppFormState = {
 
 export function ConfirmDeleteForm({
   action,
+  appName,
+  snapshot,
+  github,
+  azure = [],
   children,
   className,
 }: {
+  appName: string;
+  snapshot: string;
+  github?: string;
+  azure?: string[];
   action: (
     state: DeleteAppFormState,
     formData: FormData,
@@ -26,6 +34,15 @@ export function ConfirmDeleteForm({
     action,
     initialDeleteAppFormState,
   );
+  const [selection, setSelection] = useState<string[]>([]);
+  function selected(form: HTMLFormElement) {
+    const fields = new FormData(form);
+    return [
+      ...(fields.has("deletePortal") ? ["CU Launch record"] : []),
+      ...(fields.has("deleteGithub") ? [`GitHub repository ${github ?? ""} and its history`] : []),
+      ...(fields.has("deleteAzure") ? azure : []),
+    ];
+  }
   const [isConfirming, setIsConfirming] = useState(false);
   const [confirmationText, setConfirmationText] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
@@ -33,12 +50,15 @@ export function ConfirmDeleteForm({
   const canDelete = confirmationText === "delete";
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    if (allowSubmitRef.current) {
+    const resources = selected(event.currentTarget);
+    if (allowSubmitRef.current && JSON.stringify(selection) === JSON.stringify(resources)) {
       allowSubmitRef.current = false;
       return;
     }
 
+    allowSubmitRef.current = false;
     event.preventDefault();
+    setSelection(resources);
     setConfirmationText("");
     setIsConfirming(true);
   }
@@ -49,7 +69,7 @@ export function ConfirmDeleteForm({
   }
 
   function confirmDeletion() {
-    if (!canDelete) return;
+    if (!canDelete || !selection.length) return;
 
     allowSubmitRef.current = true;
     setIsConfirming(false);
@@ -64,6 +84,7 @@ export function ConfirmDeleteForm({
         onSubmit={handleSubmit}
         ref={formRef}
       >
+        <input type="hidden" name="deletionSnapshot" value={snapshot} />
         {state.error ? (
           <div className="error-box" role="alert">
             {state.error}
@@ -80,6 +101,9 @@ export function ConfirmDeleteForm({
             role="dialog"
           >
             <h2 id="delete-confirmation-title">Confirm App Deletion</h2>
+            <p>Deleting from <strong>{appName}</strong></p>
+            <ul>{selection.map(item => <li key={item}>{item}</li>)}</ul>
+            {!selection.length ? <p role="alert">Choose at least one resource.</p> : null}
             <p>
               Type <strong>delete</strong> to confirm that you want to delete
               the selected resources.
@@ -104,7 +128,7 @@ export function ConfirmDeleteForm({
               </button>
               <button
                 className="btn btn--danger btn--sm"
-                disabled={!canDelete}
+                disabled={!canDelete || !selection.length}
                 onClick={confirmDeletion}
                 type="button"
               >

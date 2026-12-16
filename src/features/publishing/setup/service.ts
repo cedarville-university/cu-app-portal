@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { DefaultAzureCredential } from "@azure/identity";
-import { buildAppDirectorySettings } from "@/features/app-directory/config";
+import { provisionAzureTarget, type ProvisioningDeps } from "../azure/provision";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { maintenanceAvailableWhere } from "@/features/app-operations/state";
 
@@ -13,11 +14,9 @@ import { getTemplateBySlug } from "@/features/templates/catalog";
 import { resolveSelectedDatabaseProvider } from "./database-state";
 import type { DatabaseProvider, PortalTemplate } from "@/features/templates/types";
 import {
-  WEBSITE_CONTRIBUTOR_ROLE_DEFINITION_ID,
   createAzureArmClient,
 } from "@/features/publishing/azure/arm-client";
 import {
-  applyAppServiceDeploymentSettings,
   appServiceDeploymentSettings,
   forbiddenAppServiceDeploymentSettingNames,
 } from "@/features/publishing/azure/app-settings";
@@ -34,14 +33,11 @@ import {
   type PersistedAzureScope,
 } from "@/features/publishing/azure/naming";
 import { prisma } from "@/lib/db";
-import { ensureDefaultMcpIdentity, getMcpIdentitySettings } from "@/features/mcp-servers/default-identity";
+import { getMcpIdentitySettings } from "@/features/mcp-servers/default-identity";
 import { createKeyVaultClient } from "@/features/publishing/azure/key-vault-client";
 import { keyVaultReference } from "@/features/env-vars/settings";
 import {
-  configureAppSecretStore,
-  managedSecretValues,
   MANAGED_SECRET_SETTING_NAMES,
-  type AppSecretStoreDeps,
 } from "@/features/publishing/azure/managed-secrets";
 import {
   persistPublishingSetupChecks,
@@ -82,17 +78,17 @@ type SetupDb = Pick<
 >;
 
 type ClaimedRepairAttempt = {
-  attemptClaimedAt: Date;
+  setupRepairToken: string;
 };
 
 type RepairPublishingSetupOptions =
   ({
       statusAlreadyClaimed?: false;
-      attemptClaimedAt?: never;
+      setupRepairToken?: never;
     }
   | {
       statusAlreadyClaimed: true;
-      attemptClaimedAt: Date;
+      setupRepairToken: string;
     }) & {
     authorizeProviderMutation?: () => Promise<void>;
   };
@@ -131,45 +127,10 @@ type SelectedAppServiceRuntime = {
   startupCommand: string;
 };
 
-export type PublishingSetupServiceDeps = {
-  ensureMcpIdentity?: typeof ensureDefaultMcpIdentity;
+export type PublishingSetupServiceDeps = ProvisioningDeps & {
   getMcpIdentitySettings?: typeof getMcpIdentitySettings;
-  createKeyVaultClient: AppSecretStoreDeps["createKeyVaultClient"];
-  config: AzurePublishConfig;
   prisma?: SetupDb;
-  arm: AppSecretStoreDeps["arm"] & {
-    appServicePlanId(resourceGroup: string, name: string): string;
-    getAppSettings(input: {
-      resourceGroup: string;
-      name: string;
-    }): Promise<{ exists: boolean; settings: Record<string, string> }>;
-    putPostgresDatabase(input: {
-      resourceGroup: string;
-      serverName: string;
-      databaseName: string;
-      tags: Record<string, string>;
-    }): Promise<void>;
-    putWebApp(input: {
-      resourceGroup: string;
-      name: string;
-      location: string;
-      appServicePlanId: string;
-      runtimeStack: string;
-      startupCommand: string;
-      tags: Record<string, string>;
-    }): Promise<{ properties?: { defaultHostName?: string } }>;
-    putAppSettings(input: {
-      resourceGroup: string;
-      name: string;
-      settings: Record<string, string>;
-    }): Promise<void>;
-    webAppId(resourceGroup: string, name: string): string;
-    putUserAssignedIdentity(input: {
-      resourceGroup: string;
-      name: string;
-      location: string;
-      tags: Record<string, string>;
-    }): Promise<{ clientId: string; principalId: string }>;
+  arm: ProvisioningDeps["arm"] & {
     getUserAssignedIdentity(input: {
       resourceGroup: string;
       name: string;
@@ -177,16 +138,12 @@ export type PublishingSetupServiceDeps = {
       | { exists: false }
       | { exists: true; clientId: string; principalId: string }
     >;
-    putRoleAssignment(input: {
-      scope: string;
-      roleDefinitionId: string;
-      principalId: string;
-    }): Promise<void>;
     listFederatedIdentityCredentials(input: {
       resourceGroup: string;
       identityName: string;
     }): Promise<Array<{ name: string; subject: string }>>;
     ensureFederatedIdentityCredential(input: {
+      appRequestId: string;
       resourceGroup: string;
       identityName: string;
       name: string;
@@ -199,6 +156,7 @@ export type PublishingSetupServiceDeps = {
       redirectUri: string;
     }): Promise<{ exists: boolean }>;
     ensureRedirectUri(input: {
+      authorizeMutation?: () => Promise<void>;
       applicationObjectId: string;
       redirectUri: string;
     }): Promise<void>;
@@ -307,6 +265,7 @@ async function loadSetupRequest(
     id: appRequest.id,
     appName: appRequest.appName,
     infrastructureName: appRequest.infrastructureName,
+    azureNameSuffix: appRequest.azureNameSuffix,
     azureResourceGroup: appRequest.azureResourceGroup,
     azureAppServicePlan: appRequest.azureAppServicePlan,
     azurePostgresServer: appRequest.azurePostgresServer,
@@ -449,16 +408,6 @@ function selectedEntraCallbackPath(
     : NEXT_ENTRA_CALLBACK_PATH;
 }
 
-const DATABASE_APP_SETTINGS = ["DATABASE_URL"] as const;
-const ENTRA_APP_SETTINGS = [
-  "AUTH_URL",
-  "NEXTAUTH_URL",
-  "AUTH_SECRET",
-  "AUTH_MICROSOFT_ENTRA_ID_ID",
-  "AUTH_MICROSOFT_ENTRA_ID_SECRET",
-  "AUTH_MICROSOFT_ENTRA_ID_ISSUER",
-] as const;
-
 function ownerUsername(appRequest: SetupAppRequest) {
   return (
     appRequest.user.githubUsername ??
@@ -507,54 +456,6 @@ function buildSecretValues(
     AZURE_SUBSCRIPTION_ID: config.azureSubscriptionId,
     AZURE_WEBAPP_NAME: webAppName,
   };
-}
-
-function buildRepairAppSettings({
-  existingSettings,
-  config,
-  secretSettings,
-  databaseProvider,
-  publishUrl,
-  entraLogin,
-  runtime,
-}: {
-  existingSettings: Record<string, string>;
-  config: AzurePublishConfig;
-  secretSettings: Record<string, string>;
-  databaseProvider: DatabaseProvider;
-  publishUrl: string;
-  entraLogin: boolean;
-  runtime: SelectedAppServiceRuntime;
-}) {
-  const settings = applyAppServiceDeploymentSettings(
-    existingSettings,
-    runtime,
-  );
-
-  if (databaseProvider !== "postgresql") {
-    for (const settingName of DATABASE_APP_SETTINGS) {
-      delete settings[settingName];
-    }
-  }
-
-  if (!entraLogin) {
-    for (const settingName of ENTRA_APP_SETTINGS) {
-      delete settings[settingName];
-    }
-  }
-
-  Object.assign(settings, secretSettings);
-
-  if (entraLogin) {
-    settings.AUTH_URL = publishUrl;
-    settings.NEXTAUTH_URL = publishUrl;
-    settings.AUTH_MICROSOFT_ENTRA_ID_ID = config.entraClientId;
-    settings.AUTH_MICROSOFT_ENTRA_ID_ISSUER = config.entraIssuer;
-  }
-
-  settings.NODE_ENV = "production";
-
-  return settings;
 }
 
 function pass(
@@ -609,9 +510,10 @@ async function recordChecks({
         where: {
           id: appRequestId,
           publishingSetupStatus: "REPAIRING",
-          updatedAt: claimedRepairAttempt.attemptClaimedAt,
+          setupRepairToken: claimedRepairAttempt.setupRepairToken,
         },
         data: {
+          setupRepairToken: null, setupRepairStartedAt: null,
           publishingSetupStatus: summary.setupStatus,
           publishingSetupCheckedAt: checkedAt,
           publishingSetupErrorSummary: summary.errorSummary,
@@ -673,29 +575,21 @@ async function persistRepairAppRequestWrite({
 }: {
   appRequestId: string;
   db: SetupDb;
-  claimedRepairAttempt?: ClaimedRepairAttempt;
+  claimedRepairAttempt: ClaimedRepairAttempt;
   data: Prisma.AppRequestUpdateManyMutationInput;
   preserveAttemptIdentity?: boolean;
 }) {
-  if (!claimedRepairAttempt) {
-    await db.appRequest.update({
-      where: { id: appRequestId },
-      data,
-    });
-    return;
-  }
-
   const updated = await db.appRequest.updateMany({
     where: {
       id: appRequestId,
       publishingSetupStatus: "REPAIRING",
-      updatedAt: claimedRepairAttempt.attemptClaimedAt,
+      setupRepairToken: claimedRepairAttempt.setupRepairToken,
     },
     data: {
       ...data,
       ...(preserveAttemptIdentity
-        ? { updatedAt: claimedRepairAttempt.attemptClaimedAt }
-        : {}),
+        ? {}
+        : { setupRepairToken: null, setupRepairStartedAt: null }),
     },
   });
 
@@ -1255,7 +1149,7 @@ async function runPreflightChecks(
 export async function preflightPublishingSetup(
   appRequestId: string,
   providedDeps?: PublishingSetupServiceDeps,
-  options: { attemptClaimedAt?: Date } = {},
+  options: { setupRepairToken?: string } = {},
 ) {
   const baseDeps = providedDeps ?? createDefaultSetupDeps();
   const db = baseDeps.prisma ?? prisma;
@@ -1267,10 +1161,10 @@ export async function preflightPublishingSetup(
     appRequestId,
     checks,
     db,
-    ...(options.attemptClaimedAt
+    ...(options.setupRepairToken
       ? {
           claimedRepairAttempt: {
-            attemptClaimedAt: options.attemptClaimedAt,
+            setupRepairToken: options.setupRepairToken,
           },
         }
       : {}),
@@ -1303,14 +1197,16 @@ export async function repairPublishingSetup(
   });
   let repairStep: PublishingSetupCheckKey = "azure_resource_access";
   const claimedRepairAttempt = options.statusAlreadyClaimed
-    ? { attemptClaimedAt: options.attemptClaimedAt }
-    : undefined;
+    ? { setupRepairToken: options.setupRepairToken }
+    : { setupRepairToken: randomUUID() };
 
   if (!options.statusAlreadyClaimed) {
     const claimed = await db.appRequest.updateMany({
       where: { id: appRequestId, ...maintenanceAvailableWhere(), publishingSetupStatus: { notIn: ["REPAIRING", "CHECKING"] }, publishStatus: { notIn: ["QUEUED", "PROVISIONING", "DEPLOYING"] } },
       data: {
         publishingSetupStatus: "REPAIRING",
+        ...claimedRepairAttempt,
+        setupRepairStartedAt: new Date(),
         publishingSetupErrorSummary: null,
       },
     });
@@ -1319,113 +1215,22 @@ export async function repairPublishingSetup(
 
   try {
     repairStep = "azure_resource_access";
-    if (databaseProvider === "postgresql") {
-      await options.authorizeProviderMutation?.();
-      await deps.arm.putPostgresDatabase({
-        resourceGroup: deps.config.resourceGroup,
-        serverName: deps.config.postgresServer,
-        databaseName: names.databaseName,
-        tags,
-      });
-      // Keep the target for cleanup and retry even if a later setup step fails.
-      await persistRepairAppRequestWrite({
-        appRequestId, db, claimedRepairAttempt, preserveAttemptIdentity: true,
-        data: {
-          azureResourceGroup: deps.config.resourceGroup,
-          azurePostgresServer: deps.config.postgresServer,
-          azureDatabaseName: names.databaseName,
-        },
-      });
-    }
-
-    repairStep = "azure_resource_access";
-    await options.authorizeProviderMutation?.();
-    const webApp = await deps.arm.putWebApp({
-      resourceGroup: deps.config.resourceGroup,
-      name: names.webAppName,
-      location: deps.config.location,
-      appServicePlanId: deps.arm.appServicePlanId(
-        deps.config.resourceGroup,
-        deps.config.appServicePlan,
-      ),
-      runtimeStack: appServiceRuntime.azureRuntimeStack,
-      startupCommand: appServiceRuntime.startupCommand,
-      tags,
-    });
-    const azureDefaultHostName =
-      webApp.properties?.defaultHostName ?? names.azureDefaultHostName;
-    const azurePublishUrl = `https://${azureDefaultHostName}`;
-    const effectivePublishUrl = appRequest.primaryPublishUrl ?? appRequest.publishUrl ?? azurePublishUrl;
-    let mcpSettings: Record<string,string> = {};
-    if (appRequest.template.slug === "mcp-server") {
-      repairStep = "mcp_identity";
-      if (effectivePublishUrl !== azurePublishUrl) throw new Error("MCP custom-domain migration requires operator review.");
-      await persistRepairAppRequestWrite({appRequestId,db,claimedRepairAttempt,preserveAttemptIdentity:true,data:{azureResourceGroup:deps.config.resourceGroup,azureAppServicePlan:deps.config.appServicePlan,azureWebAppName:names.webAppName,azureDefaultHostName,primaryPublishUrl:azurePublishUrl}});
-      mcpSettings = await (deps.ensureMcpIdentity ?? ensureDefaultMcpIdentity)({ appId:appRequest.id,endpointUrl:`${azurePublishUrl}/api/mcp`,tenantId:deps.config.azureTenantId,authorizeProviderMutation:options.authorizeProviderMutation });
-    }
-
-    await options.authorizeProviderMutation?.();
-    const deployIdentity = await deps.arm.putUserAssignedIdentity({
-      resourceGroup: deps.config.resourceGroup,
-      name: names.managedIdentityName,
-      location: deps.config.location,
-      tags,
-    });
-    await options.authorizeProviderMutation?.();
-    await deps.arm.putRoleAssignment({
-      scope: deps.arm.webAppId(deps.config.resourceGroup, names.webAppName),
-      roleDefinitionId: WEBSITE_CONTRIBUTOR_ROLE_DEFINITION_ID,
-      principalId: deployIdentity.principalId,
-    });
-
-    repairStep = "azure_app_settings";
-    const existingAppSettings = await deps.arm.getAppSettings({
-      resourceGroup: deps.config.resourceGroup,
-      name: names.webAppName,
-    });
-    const secretStore = await configureAppSecretStore({
-      deps,
-      appRequest,
-      webAppName: names.webAppName,
-      tags,
-      secrets: managedSecretValues(deps.config, {
-        databaseProvider,
-        databaseName: names.databaseName,
-        entraLogin,
-      }),
+    const target = await provisionAzureTarget({
+      deps, appRequest, databaseProvider, entraLogin, runtime: appServiceRuntime, tags,
+      repair: true,
       authorizeProviderMutation: options.authorizeProviderMutation,
-      onVaultReady: async (metadata) => {
-        await persistRepairAppRequestWrite({
-          appRequestId,
-          db,
-          claimedRepairAttempt,
-          preserveAttemptIdentity: true,
-          data: metadata,
-        });
-      },
+      onSetupStep: step => { repairStep = step; },
+      onTargetCreated: data => persistRepairAppRequestWrite({
+        appRequestId, db, claimedRepairAttempt, preserveAttemptIdentity: true, data,
+      }),
     });
-    await options.authorizeProviderMutation?.();
-    await deps.arm.putAppSettings({
-      resourceGroup: deps.config.resourceGroup,
-      name: names.webAppName,
-      settings: { ...buildRepairAppSettings({
-        existingSettings: existingAppSettings.exists
-          ? existingAppSettings.settings
-          : {},
-        config: deps.config,
-        secretSettings: secretStore.settings,
-        databaseProvider,
-        publishUrl: effectivePublishUrl,
-        entraLogin,
-        runtime: appServiceRuntime,
-      }), ...mcpSettings, CU_LAUNCH_APP_ID: appRequest.id, ...buildAppDirectorySettings(appRequest.id, entraLogin) },
-    });
-
+    const { azureDefaultHostName, primaryPublishUrl: effectivePublishUrl } = target;
     if (entraLogin) {
       repairStep = "entra_redirect_uri";
       await options.authorizeProviderMutation?.();
       await deps.graph.ensureRedirectUri({
         applicationObjectId: deps.config.entraAppObjectId,
+        ...(options.authorizeProviderMutation ? { authorizeMutation: options.authorizeProviderMutation } : {}),
         redirectUri: `${effectivePublishUrl}${selectedEntraCallbackPath(
           appRequest,
           deps.config,
@@ -1439,6 +1244,7 @@ export async function repairPublishingSetup(
     });
     await options.authorizeProviderMutation?.();
     await deps.arm.ensureFederatedIdentityCredential({
+      appRequestId,
       resourceGroup: deps.config.resourceGroup,
       identityName: names.managedIdentityName,
       name: federatedCredentialName(appRequest),
@@ -1451,7 +1257,7 @@ export async function repairPublishingSetup(
     const secretValues = buildSecretValues(
       deps.config,
       names.webAppName,
-      deployIdentity.clientId,
+      target.azureManagedIdentityClientId,
     );
 
     repairStep = "github_actions_secrets";
@@ -1484,18 +1290,14 @@ export async function repairPublishingSetup(
         azureDatabaseName:
           databaseProvider === "postgresql" ? names.databaseName : null,
         azureManagedIdentityName: names.managedIdentityName,
-        azureManagedIdentityClientId: deployIdentity.clientId,
+        azureManagedIdentityClientId: target.azureManagedIdentityClientId,
         azureDefaultHostName,
         primaryPublishUrl: effectivePublishUrl,
         publishingSetupRepairedAt: new Date(),
       },
     });
 
-    return preflightPublishingSetup(appRequestId, deps, {
-      ...(claimedRepairAttempt
-        ? { attemptClaimedAt: claimedRepairAttempt.attemptClaimedAt }
-        : {}),
-    });
+    return await preflightPublishingSetup(appRequestId, deps, claimedRepairAttempt);
   } catch (error) {
     if (error instanceof StalePublishingSetupRepairAttemptError) {
       throw error;

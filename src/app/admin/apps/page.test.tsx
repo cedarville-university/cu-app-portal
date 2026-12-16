@@ -70,6 +70,7 @@ describe("AdminAppsPage", () => {
     ).toHaveAttribute("href", "/admin/apps/app-1");
     expect(screen.getByText(/Ada Admin/)).toBeInTheDocument();
     expect(screen.getByText("Generation: succeeded")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Check Dependabot settings" })).toHaveAttribute("href", "/admin/apps/app-1");
     expect(screen.getByRole("columnheader", { name: "Alias" })).toBeInTheDocument();
     if (alias) {
       expect(screen.getByRole("link", { name: alias })).toHaveAttribute(

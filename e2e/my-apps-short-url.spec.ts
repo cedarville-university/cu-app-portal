@@ -19,7 +19,7 @@ test("My Apps shows saved short URLs and copies them on desktop and mobile", asy
     await db.appRequest.create({ data: {
       id: fixture, userId: user.id, templateId: template.id, templateVersion: "1.0.0",
       appName, submittedConfig: {}, generationStatus: "SUCCEEDED", supportReference: fixture,
-      publishStatus: "SUCCEEDED", publishUrl: "https://rooms.azurewebsites.net", launchAlias: { create: { alias } },
+      publishStatus: "SUCCEEDED", azureWebAppName: "rooms", publishUrl: "https://rooms.azurewebsites.net", launchAlias: { create: { alias } },
     } });
     await db.appRequest.create({ data: {
       id: ids[1], userId: user.id, templateId: template.id, templateVersion: "1.0.0",

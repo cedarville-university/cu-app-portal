@@ -1,5 +1,7 @@
 "use server";
 
+import { azureResources, deletionSnapshot } from "./targets";
+import { getTemplateBySlug } from "@/features/templates/catalog";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
@@ -96,6 +98,7 @@ async function loadDeletableAppRequest(requestId: string) {
       : { id: requestId, userId: actorUserId },
     include: {
       mcpConfiguration: true,
+      template: { select: { slug: true } },
       user: {
         select: deletedAppNotificationRecipientSelect,
       },
@@ -134,6 +137,8 @@ async function recordDeletionAudit(
 function revalidateDeletionViews(requestId: string) {
   try {
     revalidatePath("/apps");
+    revalidatePath("/apps/public");
+    revalidatePath(`/download/${requestId}`);
   } catch (error) {
     console.error("Failed to revalidate app deletion views.", error);
   }
@@ -148,18 +153,6 @@ function assertGitHubDeletionDetails(appRequest: {
 } {
   if (!appRequest.repositoryOwner || !appRequest.repositoryName) {
     throw new Error("GitHub repository details are missing for this app.");
-  }
-}
-
-function assertAzureDeletionDetails(appRequest: {
-  azureWebAppName: string | null;
-  azureDatabaseName: string | null;
-}): asserts appRequest is {
-  azureWebAppName: string | null;
-  azureDatabaseName: string | null;
-} {
-  if (!appRequest.azureWebAppName && !appRequest.azureDatabaseName) {
-    throw new Error("Azure deployment details are missing for this app.");
   }
 }
 
@@ -185,6 +178,8 @@ async function markExternalDeletions(
   if (completed.azure) {
     Object.assign(data, {
       publishStatus: "DELETED",
+      isPubliclyListed: false,
+      publishWarningSummary: null,
       publishUrl: null,
       publishErrorSummary: null,
       azureWebAppName: null,
@@ -237,9 +232,15 @@ async function deleteApp(requestId: string, formData: FormData) {
   const returnPath = parseDeletionReturnPath(formData);
   const { appRequest, actorUserId, actorIsAdmin } =
     await loadDeletableAppRequest(requestId);
+  if (formData.get("deletionSnapshot") !== deletionSnapshot(appRequest)) {
+    throw new Error("The app or its resources changed. Refresh the page and confirm the current selection.");
+  }
   const adminInitiated = actorIsAdmin && appRequest.userId !== actorUserId;
   if (appRequest.mcpConfiguration?.leaseToken && appRequest.mcpConfiguration.leaseExpiresAt && appRequest.mcpConfiguration.leaseExpiresAt > new Date()) throw new Error("MCP identity setup is in progress. Wait for it to finish before deleting this app.");
-  if (targets.portal && !targets.azure && appRequest.mcpConfiguration?.applicationObjectId) throw new Error("Delete the Azure deployment and its owned MCP identity before removing this portal record.");
+  const hasAzure = azureResources(appRequest).length > 0;
+  if (targets.portal && !targets.azure && hasAzure) {
+    throw new Error("Delete the tracked Azure resources before or together with the portal record.");
+  }
   let githubRepository: { owner: string; name: string } | null = null;
   let azureDeployment: DeleteAzureDeploymentInput | null = null;
   const completed = {
@@ -249,6 +250,9 @@ async function deleteApp(requestId: string, formData: FormData) {
   let redirectToApps = false;
 
   if (targets.github) {
+    if (!appRequest.repositoryUrl || appRequest.repositoryStatus === "DELETED") {
+      throw new Error("GitHub repository ownership has not been confirmed.");
+    }
     assertGitHubDeletionDetails(appRequest);
     githubRepository = {
       owner: appRequest.repositoryOwner,
@@ -257,8 +261,14 @@ async function deleteApp(requestId: string, formData: FormData) {
   }
 
   if (targets.azure) {
-    assertAzureDeletionDetails(appRequest);
+    if (!hasAzure) throw new Error("Azure deployment details are missing for this app.");
+    const config = appRequest.submittedConfig;
+    const login = config && typeof config === "object" && !Array.isArray(config) ? config.entraLogin : null;
+    const slug = appRequest.template?.slug;
     azureDeployment = {
+      appRequestId: requestId,
+      azureDefaultHostName: appRequest.azureDefaultHostName,
+      entraLogin: slug !== "mcp-server" && (typeof login === "boolean" ? login : getTemplateBySlug(slug)?.features.entraLogin.defaultEnabled ?? true),
       resourceGroup: appRequest.azureResourceGroup,
       webAppName: appRequest.azureWebAppName,
       postgresServer: appRequest.azurePostgresServer,
