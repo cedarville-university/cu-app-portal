@@ -9,6 +9,10 @@ const { verify, deploy } = parse(source).jobs;
 type Step = { uses?: string; run?: string; env?: Record<string, string> };
 
 describe("portal deployment checks", () => {
+  it("uses the supported Ubuntu 24.04 runner for Chromium dependencies", () => {
+    expect(verify["runs-on"]).toBe("ubuntu-24.04");
+  });
+
   it("requires successful verification of the deployed SHA before Azure login", () => {
     expect(deploy.needs).toBe("verify");
     expect(deploy.if).toBeUndefined();
