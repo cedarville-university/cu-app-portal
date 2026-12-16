@@ -156,7 +156,9 @@ describe("createGitHubAppClient repository reuse", () => {
           name: "campus-dashboard",
           owner: { login: "cedarville-it" },
         }),
-      );
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(createJsonResponse({ enabled: true, paused: false }));
 
     const client = createGitHubAppClient({
       appId: "12345",

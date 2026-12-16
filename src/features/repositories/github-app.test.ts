@@ -36,6 +36,52 @@ describe("createGitHubAppClient", () => {
     expect(fetchImpl.mock.calls[2][0]).toBe(fetchImpl.mock.calls[1][0]);
     expect(fetchImpl.mock.calls[2][1].method).toBeUndefined();
   });
+
+  it("repairs missing Dependabot settings and waits for GitHub to confirm them", async () => {
+    const sleepImpl = vi.fn().mockResolvedValue(undefined);
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ token: "admin-token" }))
+      .mockResolvedValueOnce(json({ message: "Not Found" }, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(json({ message: "Not Found" }, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ enabled: false, paused: false }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ enabled: true, paused: false }));
+    const client = createGitHubAppClient({ appId: "1", privateKey: TEST_PRIVATE_KEY, installationId: "2", fetchImpl, sleepImpl });
+
+    await client.checkDependabotSettings(pilotRepo);
+
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      repositories: [pilotRepo.name], permissions: { administration: "write" },
+    });
+    expect(fetchImpl.mock.calls.slice(1).map(([url, options]) => [String(url).split("/").at(-1), options?.method ?? "GET"])).toEqual([
+      ["vulnerability-alerts", "GET"],
+      ["vulnerability-alerts", "PUT"],
+      ["vulnerability-alerts", "GET"],
+      ["vulnerability-alerts", "GET"],
+      ["automated-security-fixes", "GET"],
+      ["automated-security-fixes", "PUT"],
+      ["automated-security-fixes", "GET"],
+    ]);
+    expect(sleepImpl).toHaveBeenCalledExactlyOnceWith(250);
+  });
+
+  it("logs an authorization failure without attempting to change Dependabot settings", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ token: "admin-token" }))
+      .mockResolvedValueOnce(json({ message: "Forbidden" }, { status: 403 }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const client = createGitHubAppClient({ appId: "1", privateKey: TEST_PRIVATE_KEY, installationId: "2", fetchImpl });
+
+    try {
+      await client.checkDependabotSettings(pilotRepo);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not verify Dependabot"), expect.objectContaining(pilotRepo));
+    } finally {
+      warn.mockRestore();
+    }
+  });
   it("reads all open Dependabot pages using a separate repository-scoped read token", async () => {
     const alert = (number: number) => ({ number, security_advisory: { ghsa_id: "GHSA-test", summary: "Example advisory" }, security_vulnerability: { severity: "high", first_patched_version: { identifier: "1.2.3" } },
       dependency: { package: { name: "next" }, manifest_path: "package.json" } });
@@ -86,7 +132,9 @@ describe("createGitHubAppClient", () => {
           name: "campus-dashboard",
           owner: { login: "cedarville-it" },
         }),
-      );
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ enabled: true, paused: false }));
 
     const client = createGitHubAppClient({
       appId: "12345",
@@ -122,7 +170,10 @@ describe("createGitHubAppClient", () => {
         }),
       }),
     );
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls.slice(2).map(([url, options]) => [String(url).split("/").at(-1), options?.method ?? "GET"])).toEqual([
+      ["vulnerability-alerts", "GET"],
+      ["automated-security-fixes", "GET"],
+    ]);
   });
 
   it("initializes an empty repository through the contents API without adding a GitHub README", async () => {
@@ -143,11 +194,8 @@ describe("createGitHubAppClient", () => {
           commit: { sha: "initial-commit" },
         }),
       )
-      .mockResolvedValueOnce(createJsonResponse({ sha: "initial-tree" }))
-      .mockResolvedValueOnce(
-        createJsonResponse({ sha: "initial-commit", tree: { sha: "initial-tree" } }),
-      )
-      .mockResolvedValueOnce(createJsonResponse({ ref: "refs/heads/main" }));
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ enabled: true, paused: false }));
     const client = createGitHubAppClient({
       appId: "12345",
       privateKey: TEST_PRIVATE_KEY,
@@ -194,7 +242,7 @@ describe("createGitHubAppClient", () => {
         }),
       }),
     );
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(5);
   });
 
   it("preserves safe GitHub validation error details", async () => {
@@ -891,7 +939,9 @@ describe("createGitHubAppClient", () => {
           name: "campus-dashboard",
           owner: { login: "cedarville-it" },
         }),
-      );
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ enabled: true, paused: false }));
 
     const client = createGitHubAppClient({
       appId: "12345",
@@ -915,7 +965,7 @@ describe("createGitHubAppClient", () => {
       "https://github.com/cedarville-it/campus-dashboard",
     );
     expect(sleepImpl).toHaveBeenCalledWith(250);
-    expect(fetchImpl).toHaveBeenCalledTimes(11);
+    expect(fetchImpl).toHaveBeenCalledTimes(13);
   });
 
   it("reads repository metadata and ignores missing optional text files", async () => {

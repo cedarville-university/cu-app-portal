@@ -228,6 +228,7 @@ type GitHubApiError = Error & {
 };
 
 const GIT_REPO_INIT_RETRY_DELAYS_MS = [250, 500, 1000];
+const DEPENDABOT_VERIFICATION_DELAYS_MS = [250, 500, 1000];
 const STALE_REPOSITORY_HEAD_ERROR =
   "Repository changed while preparing Azure publishing additions. Please retry.";
 const IMMUTABLE_OIDC_DEFAULT_STARTED_AT = Date.parse("2026-07-15T00:00:00Z");
@@ -570,7 +571,7 @@ export function createGitHubAppClient({
   sleepImpl = defaultSleep,
 }: GitHubAppClientOptions) {
   type TokenScope = { repositories: string[]; permissions: Record<string, string> };
-  async function createInstallationToken(scope?: TokenScope) {
+  async function createInstallationToken(scope?: TokenScope, signal?: AbortSignal) {
     const response = await fetchImpl(
       `https://api.github.com/app/installations/${installationId}/access_tokens`,
       {
@@ -581,6 +582,7 @@ export function createGitHubAppClient({
           "X-GitHub-Api-Version": "2022-11-28",
         },
         ...(scope ? { body: JSON.stringify(scope) } : {}),
+        ...(signal ? { signal } : {}),
       },
     );
 
@@ -589,8 +591,8 @@ export function createGitHubAppClient({
     return data.token;
   }
 
-  async function withInstallationHeaders(scope?: TokenScope) {
-    const token = await createInstallationToken(scope);
+  async function withInstallationHeaders(scope?: TokenScope, signal?: AbortSignal) {
+    const token = await createInstallationToken(scope, signal);
 
     return {
       Accept: "application/vnd.github+json",
@@ -600,8 +602,64 @@ export function createGitHubAppClient({
     };
   }
 
+  async function verifyDependabotSetting(isEnabled: () => Promise<boolean>, setting: string) {
+    if (await isEnabled()) return;
+
+    for (const delay of DEPENDABOT_VERIFICATION_DELAYS_MS) {
+      await sleepImpl(delay);
+      if (await isEnabled()) return;
+    }
+
+    throw new Error(`GitHub did not confirm that ${setting} was enabled.`);
+  }
+
+  async function checkDependabotSettings({ owner, name }: GetRepositoryInput, installationHeaders?: HeadersInit) {
+    try {
+      const signal = AbortSignal.timeout(8_000);
+      const headers = installationHeaders ?? await withInstallationHeaders({
+        repositories: [name], permissions: { administration: "write" },
+      }, signal);
+      const base = `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}`;
+      const alertsUrl = `${base}/vulnerability-alerts`;
+      const updatesUrl = `${base}/automated-security-fixes`;
+      const options = { headers, signal, redirect: "error" } as const;
+
+      async function alertsEnabled() {
+        const response = await fetchImpl(alertsUrl, options);
+        await requireGitHubStatus(response, [204, 404]);
+        return response.status === 204;
+      }
+
+      async function securityUpdatesEnabled() {
+        const response = await fetchImpl(updatesUrl, options);
+        await requireGitHubStatus(response, [200, 404]);
+        if (response.status === 404) return false;
+        const settings = await readJson<{ enabled: boolean; paused: boolean }>(response);
+        return settings.enabled === true && settings.paused !== true;
+      }
+
+      if (!(await alertsEnabled())) {
+        await requireGitHubStatus(await fetchImpl(alertsUrl, { ...options, method: "PUT" }), [202, 204]);
+        await verifyDependabotSetting(alertsEnabled, "Dependabot alerts");
+      }
+
+      if (!(await securityUpdatesEnabled())) {
+        await requireGitHubStatus(await fetchImpl(updatesUrl, { ...options, method: "PUT" }), [204]);
+        await verifyDependabotSetting(securityUpdatesEnabled, "Dependabot security updates");
+      }
+    } catch (error) {
+      // GitHub security settings can be repaired independently of repository provisioning.
+      console.warn("Could not verify Dependabot settings for managed repository.", {
+        owner,
+        name,
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
+    }
+  }
+
   return {
     ...dependabotUpdates(fetchImpl, (name, permissions) => withInstallationHeaders({ repositories: [name], permissions })),
+    checkDependabotSettings,
     async enableDependabotAlerts({ owner, name }: GetRepositoryInput) {
       const headers = await withInstallationHeaders({ repositories: [name], permissions: { administration: "write" } });
       const url = `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}/vulnerability-alerts`;
@@ -910,12 +968,14 @@ export function createGitHubAppClient({
             headers,
           });
 
+          await checkDependabotSettings({ owner, name }, headers);
           return {
             ...toRepositoryMetadata(repository),
             defaultBranch,
           };
         }
 
+        await checkDependabotSettings({ owner, name }, headers);
         return toRepositoryMetadata(repository);
       }
 
@@ -981,6 +1041,7 @@ export function createGitHubAppClient({
         throw new Error("GitHub repository initialization did not complete.");
       }
 
+      await checkDependabotSettings({ owner, name }, headers);
       return toRepositoryMetadata(updatedRepository);
     },
     async updateRepositoryDefaultBranch({

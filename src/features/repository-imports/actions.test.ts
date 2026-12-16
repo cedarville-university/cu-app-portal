@@ -212,6 +212,7 @@ describe("repository import actions", () => {
     });
     vi.mocked(createGitHubAppClient, { partial: true }).mockReset();
     vi.mocked(createGitHubAppClient, { partial: true }).mockReturnValue({
+      checkDependabotSettings: vi.fn(),
       createInstallationTokenForGit: vi.fn(),
       createRepository: vi.fn(),
       updateRepositoryDefaultBranch: vi.fn(),
@@ -1032,6 +1033,7 @@ describe("repository import actions", () => {
       supportReference: "SUP-123",
     } as Awaited<ReturnType<typeof prisma.appRequest.create>>);
     const github = {
+      checkDependabotSettings: vi.fn(),
       getRepository: vi.fn().mockResolvedValue({
         owner: "cedarville-it",
         name: "campus-dashboard",
@@ -1063,6 +1065,10 @@ describe("repository import actions", () => {
       owner: "Cedarville-IT",
       name: "Campus-Dashboard",
     });
+    expect(github.checkDependabotSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      owner: "cedarville-it",
+      name: "campus-dashboard",
+    }));
     expect(prisma.appRequest.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         repositoryOwner: "cedarville-it",

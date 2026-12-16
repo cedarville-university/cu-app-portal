@@ -611,6 +611,19 @@ export async function addExistingAppForActor(
     targetRepositoryUrl: targetRepository.url || null,
   });
 
+  if (isSharedOrgRepo) {
+    const github = tryCreateGitHubClientForOwner(defaultOrg, githubConfig);
+    if (github) {
+      await github.checkDependabotSettings(targetRepository);
+    } else {
+      console.warn("Could not verify Dependabot settings without a GitHub App installation.", {
+        requestId: request.id,
+        owner: targetRepository.owner,
+        name: targetRepository.name,
+      });
+    }
+  }
+
   if (!isSharedOrgRepo) {
     await recordAuditEvent(
       importStatus === "SUCCEEDED"
