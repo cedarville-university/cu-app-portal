@@ -25,7 +25,13 @@ describe("generated MCP transport", () => {
     const token = await new SignJWT({ tid: env.MCP_ENTRA_TENANT_ID, oid: "transport-user", scp: "mcp.access", preferred_username: "user@cedarville.edu" }).setProtectedHeader({ alg: "RS256", kid: "test" }).setIssuer(env.MCP_ENTRA_ISSUER).setAudience(env.MCP_ENTRA_AUDIENCE).setExpirationTime("5m").sign(keys.privateKey);
     const send = (method: string, params: unknown = {}) => handleMcp(new Request(env.MCP_RESOURCE_URL, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), env);
     expect(await (await send("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } })).json()).toMatchObject({ result: { serverInfo: { version: "1.0.0" } } });
-    expect(await (await send("tools/list")).json()).toMatchObject({ result: { tools: [expect.objectContaining({ name: "get_server_info" })] } });
+    const listing = await (await send("tools/list")).json();
+    const scopes = (await (await handleMetadata(env)).json()).scopes_supported;
+    expect(scopes).toEqual([`${env.MCP_RESOURCE_URL}/mcp.access`]);
+    for (const tool of listing.result.tools) {
+      expect(tool._meta.securitySchemes).toEqual([{ type: "oauth2", scopes }]);
+    }
+    expect(listing).toMatchObject({ result: { tools: [expect.objectContaining({ name: "get_server_info" })] } });
     expect(await (await send("tools/call", { name: "get_server_info", arguments: {} })).json()).toMatchObject({ result: { structuredContent: { version: "1.0.0" } } });
     expect(await (await send("tools/call", { name: "get_server_info", arguments: { userId: "someone-else" } })).json()).toMatchObject({ result: { isError: true } });
     const oversized = await handleMcp(new Request(env.MCP_RESOURCE_URL, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: "x".repeat(256*1024+1) }), env);

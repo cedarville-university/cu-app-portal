@@ -32,7 +32,7 @@ export async function handleMcp(request: Request, env: Record<string, string | u
   bucket.count++; buckets.set(key, bucket);
   const controller = new AbortController();
   const signal = AbortSignal.any([request.signal, controller.signal]);
-  const server = createServer(principal, displayName);
+  const server = createServer(principal, metadata(config).scopes_supported, displayName);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reader = request.body?.getReader();

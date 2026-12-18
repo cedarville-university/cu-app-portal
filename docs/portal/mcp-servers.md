@@ -1,5 +1,7 @@
 # Advanced MCP servers
 
+Use the server’s discovery scopes for every tool’s `_meta.securitySchemes`. The generated server passes these fully qualified scopes to `createServer`. Entra uses the short `mcp.access` value in the token’s `scp` claim. Keep that short name for token validation only.
+
 Production rollout approved November 17, 2026 after the [live pilot](mcp-server-pilot.md). The `mcp-server` catalog entry is ACTIVE in this release. See the [production rollout record](mcp-server-production-rollout-2026-11-17.md) for deployment/schema/worker/plugin verification; source availability alone is not live deployment evidence.
 
 ## Template and tool authoring
