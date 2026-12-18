@@ -31,7 +31,11 @@ function fixture() {
     chatGptCallback: null,
     callbackManaged: false,
   };
+  const recipientGrants: {id: string; principalType: string; principalId: string; resourceId: string; appRoleId: string}[] = [];
   const state = {
+    recipientGrants,
+    recipient: randomUUID(),
+    kind: "User",
     uris: [previous],
     clientGrants: [{ principalId: randomUUID(), principalType: "Group", appRoleId: defaultRole, resourceId: clientId }],
     clientAppId: CHATGPT_CLIENT_ID as string,
@@ -45,6 +49,29 @@ function fixture() {
     const path = String(url).replace("https://graph.microsoft.com/v1.0/", "").split("?")[0];
     const send = Response.json.bind(Response);
     if (init?.method !== "GET") state.writes.push(path);
+    const resourcePath = "servicePrincipals/" + job.servicePrincipalId + "/appRoleAssignedTo";
+    if (path === "users/" + state.recipient && state.kind === "User")
+      return send({ accountEnabled: true, userType: "Member", userPrincipalName: "recipient@cedarville.edu" });
+    if (path === (state.kind === "User" ? "users/" : "groups/") + state.recipient + "/appRoleAssignments") {
+      const value = recipientGrants.filter(g => g.resourceId === clientId);
+      return send({ value, "@odata.count": value.length });
+    }
+    if (init?.method === "DELETE") {
+      const index = recipientGrants.findIndex(g => path === "servicePrincipals/" + g.resourceId + "/appRoleAssignedTo/" + g.id);
+      if (index === -1) throw Error("Unmanaged deletion");
+      recipientGrants.splice(index, 1);
+      return new Response(null, { status: 204 });
+    }
+    if (init?.method === "POST" && JSON.parse(String(init.body)).principalId === state.recipient) {
+      const body = JSON.parse(String(init.body));
+      expect(path).toBe("servicePrincipals/" + body.resourceId + "/appRoleAssignedTo");
+      const grant = { ...body, principalType: state.kind, id: randomUUID() };
+      recipientGrants.push(grant);
+      return send(grant);
+    }
+    if (init?.method === "GET" && (path === clientPost || path === resourcePath))
+      return send({ value: [...(path === clientPost ? state.clientGrants : state.grants),
+        ...recipientGrants.filter(g => path === "servicePrincipals/" + g.resourceId + "/appRoleAssignedTo")] });
     if (path === clientPath) return send({
       appId: state.clientAppId, appOwnerOrganizationId: CEDARVILLE_TENANT, appRoles: [],
       accountEnabled: true, appRoleAssignmentRequired: true, servicePrincipalType: "Application",
@@ -125,6 +152,27 @@ function fixture() {
 
 afterEach(() => vi.unstubAllEnvs());
 describe("private MCP enrollment", () => {
+  it.each(["User", "Group"] as const)("shares with a %s, permits owner repair and revokes only managed grants", async kind => {
+    const { state, deps, job } = fixture();
+    await enroll(job, deps);
+    state.kind = kind;
+    const target = { kind, principalId: state.recipient, state: "GRANTING" as const, resourceGrant: null as string | null };
+    job.targetId = state.recipient;
+    job.shares = [target];
+    job.enrollmentOperation = "SHARE";
+    const remember = async (side: string, id: string) => {
+      if (side === "client") job.clientGrant = id;
+      else target.resourceGrant = id;
+    };
+    await enroll(job, { ...deps, remember });
+    await enroll(job, { ...deps, remember });
+    expect(state.recipientGrants).toHaveLength(2);
+    await enroll({ ...job, targetId: null, enrollmentOperation: "ASSIGN" }, deps);
+    await enroll({ ...job, enrollmentOperation: "REVOKE", shares: [{ ...target, state: "REVOKING" }],
+      clientInUse: kind === "Group" }, { ...deps, remember });
+    expect(state.recipientGrants.map(g => g.resourceId)).toEqual(kind === "Group" ? [clientId] : []);
+    expect(state.grants).toHaveLength(1);
+  });
   it("assigns a new owner to both principals and reuses the shared assignment", async () => {
     const { job, state, deps } = fixture();
     state.clientGrants = [];
@@ -403,6 +451,15 @@ it.skipIf(!process.env.MCP_ENROLLMENT_TEST_DATABASE_URL)(
       expect(state.uris).toEqual([previous, callback]);
       expect(state.clientGrants[0].principalId).toBe(job.entraOid);
       await expect(registerCallback(id, owner.id, previous)).rejects.toMatchObject({ code: "CONFLICT" });
+      const { changeMcpAccess } = await import("../../features/mcp-servers/sharing");
+      const share = { operation: "SHARE", kind: "User", principalId: state.recipient, label: "recipient@cedarville.edu" } as const;
+      await expect(changeMcpAccess(id, randomUUID(), share)).rejects.toThrow();
+      await expect(changeMcpAccess(id, owner.id, { ...share, principalId: job.entraOid })).rejects.toThrow();
+      await execute(changeMcpAccess(id, owner.id, share));
+      expect(state.recipientGrants).toHaveLength(2);
+      await execute(registerCallback(id, owner.id, callback));
+      await execute(changeMcpAccess(id, owner.id, { operation: "REVOKE", principalId: state.recipient }));
+      expect(state.recipientGrants).toHaveLength(0);
       const remove = await store.claim(id, job.endpointUrl, job.tenantId);
       await execute(requestEnrollment(remove, "REMOVE"));
       await remove.release();
@@ -415,5 +472,5 @@ it.skipIf(!process.env.MCP_ENROLLMENT_TEST_DATABASE_URL)(
       await worker.$disconnect();
     }
   },
-  15000,
+  30000,
 );

@@ -82,3 +82,11 @@ Do not assume it can. Deleting a GitHub repository or Azure deployment may perma
 ## What should I include in a support request?
 
 Include the app name, support reference, approximate time, action selected, and exact on-screen message. Never include passwords, secret values, private keys, or environment-variable contents.
+
+## How do I share my MCP plugin with a coworker?
+
+1. Check which data and tools the server makes available, including any tools that can change data.
+2. As the server owner, open **My Apps**, choose the published MCP server and find **MCP server access** on **Overview**. Enter a Cedarville email or find an Entra security group. Grant access and wait for **Active**. Only direct members of a security group qualify.
+3. Share the plugin with the same people in ChatGPT. Ask each person to open the link, choose **Connect**, sign in with their own Cedarville account and try a read-only tool.
+
+Recipients can use the server without becoming collaborators. To revoke access, remove the person or group from both CU Launch and ChatGPT. Check for overlapping groups. A signed-in session may continue until its access token expires.

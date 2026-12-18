@@ -113,3 +113,13 @@ describe("bounded membership cache", () => {
     expect(await get(groupId)).toEqual([groupId]);
   });
 });
+
+it("only accepts a security-enabled group with the resolved object ID for MCP sharing", async () => {
+  const lookup = (id: string, securityEnabled: boolean) => createEntraGroupClient({
+    tokenProvider: async () => "fixture",
+    fetchImpl: async () => Response.json({ id, displayName: "Test", securityEnabled }),
+  }).getSecurityGroup(groupId);
+  await expect(lookup(groupId, false)).rejects.toThrow();
+  await expect(lookup(userId, true)).rejects.toThrow();
+  await expect(lookup(groupId, true)).resolves.toEqual({ id: groupId, displayName: "Test" });
+});

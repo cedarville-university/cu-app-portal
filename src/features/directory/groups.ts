@@ -87,6 +87,17 @@ export function createEntraGroupClient({
         return data.value.map(group);
       });
     },
+    async getSecurityGroup(id: string): Promise<DirectoryGroup> {
+      if (!validId.test(id)) throw unavailable();
+      return run(async (signal, token) => {
+        const url = new URL(`/v1.0/groups/${id.toLowerCase()}`, graphOrigin);
+        url.searchParams.set("$select", "id,displayName,securityEnabled");
+        const data = await request(url, signal, token);
+        const result = group(data);
+        if (result.id !== id.toLowerCase() || data.securityEnabled !== true) throw unavailable();
+        return result;
+      });
+    },
     async getGroup(id: string): Promise<DirectoryGroup> {
       if (!validId.test(id)) throw new Error("Choose a valid Entra group.");
       return run(async (signal, token) => {

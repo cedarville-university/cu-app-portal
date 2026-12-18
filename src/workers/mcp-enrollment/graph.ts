@@ -13,7 +13,17 @@ const defaultRole = "00000000-0000-0000-0000-000000000000";
 const publishers = new Set(["7bc4c952-3eb8-40b2-bbb6-651f0edb32b4", "2a4cafec-578d-40b3-9968-31372d9403bb"]);
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 
+type Recipient = {
+  principalId: string;
+  kind: "User" | "Group";
+  state: "GRANTING" | "ACTIVE" | "REVOKING";
+  resourceGrant: string | null;
+};
 export type Job = {
+  shares?: Recipient[];
+  targetId?: string | null;
+  clientGrant?: string | null;
+  clientInUse?: boolean;
   appRequestId: string;
   tenantId: string;
   endpointUrl: string;
@@ -22,7 +32,7 @@ export type Job = {
   servicePrincipalId: string;
   scopeId: string;
   entraOid: string;
-  enrollmentOperation: "ASSIGN" | "REGISTER" | "REMOVE";
+  enrollmentOperation: "ASSIGN" | "REGISTER" | "REMOVE" | "SHARE" | "REVOKE";
   enrollmentRequest: string;
   chatGptCallback: string | null;
   callbackManaged: boolean;
@@ -34,7 +44,7 @@ type Principal = {
   accountEnabled: boolean;
   servicePrincipalType: string;
 };
-type Assignment = { principalId: string; principalType: string; appRoleId: string };
+type Assignment = { id?: string; resourceId?: string; principalId: string; principalType: string; appRoleId: string };
 type Resource = {
   appId: string;
   notes: string;
@@ -55,6 +65,7 @@ export async function enroll(
     token: () => Promise<string>;
     current: () => Promise<void>;
     reserve: () => Promise<void>;
+    remember?: (side: "client" | "resource", id: string) => Promise<void>;
     fetchImpl?: typeof fetch;
   },
 ) {
@@ -78,7 +89,14 @@ export async function enroll(
       /^https:\/\/[a-z0-9-]+\.azurewebsites\.net\/api\/mcp$/.test(job.endpointUrl),
     "Binding",
   );
-  check(op === "ASSIGN" || ((op === "REGISTER" || op === "REMOVE") && validCallback(callback)), "Operation");
+  const shares = job.shares ?? [];
+  const sharing = op === "SHARE" || op === "REVOKE";
+  const target = shares.find(s => s.principalId === job.targetId);
+  check(shares.every(s => uuid.test(s.principalId) && s.principalId !== entraOid &&
+    (s.kind === "Group" || s.kind === "User")), "Invalid audience");
+  if (sharing) check(target && target.state === (op === "SHARE" ? "GRANTING" : "REVOKING") &&
+    deps.remember, "Missing access request");
+  check(sharing || op === "ASSIGN" || ((op === "REGISTER" || op === "REMOVE") && validCallback(callback)), "Operation");
   async function request<T>(path: string, method = "GET", body?: unknown, retries = 2): Promise<T> {
     const token = await deps.token();
     if (method !== "GET") await deps.current();
@@ -113,9 +131,23 @@ export async function enroll(
     return response.status === 204 ? (undefined as T) : response.json();
   }
   async function list<T>(path: string) {
-    const page = await request<Page<T>>(path);
-    check(!page["@odata.nextLink"] && Array.isArray(page.value), "Incomplete list");
-    return page.value;
+    const items: T[] = [];
+    let next = path;
+    const seen = new Set<string>();
+    while (next) {
+      check(!seen.has(next), "Repeated Graph page");
+      seen.add(next);
+      const page: Page<T> = await request<Page<T>>(next);
+      check(Array.isArray(page.value), "Incomplete list");
+      items.push(...page.value);
+      const link = page["@odata.nextLink"];
+      if (!link) break;
+      const url = new URL(link);
+      check(url.origin === "https://graph.microsoft.com" && url.pathname === "/v1.0/" + path.split("?")[0] &&
+        !url.username && !url.password && !url.hash && url.search, "Unexpected Graph page");
+      next = path.split("?")[0] + url.search;
+    }
+    return items;
   }
   const app = "applications/" + applicationObjectId;
   const principal = "servicePrincipals/" + servicePrincipalId;
@@ -142,9 +174,11 @@ export async function enroll(
       sp.appRoleAssignmentRequired,
     "Resource",
   );
-  if (op !== "REMOVE") {
+  const resourcePath = principal + "/appRoleAssignedTo";
+  const assignments = () => list<Assignment>(resourcePath);
+  async function member(id: string) {
     const user = await request<{ accountEnabled: boolean; userType: string; userPrincipalName: string }>(
-      "users/" + entraOid + "?$select=accountEnabled,userType,userPrincipalName",
+      "users/" + id + "?$select=accountEnabled,userType,userPrincipalName",
     );
     check(
       sp.accountEnabled &&
@@ -153,8 +187,11 @@ export async function enroll(
         /@cedarville\.edu$/i.test(user.userPrincipalName),
       "Member",
     );
-    const path = principal + "/appRoleAssignedTo";
-    const assignments = () => list<Assignment>(path);
+  }
+  if (op !== "REMOVE" && op !== "REVOKE") {
+    await member(entraOid);
+    if (target?.kind === "User") await member(target.principalId);
+    const path = resourcePath;
     let grants = await assignments();
     if (!grants.length && op === "ASSIGN") {
       await request(path, "POST", {
@@ -169,17 +206,41 @@ export async function enroll(
       }, deps.current, deadline);
     }
     check(
-      grants.length === 1 &&
-        grants[0].principalType === "User" &&
-        grants[0].principalId === entraOid &&
-        grants[0].appRoleId === defaultRole,
+      grants.filter(g => g.principalType === "User" && g.principalId === entraOid).length === 1 &&
+        grants.every(g => g.appRoleId === defaultRole && (g.principalId === entraOid && g.principalType === "User" ||
+          shares.some(s => s.resourceGrant && s.resourceGrant === g.id &&
+            s.principalId === g.principalId && s.kind === g.principalType))),
       "Owner assignment",
     );
   }
   // The private resource and the interactive OAuth client each enforce assignment.
-  // Only the shared client can accept membership through a group.
+  // Never adopt a manual resource grant or delete an assignment by principal alone.
+  const safeGrant = (id: unknown): id is string => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+  const clientPath = "servicePrincipals/" + clientPrincipalId;
+  async function grant(side: "resource" | "client") {
+    check(target && deps.remember, "Recipient");
+    const resourceId = side === "client" ? clientPrincipalId : servicePrincipalId;
+    const created = await request<Assignment>("servicePrincipals/" + resourceId + "/appRoleAssignedTo", "POST",
+      { resourceId, principalId: target.principalId, appRoleId: defaultRole });
+    check(safeGrant(created.id) && created.resourceId === resourceId && created.principalId === target.principalId &&
+      created.principalType === target.kind && created.appRoleId === defaultRole, "Assignment receipt");
+    await deps.remember(side, created.id);
+    return created.id;
+  }
+  async function revoke(path: string, id: string, resourceId: string) {
+    check(safeGrant(id) && target, "Grant binding");
+    const present = async () => {
+      const found = (await list<Assignment>(path)).find(g => g.id === id);
+      if (!found) return false;
+      check(found.principalId === target.principalId && found.principalType === target.kind &&
+        found.resourceId === resourceId && found.appRoleId === defaultRole, "Revocation binding");
+      return true;
+    };
+    if (!await present()) return;
+    await request(path + "/" + id, "DELETE");
+    check(await waitForGraphReadback(async () => !await present(), deps.current, deadline), "Revocation readback");
+  }
   async function ensureClientAccess() {
-    const clientPath = "servicePrincipals/" + clientPrincipalId;
     const client = await request<Principal & { appOwnerOrganizationId: string; appRoles: unknown[] }>(
       clientPath + "?$select=appId,appOwnerOrganizationId,servicePrincipalType,appRoleAssignmentRequired,accountEnabled,appRoles",
     );
@@ -191,9 +252,11 @@ export async function enroll(
         Array.isArray(client.appRoles) && client.appRoles.length === 0,
       "Shared client",
     );
+    const subject = target?.principalId ?? entraOid;
+    const kind = target?.kind ?? "User";
     const hasAccess = async () => {
       const page = await request<Page<Assignment & { resourceId: string }> & { "@odata.count": number }>(
-        "users/" + entraOid + "/appRoleAssignments?$filter=resourceId%20eq%20" + clientPrincipalId +
+        (kind === "Group" ? "groups/" : "users/") + subject + "/appRoleAssignments?$filter=resourceId%20eq%20" + clientPrincipalId +
           "&$count=true&$select=principalId,resourceId,appRoleId,principalType",
       );
       check(
@@ -203,20 +266,44 @@ export async function enroll(
       check(
         page.value.every((grant) =>
           grant.resourceId === clientPrincipalId && grant.appRoleId === defaultRole &&
-          ((grant.principalType === "User" && grant.principalId === entraOid) ||
-            (grant.principalType === "Group" && uuid.test(grant.principalId))),
+          ((grant.principalType === kind && grant.principalId === subject) ||
+            (kind === "User" && grant.principalType === "Group" && uuid.test(grant.principalId))),
         ),
         "Unexpected client assignment",
       );
       return page.value.length > 0;
     };
-    if (await hasAccess()) return;
+    if (await hasAccess()) {
+      if (target && job.clientGrant) await deps.remember!("client", job.clientGrant);
+      return;
+    }
+    if (target) {
+      await grant("client");
+      check(await waitForGraphReadback(hasAccess, deps.current, deadline), "Shared client readback");
+      return;
+    }
     await request(clientPath + "/appRoleAssignedTo", "POST", {
       principalId: entraOid,
       resourceId: clientPrincipalId,
       appRoleId: defaultRole,
     });
     check(await waitForGraphReadback(hasAccess, deps.current, deadline), "Client assignment readback");
+  }
+  if (op === "REVOKE" && target) {
+    if (target.resourceGrant) await revoke(resourcePath, target.resourceGrant, servicePrincipalId);
+    check(!(await assignments()).some(g => g.principalId === target.principalId), "Unmanaged grant");
+    if (job.clientGrant && job.clientInUse === false)
+      await revoke(clientPath + "/appRoleAssignedTo", job.clientGrant, clientPrincipalId);
+    return;
+  }
+  if (op === "SHARE" && target) {
+    await ensureClientAccess();
+    const prior = target.resourceGrant;
+    const id = prior && (await assignments()).some(g => g.id === prior) ? prior : await grant("resource");
+    check(await waitForGraphReadback(async () => (await assignments()).some(g =>
+      g.id === id && g.principalType === target.kind && g.principalId === target.principalId &&
+      g.appRoleId === defaultRole && g.resourceId === servicePrincipalId), deps.current, deadline), "Share readback");
+    return;
   }
   if (op === "ASSIGN") return ensureClientAccess();
   check(validCallback(callback), "Callback");

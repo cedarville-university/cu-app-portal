@@ -48,6 +48,8 @@ import { EnvVarsPanel } from "@/features/env-vars/env-vars-panel";
 import { AppReadinessChecklist } from "@/features/app-details/app-readiness-checklist";
 import { AppDetailsSectionLayout } from "@/features/app-details/section-layout";
 import { appDetailsSectionHref, canOpenAppDetailsSection, getAppDetailsSection } from "@/features/app-details/sections";
+import { McpAccess } from "@/features/app-details/mcp-access";
+import { selfServiceEnabled } from "@/features/mcp-servers/enrollment-policy";
 import { McpConnectionCard } from "@/features/app-details/mcp-connection-card";
 import { buildMcpConnectionSummary } from "@/features/mcp-servers/connection-summary";
 import { SecurityReviewPanel } from "@/features/security-review/panel";
@@ -1596,6 +1598,11 @@ export default async function DownloadPage({
           checkedAt: true,
           probeStatus: true,
           callbackRegisteredAt:true,
+          shares: {
+            where: { state: { not: "REVOKED" } },
+            select: { principalId: true, state: true, label: true, kind: true },
+            orderBy: { label: "asc" },
+          },
           probeAttemptId: true,
           probeCommitSha: true,
           probeCheckedAt: true,
@@ -1634,6 +1641,13 @@ export default async function DownloadPage({
               } : undefined}
               connection={buildMcpConnectionSummary(mcp.mcpConfiguration, { published: app.publishStatus === "SUCCEEDED" })}
             />
+          ) : null}
+          {app.userId === userId && selfServiceEnabled() && mcp?.mcpConfiguration &&
+            app.publishStatus !== "DELETED" && (mcp.mcpConfiguration.shares?.length ||
+            (app.publishStatus === "SUCCEEDED" && mcp.mcpConfiguration.probeStatus === "PASSED")) ? (
+            <McpAccess appId={app.id} shares={mcp.mcpConfiguration.shares ?? []}
+              canGrant={app.publishStatus === "SUCCEEDED" && mcp.mcpConfiguration.setupStatus === "READY" &&
+                mcp.mcpConfiguration.probeStatus === "PASSED" && effectivePublishingSetupStatus === "READY"} />
           ) : null}
           {canDeleteAppRequest ? <RenameAppPanel appRequestId={app.id} appName={app.appName} /> : null}
           {app.publishStatus === "DELETED" ? <p>Deployment removed. Any existing share link is reserved and inactive.</p> : appRequest.template.slug !== "mcp-server" ? (

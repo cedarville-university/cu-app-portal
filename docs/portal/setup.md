@@ -1,6 +1,6 @@
 # CU Launch Setup
 
-For owner-only MCP enrollment, follow [the isolated worker setup](mcp-enrollment.md). Leave `AZURE_PUBLISH_MCP_SELF_SERVICE` unset until the worker, its restricted database login, and client permissions are verified.
+For MCP enrollment and owner-managed sharing, follow [the isolated worker setup](mcp-enrollment.md). Leave `AZURE_PUBLISH_MCP_SELF_SERVICE` unset until the worker, its restricted database login, and client permissions are verified.
 
 ## Managed app Access directory lookup
 

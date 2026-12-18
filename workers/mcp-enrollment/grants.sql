@@ -5,3 +5,5 @@ GRANT SELECT ON "PendingMcpEnrollment" TO cu_mcp_enrollment;
 GRANT SELECT ("appRequestId","enrollmentRequest","leaseToken","callbackManaged"),
       UPDATE ("callbackManaged","callbackRegisteredAt","chatGptCallback","enrollmentResult")
 ON "AppMcpConfiguration" TO cu_mcp_enrollment;
+GRANT SELECT ("appRequestId",request), UPDATE ("resourceGrant","clientGrant",state)
+ON "McpShare" TO cu_mcp_enrollment;

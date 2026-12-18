@@ -8,8 +8,8 @@ import type { McpIdentityLease } from "./types";
 
 export async function requestEnrollment(
   lease: McpIdentityLease,
-  operation: "ASSIGN" | "REGISTER" | "REMOVE",
-  actor?: { userId: string; callback: string },
+  operation: "ASSIGN" | "REGISTER" | "REMOVE" | "SHARE" | "REVOKE",
+  actor?: { userId: string; callback?: string },
 ) {
   approvedClient();
   const { appRequestId, tenantId, leaseToken } = lease.record;
@@ -20,6 +20,7 @@ export async function requestEnrollment(
   });
   if (
     !app ||
+    ((operation === "SHARE" || operation === "REVOKE") && actor?.userId !== app.userId) ||
     (operation === "REGISTER" && (!actor || actor.userId !== app.userId || !validCallback(actor.callback)))
   )
     throw new PortalApiError("NOT_FOUND", "Server not found.");
@@ -30,14 +31,14 @@ export async function requestEnrollment(
       leaseToken,
       leaseExpiresAt: { gt: new Date() },
       appRequest: { userId: app.userId, ...(actor ? maintenanceAvailableWhere() : {}) },
-      ...(actor ? { OR: [{ chatGptCallback: null }, { chatGptCallback: actor.callback }] } : {}),
+      ...(operation === "REGISTER" && actor ? { OR: [{ chatGptCallback: null }, { chatGptCallback: actor.callback }] } : {}),
     },
     data: {
       enrollmentRequest: leaseToken,
       enrollmentOwner: app.userId,
       enrollmentOperation: operation,
       enrollmentResult: null,
-      ...(actor ? { chatGptCallback: actor.callback } : {}),
+      ...(operation === "REGISTER" && actor ? { chatGptCallback: actor.callback } : {}),
     },
   });
   if (!claimed.count)

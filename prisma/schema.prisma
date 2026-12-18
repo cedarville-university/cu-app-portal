@@ -237,7 +237,23 @@ model NightlyRepositoryScan {
   lastError     String?
 }
 
+model McpShare {
+  appRequestId String
+  principalId String
+  kind String
+  label String
+  state String
+  request String @unique
+  resourceGrant String?
+  clientGrant String?
+  configuration AppMcpConfiguration @relation(fields: [appRequestId], references: [appRequestId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([appRequestId, principalId])
+  @@index([principalId])
+}
+
 model AppMcpConfiguration {
+  shares McpShare[]
   appRequestId String @id
   profileVersion String @default("1.0")
   endpointUrl String

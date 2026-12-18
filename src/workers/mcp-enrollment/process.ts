@@ -23,6 +23,12 @@ export async function tick(db: PrismaClient, token: () => Promise<string>, fetch
         if (
           !now ||
           now.entraOid !== job.entraOid ||
+          now.targetId !== job.targetId ||
+          now.applicationClientId !== job.applicationClientId ||
+          now.applicationObjectId !== job.applicationObjectId ||
+          now.scopeId !== job.scopeId || now.endpointUrl !== job.endpointUrl ||
+          now.tenantId !== job.tenantId ||
+          now.enrollmentOperation !== job.enrollmentOperation ||
           now.chatGptCallback !== job.chatGptCallback ||
           now.servicePrincipalId !== job.servicePrincipalId
         )
@@ -34,6 +40,15 @@ export async function tick(db: PrismaClient, token: () => Promise<string>, fetch
           current,
           token,
           fetchImpl,
+          // Persist provider IDs independently so retries never take ownership of manual grants.
+          remember: async (side, grant) => {
+            const n = side === "client"
+              ? await db.$executeRaw`UPDATE "McpShare" SET "clientGrant"=${grant}
+                  WHERE "appRequestId"=${id} AND request=${nonce}`
+              : await db.$executeRaw`UPDATE "McpShare" SET "resourceGrant"=${grant}
+                  WHERE "appRequestId"=${id} AND request=${nonce}`;
+            if (n !== 1) throw new Error("Lost access request");
+          },
           reserve: async () => {
             await current();
             const n =
@@ -47,6 +62,12 @@ export async function tick(db: PrismaClient, token: () => Promise<string>, fetch
         console.warn("Enrollment could not be verified", { appId: id, operation: job.enrollmentOperation });
       }
       const result = verified ? "VERIFIED" : "FAILED";
+      if (verified && (job.enrollmentOperation === "SHARE" || job.enrollmentOperation === "REVOKE")) {
+        const state = job.enrollmentOperation === "SHARE" ? "ACTIVE" : "REVOKED";
+        const n = await tx.$executeRaw`UPDATE "McpShare" SET state=${state}
+          WHERE "appRequestId"=${id} AND request=${nonce}`;
+        if (n !== 1) throw new Error("Lost access request");
+      }
       if (verified && job.enrollmentOperation === "REGISTER") {
         await tx.$executeRaw`UPDATE "AppMcpConfiguration" SET "callbackRegisteredAt"=CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
         WHERE "appRequestId"=${id} AND "leaseToken"=${nonce}`;
