@@ -93,6 +93,12 @@ My Apps includes owned and collaborator apps. The Cedarville Apps directory list
 
 Creation, adoption, publishing, repair, health recovery, environment updates, security reviews and owner callback registration use shared services. Keep role checks and durable operation identities consistent across the website, MCP tools and workers. See [plugin operations](docs/portal/codex-workspace-plugin.md) for the catalog and intentional differences.
 
+## Web UI and Plugin Parity
+
+When adding, changing, or removing user-facing functionality in the web UI or the Codex workspace plugin, make the corresponding change on both surfaces in the same work unless the user instructs otherwise. Preserve documented differences unless the task calls for changing them.
+
+Use shared services to keep permissions, validation, and outcomes consistent while letting each surface use its own interaction patterns. Verify affected workflows through both entry points and update the [plugin operations guide](docs/portal/codex-workspace-plugin.md) when the supported capabilities or intentional differences change.
+
 ## Working Style Expectations
 
 - Preserve existing user changes; do not revert unrelated work.

@@ -3,6 +3,12 @@ import path from "node:path";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse as parseYaml } from "yaml";
+import {
+  AZURE_DEPLOY_WORKFLOW_PATH,
+  enablePushTriggerForAzureWorkflow,
+  supportsDispatchCorrelation,
+} from "@/features/publishing/workflow-triggers";
 
 vi.mock("@/features/templates/catalog", async (importOriginal) => {
   const actual =
@@ -394,6 +400,46 @@ describe("buildSourceSnapshot", () => {
       files[".github/workflows/deploy-azure-app-service.yml"],
     ).not.toContain("pip install");
   });
+
+  it.each(["web-app", "mcp-server", "python-fastapi"])(
+    "generates valid %s deployment YAML before and after enabling push",
+    async (templateSlug) => {
+      const buildSourceSnapshot = await loadBuildSourceSnapshot();
+      const files = await buildSourceSnapshot({
+        templateSlug,
+        appName: "Workflow test",
+        description: "Verify generated Azure workflow",
+        hostingTarget: "Azure App Service",
+        databaseProvider: "none",
+        entraLogin: templateSlug === "mcp-server",
+      });
+      const source = files[AZURE_DEPLOY_WORKFLOW_PATH];
+      // Parse the rendered file so duplicate keys and broken step indentation fail.
+      const workflow = parseYaml(source, { uniqueKeys: true });
+      expect(workflow["run-name"]).toBe(
+        "CU Launch ${{ inputs.cu_launch_attempt_id || github.sha }}",
+      );
+      expect(supportsDispatchCorrelation(source)).toBe(true);
+      const deploy = workflow.jobs.deploy.steps.at(-1);
+      expect(deploy).toMatchObject({
+        name: expect.stringMatching(/^Deploy/),
+        uses: "azure/webapps-deploy@v3",
+        with: {
+          "app-name": "${{ env.AZURE_WEBAPP_NAME }}",
+          package: templateSlug === "python-fastapi" ? "." : "${{ env.DEPLOY_PACKAGE_PATH }}",
+        },
+      });
+      expect(deploy.env?.AZURE_WEBAPP_NAME ?? workflow.env?.AZURE_WEBAPP_NAME)
+        .toBe("${{ secrets.AZURE_WEBAPP_NAME }}");
+      expect(deploy).not.toHaveProperty("run-name");
+
+      const enabled = enablePushTriggerForAzureWorkflow(source, "main").content;
+      const updated = parseYaml(enabled);
+      expect(updated.on.push.branches).toEqual(["main"]);
+      expect(supportsDispatchCorrelation(enabled)).toBe(true);
+      expect(updated.jobs.deploy.steps).toEqual(workflow.jobs.deploy.steps);
+    },
+  );
 
   it("generates deployment workflows that retry the Azure OIDC readiness probe", async () => {
     const buildSourceSnapshot = await loadBuildSourceSnapshot();
