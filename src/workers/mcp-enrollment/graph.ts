@@ -7,6 +7,8 @@ import {
 } from "../../features/mcp-servers/enrollment-policy";
 
 const clientObject = "cf99cad3-b75a-48d2-8aa0-4888dca5502f";
+// Enterprise application for CU Launch MCP Plugins, distinct from its registration.
+const clientPrincipalId = "62a223e2-0a3a-4840-b31c-a01e22a0cf30";
 const defaultRole = "00000000-0000-0000-0000-000000000000";
 const publishers = new Set(["7bc4c952-3eb8-40b2-bbb6-651f0edb32b4", "2a4cafec-578d-40b3-9968-31372d9403bb"]);
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
@@ -84,7 +86,11 @@ export async function enroll(
     check(remaining > 0, "Enrollment deadline");
     const response = await (deps.fetchImpl ?? fetch)("https://graph.microsoft.com/v1.0/" + path, {
       method,
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        ...(path.includes("$count=true") ? { ConsistencyLevel: "eventual" } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
       redirect: "error",
       signal: AbortSignal.timeout(Math.min(6000, remaining)),
@@ -170,7 +176,49 @@ export async function enroll(
       "Owner assignment",
     );
   }
-  if (op === "ASSIGN") return;
+  // The private resource and the interactive OAuth client each enforce assignment.
+  // Only the shared client can accept membership through a group.
+  async function ensureClientAccess() {
+    const clientPath = "servicePrincipals/" + clientPrincipalId;
+    const client = await request<Principal & { appOwnerOrganizationId: string; appRoles: unknown[] }>(
+      clientPath + "?$select=appId,appOwnerOrganizationId,servicePrincipalType,appRoleAssignmentRequired,accountEnabled,appRoles",
+    );
+    check(
+      client.appId === CHATGPT_CLIENT_ID &&
+        client.appOwnerOrganizationId === CEDARVILLE_TENANT &&
+        client.servicePrincipalType === "Application" &&
+        client.accountEnabled && client.appRoleAssignmentRequired &&
+        Array.isArray(client.appRoles) && client.appRoles.length === 0,
+      "Shared client",
+    );
+    const hasAccess = async () => {
+      const page = await request<Page<Assignment & { resourceId: string }> & { "@odata.count": number }>(
+        "users/" + entraOid + "/appRoleAssignments?$filter=resourceId%20eq%20" + clientPrincipalId +
+          "&$count=true&$select=principalId,resourceId,appRoleId,principalType",
+      );
+      check(
+        Array.isArray(page.value) && !page["@odata.nextLink"] && page["@odata.count"] === page.value.length,
+        "Incomplete client assignments",
+      );
+      check(
+        page.value.every((grant) =>
+          grant.resourceId === clientPrincipalId && grant.appRoleId === defaultRole &&
+          ((grant.principalType === "User" && grant.principalId === entraOid) ||
+            (grant.principalType === "Group" && uuid.test(grant.principalId))),
+        ),
+        "Unexpected client assignment",
+      );
+      return page.value.length > 0;
+    };
+    if (await hasAccess()) return;
+    await request(clientPath + "/appRoleAssignedTo", "POST", {
+      principalId: entraOid,
+      resourceId: clientPrincipalId,
+      appRoleId: defaultRole,
+    });
+    check(await waitForGraphReadback(hasAccess, deps.current, deadline), "Client assignment readback");
+  }
+  if (op === "ASSIGN") return ensureClientAccess();
   check(validCallback(callback), "Callback");
   const path = "applications/" + clientObject;
   async function redirects() {
@@ -183,7 +231,13 @@ export async function enroll(
     );
     return client.publicClient.redirectUris;
   }
-  const existing = await redirects();
+  let existing = await redirects();
+  if (op === "REGISTER") {
+    check(job.callbackManaged || !existing.includes(callback), "Unmanaged callback");
+    await ensureClientAccess();
+    // Graph replaces the full redirect list. Refresh after waiting for assignment replication.
+    existing = await redirects();
+  }
   if (!job.callbackManaged) {
     // Never adopt or remove a pre-existing redirect owned outside CU Launch.
     check(op === "REGISTER" && !existing.includes(callback), "Unmanaged callback");

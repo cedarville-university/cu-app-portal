@@ -2,7 +2,7 @@
 
 See [lifecycle rollout and regression coverage](docs/portal/lifecycle-rollout.md) for deployment order, app and repository ownership checks, verification and recovery.
 
-[Self-service ChatGPT connections](docs/portal/mcp-enrollment.md) let MCP server owners register a callback from their app overview or Codex after the isolated enrollment worker is enabled.
+[Self-service ChatGPT connections](docs/portal/mcp-enrollment.md) let MCP server owners register a callback from their app overview or Codex after the isolated enrollment worker is enabled. The worker verifies owner access to both the private server and the shared sign-in client. Owners can repair an existing connection from the app overview.
 
 Generated and imported app skills include the verified Azure WebJobs setup, UTC and user-defined scheduling patterns, scheduled-run verification, and Linux pause/resume guidance. The recipe extends an app's own deployment workflow using its existing app-scoped identity. See [WebJob skill guidance](docs/portal/template-authoring.md#webjob-guidance-in-app-skills).
 

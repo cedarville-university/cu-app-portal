@@ -29,8 +29,11 @@ describe("MCP connection guidance", () => {
           )}
         />,
       );
-      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.getByRole("button", { name: "Repair sign-in access" })).toBeTruthy();
+      expect(screen.queryByRole("textbox")).toBeNull();
       expect(screen.getByText(/Callback registered/)).toBeTruthy();
+      rerender(<McpConnectionCard connection={connection} adminView={{ callbackRegisteredAt: new Date() }} />);
+      expect(screen.queryByRole("button")).toBeNull();
     } finally {
       vi.unstubAllEnvs();
     }

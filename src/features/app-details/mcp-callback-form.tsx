@@ -3,8 +3,18 @@
 import React, { useActionState } from "react";
 import { registerMcpCallbackAction } from "./mcp-callback-action";
 
-export function McpCallbackForm({ appId }: { appId: string }) {
+export function McpCallbackForm({ appId, repair = false }: { appId: string; repair?: boolean }) {
   const [message, action, pending] = useActionState(registerMcpCallbackAction.bind(null, appId), "");
+  if (repair) return (
+    <form action={action}>
+      <input type="hidden" name="intent" value="repair" />
+      <p>If Microsoft says you need an assignment (AADSTS50105), repair access here and retry sign-in.</p>
+      <button type="submit" className="button" disabled={pending}>
+        {pending ? "Checking access…" : "Repair sign-in access"}
+      </button>
+      <p role="status">{message}</p>
+    </form>
+  );
   return (
     <form action={action}>
       <label className="field">

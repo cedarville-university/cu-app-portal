@@ -13,6 +13,9 @@ import { tick } from "./process";
 const callback = "https://chatgpt.com/connector/oauth/abc123_XYZ-0";
 const previous = "https://chatgpt.com/connector/oauth/another_conn";
 const defaultRole = "00000000-0000-0000-0000-000000000000";
+const clientId = "62a223e2-0a3a-4840-b31c-a01e22a0cf30";
+const clientPath = "servicePrincipals/" + clientId;
+const clientPost = clientPath + "/appRoleAssignedTo";
 function fixture() {
   const job: Job = {
     appRequestId: randomUUID(),
@@ -30,6 +33,8 @@ function fixture() {
   };
   const state = {
     uris: [previous],
+    clientGrants: [{ principalId: randomUUID(), principalType: "Group", appRoleId: defaultRole, resourceId: clientId }],
+    clientAppId: CHATGPT_CLIENT_ID as string,
     roleRequired: true,
     member: "Member",
     owner: "7bc4c952-3eb8-40b2-bbb6-651f0edb32b4",
@@ -40,6 +45,23 @@ function fixture() {
     const path = String(url).replace("https://graph.microsoft.com/v1.0/", "").split("?")[0];
     const send = Response.json.bind(Response);
     if (init?.method !== "GET") state.writes.push(path);
+    if (path === clientPath) return send({
+      appId: state.clientAppId, appOwnerOrganizationId: CEDARVILLE_TENANT, appRoles: [],
+      accountEnabled: true, appRoleAssignmentRequired: true, servicePrincipalType: "Application",
+    });
+    if (path === "users/" + job.entraOid + "/appRoleAssignments") {
+      expect(new URL(String(url)).searchParams.get("$filter")).toBe("resourceId eq " + clientId);
+      expect(new Headers(init?.headers).get("ConsistencyLevel")).toBe("eventual");
+      return send({ value: state.clientGrants, "@odata.count": state.clientGrants.length });
+    }
+    if (path === clientPost) {
+      expect(init?.method).toBe("POST");
+      const body = JSON.parse(String(init?.body));
+      expect(body).toEqual({ principalId: job.entraOid, resourceId: clientId, appRoleId: defaultRole });
+      const grant = { ...body, principalType: "User" };
+      state.clientGrants.push(grant);
+      return send(grant);
+    }
     if (path === "applications/" + job.applicationObjectId)
       return send({
         appId: job.applicationClientId,
@@ -103,6 +125,69 @@ function fixture() {
 
 afterEach(() => vi.unstubAllEnvs());
 describe("private MCP enrollment", () => {
+  it("assigns a new owner to both principals and reuses the shared assignment", async () => {
+    const { job, state, deps } = fixture();
+    state.clientGrants = [];
+    await enroll(job, deps);
+    await enroll(job, deps);
+    expect(state.writes).toEqual(["servicePrincipals/" + job.servicePrincipalId + "/appRoleAssignedTo", clientPost]);
+  });
+
+  it("repairs existing callbacks and waits for client access without rewriting redirects", async () => {
+    const { job, state, deps } = fixture();
+    await enroll(job, deps);
+    job.enrollmentOperation = "REGISTER";
+    job.chatGptCallback = callback;
+    job.callbackManaged = true;
+    state.uris.push(callback);
+    state.clientGrants = [];
+    const original = deps.fetchImpl;
+    let delayed = false;
+    deps.fetchImpl = async (url, init) => {
+      if (!delayed && state.clientGrants.length && String(url).includes("/appRoleAssignments?")) {
+        delayed = true;
+        return Response.json({ value: [], "@odata.count": 0 });
+      }
+      return original(url, init);
+    };
+    await enroll(job, deps);
+    expect(delayed).toBe(true);
+    expect(state.writes.slice(1)).toEqual([clientPost]);
+    state.clientGrants = [];
+    job.enrollmentOperation = "REMOVE";
+    await enroll(job, deps);
+    expect(state.clientGrants).toEqual([]);
+  });
+
+  it.each(["wrong client", "wrong owner", "incomplete", "expired", "timeout"])(
+    "does not register a callback with unverified client access (%s)", async kind => {
+      const { job, state, deps } = fixture();
+      job.enrollmentOperation = "REGISTER";
+      job.chatGptCallback = callback;
+      state.grants.push({ principalId: job.entraOid, principalType: "User", appRoleId: defaultRole });
+      state.clientGrants = [];
+      if (kind === "wrong client") state.clientAppId = randomUUID();
+      if (kind === "wrong owner") state.clientGrants.push({
+        resourceId: clientId, principalId: randomUUID(), principalType: "User", appRoleId: defaultRole,
+      });
+      if (kind === "expired") deps.current.mockRejectedValueOnce(Error("Expired"));
+      const original = deps.fetchImpl;
+      deps.fetchImpl = async (url, init) => {
+        if (String(url).includes("/appRoleAssignments?") && (kind === "incomplete" || kind === "timeout"))
+          return Response.json({ value: [], "@odata.count": kind === "incomplete" ? 1 : 0 });
+        return original(url, init);
+      };
+      vi.useFakeTimers();
+      try {
+        const result = expect(enroll(job, deps)).rejects.toThrow();
+        await vi.runAllTimersAsync();
+        await result;
+        expect(state.writes).toEqual(kind === "timeout" ? [clientPost] : []);
+        expect(deps.reserve).not.toHaveBeenCalled();
+      } finally { vi.useRealTimers(); }
+    },
+  );
+
   it.each(["ASSIGN", "REGISTER", "REMOVE"] as const)("waits for delayed %s visibility with one write", async operation => {
     const { job, state, deps } = fixture();
     job.enrollmentOperation = operation;
@@ -294,7 +379,11 @@ it.skipIf(!process.env.MCP_ENROLLMENT_TEST_DATABASE_URL)(
           clearInterval(t);
         }
       };
+      state.clientGrants = [];
       await execute(requestEnrollment(lease, "ASSIGN"));
+      expect(state.clientGrants).toEqual([
+        { principalId: job.entraOid, principalType: "User", resourceId: clientId, appRoleId: defaultRole },
+      ]);
       await lease.release();
       await expect(registerCallback(id, owner.id, callback)).rejects.toMatchObject({
         code: "ACTION_REQUIRED",
@@ -306,6 +395,13 @@ it.skipIf(!process.env.MCP_ENROLLMENT_TEST_DATABASE_URL)(
       await expect(registerCallback(id, randomUUID(), callback)).rejects.toMatchObject({ code: "NOT_FOUND" });
       await execute(registerCallback(id, owner.id, callback));
       expect(state.uris).toEqual([previous, callback]);
+      // Simulate a callback registered before the shared-client check was introduced.
+      state.clientGrants = [];
+      state.writes = [];
+      await execute(registerCallback(id, owner.id, callback));
+      expect(state.writes).toEqual([clientPost]);
+      expect(state.uris).toEqual([previous, callback]);
+      expect(state.clientGrants[0].principalId).toBe(job.entraOid);
       await expect(registerCallback(id, owner.id, previous)).rejects.toMatchObject({ code: "CONFLICT" });
       const remove = await store.claim(id, job.endpointUrl, job.tenantId);
       await execute(requestEnrollment(remove, "REMOVE"));

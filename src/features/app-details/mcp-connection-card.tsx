@@ -73,7 +73,10 @@ export function McpConnectionCard({
             </li>
             <li>
               {connection.chatGpt.callbackRegisteredAt ? (
-                "Callback registered. Return to ChatGPT and select Connect."
+                <>
+                  Callback registered. Return to ChatGPT and select Connect.
+                  <McpCallbackForm key="repair" appId={ownerAppId} repair />
+                </>
               ) : (
                 <>
                   Copy the callback URL ChatGPT generates, then register it here.

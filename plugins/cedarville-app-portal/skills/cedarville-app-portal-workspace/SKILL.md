@@ -206,6 +206,8 @@ batch with a different key. Respect quiet not-found and permission denials.
 
 ## MCP Servers and Plugin Creator
 
+If sign-in returns AADSTS50105 for CU Launch MCP Plugins after callback registration, keep the existing plugin. Direct the owner to Overview → Connect your plugin → Repair sign-in access, then retry Connect. An authorized new `register_mcp_callback` operation with the same callback also rechecks access. Preserve the original operation key for uncertain outcomes.
+
 For an owner connecting a published server, read `get_app` and use `mcp.chatGpt` for the exact predefined public client and scopes. Follow the cloud connection steps below. When the owner asks to connect, use `register_mcp_callback` with the exact callback from their ChatGPT connection settings, or direct them to Connect your plugin in CU Launch. Admin visibility is read-only for another owner’s callback. If self-service is disabled, explain the blocker and direct the owner to CU Launch support. Never collect sign-in codes or tokens. Verify the registered App and harmless tool before claiming success.
 
 Use CU Launch when a user wants an Azure-hosted MCP backend for their own plugin. Read `references/mcp-server-plugin-creator.md` for the workflow. CU Launch hosts and publishes the server; Plugin Creator packages and installs the user's plugin connected to that server.
