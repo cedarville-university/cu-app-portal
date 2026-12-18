@@ -63,6 +63,7 @@ describe("portal API rate-limit policies", () => {
       prepare_imported_app: { limit: 6, windowSeconds: 3600 },
       verify_imported_app: { limit: 10, windowSeconds: 3600 },
       review_imported_app_login: { limit: 10, windowSeconds: 3600 },
+      change_mcp_access: { limit: 20, windowSeconds: 600 },
       register_mcp_callback: { limit: 6, windowSeconds: 600 },
       set_app_security_finding_reviewed: { limit: 60, windowSeconds: 600 },
       read: { limit: 120, windowSeconds: 600 },

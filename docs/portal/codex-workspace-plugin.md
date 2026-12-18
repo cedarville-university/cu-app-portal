@@ -1,5 +1,9 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## December 18 MCP sharing
+
+Server `1.11.0`, catalog `2026-12-18.sharing`, and plugin `1.0.18+codex.20261218` add four owner-only tools. Use `list_mcp_access` for managed grants and `search_mcp_groups` for group candidates. After publication, `grant_mcp_access` accepts a Cedarville email or one security group ID. Use `revoke_mcp_access` with a listed principal ID. Both changes use the enrollment worker and require a UUID idempotency key. Refresh the CU Launch tool list after deployment and verify 34 tools. Share the recipient plugin separately. Existing server-specific data restrictions still apply.
+
 ## December 16 lifecycle update
 
 The existing listed workspace plugin was updated to `1.0.17+codex.20261216`, release `splugrel_6b22f0f9ddf88191a4cdb267e3422d98`. Readback matched all three skill entry points, the callback reference, both expected manifests and the existing App binding. A refreshed host still needs a connection check. The separate portal candidate is server `1.10.0`, catalog `2026-12-16.lifecycle`, with 30 tools.

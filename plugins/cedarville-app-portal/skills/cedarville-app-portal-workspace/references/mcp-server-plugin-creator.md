@@ -47,3 +47,11 @@ If the archive tool returns a definite upload failure, a supported signed-in bro
 ## Safe partial outcomes
 
 Keep repository readiness, deployment, host OAuth/MCP verification, plugin account save, and post-install tool execution separate. On an authentication or permission denial, use the normal secure connection/admin path. On a quiet not-found response, preserve the existing stop rule. Missing capability or blocked auth does not authorize anonymous access, direct Azure recovery, automatic repair/retry, a new identity provider, Sites hosting, or an alternate plugin copy.
+
+## Sharing and refresh
+
+When an owner asks to share an MCP server, identify the exact app and use `list_mcp_access` to check assignments. For a new server, keep it owner-only through publication and apply the requested grants after it is ready. Explain that recipients can use permitted tools, including writes. Confirm the intended person or group and server before changes. Use `search_mcp_groups` for a group name prefix and resolve ambiguity with the owner. Only direct security group members qualify. Call `grant_mcp_access` with one Cedarville email or one confirmed groupId per operation. Use `revoke_mcp_access` with the exact principalId from the current list to remove a grant. Use separate UUIDs and check current state after each change. Treat pending changes as unfinished. Other assignments and unexpired tokens can preserve access.
+
+CU Launch grants server access only. For ChatGPT visibility use the existing plugin's Share menu and View access for the same approved audience. Never expand visibility without authorization. Recipients connect with their own Cedarville accounts. App-specific data permissions still apply.
+
+If sharing tools are missing, use CU Launch → My Apps → Overview → MCP server access. For older servers check that every tool advertises the full discovery scope ending in `/api/mcp/mcp.access`. After a scope change the connected owner or an authorized connected admin should open the plugin’s Tools settings, refresh, review the changes and apply them before sharing. Keep the existing callback and plugin. Verify with a recipient using `get_server_info` before accessing any data. A successful owner connection alone does not verify recipient sign-in.
