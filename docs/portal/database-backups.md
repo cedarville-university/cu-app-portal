@@ -43,3 +43,11 @@ Recreate test-only grants. Verify Badgeboard review history, checklist findings,
 ## Repeatable synthetic test
 
 Use a disposable, socket-only PostgreSQL 16 cluster with a private directory matching `/private/tmp/launch-db.XXXXXXXX`, bootstrap user `backup_test`, and a migrated database named `backup_drill`. Put the PostgreSQL 16 binaries and age 1.4 on PATH. Set `BACKUP_TEST_SOCKET` to that directory and `DATABASE_URL` to `postgresql://backup_test@localhost/backup_drill?host=` followed by that directory. Set `BADGEBOARD_MIGRATIONS` to a reviewed checkout's `db/migrations` directory to exercise the real schema. Otherwise the test uses a reduced fixture. Run `npm test -- src/features/database-backups`. The test creates synthetic roles and databases, substitutes in-memory blob storage, and checks a downloaded file using real age and PostgreSQL tools. Destroy that temporary cluster after the test.
+
+## Synthetic drill record · December 22, 2026
+
+The isolated test used the 14 migration files from Badgeboard revision `694eca6d0804db2ddc18c36655e14295ce5a8288`, skipping the initial course seed. It exercised both daily and manual requests on synthetic records. All four Codex handlers used the same owner and schedule as the portal. A test login opened the returned portal route. The encrypted bytes matched the recorded SHA-256. Decryption and restoration into a new PostgreSQL 16 database as its non-admin owner took 48 ms on this small fixture. The joined history, checklist, decision, revision, reviewer task and event assertion passed. Use `--disableConsoleIntercept` with Vitest to capture timing. Production recovery time remains unknown.
+
+A separate temporary Azure job exercised a synthetic encrypted dump with managed identity, private blob upload and download, byte comparison, restore, row validation, blob cleanup and queue delivery. The job was removed. [Worker preflight results](https://github.com/cedarville-university/cu-app-portal/actions/runs/51190207590) cover the backup, publishing and import images.
+
+Neither drill used production records. Before ticket acceptance, record the live source binding check, approved recipient and destination, archive ID and digest, actual download and recovery results, and CTL sign-off. Leave Badgeboard scheduling off until CTL agrees to the schedule and retention.

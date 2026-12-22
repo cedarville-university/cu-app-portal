@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -73,7 +74,8 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
         encoding: "utf8",
       }).trim();
       sql("postgres", "CREATE DATABASE " + database);
-      sql("postgres", "CREATE DATABASE " + target);
+      sql("postgres", "CREATE ROLE " + target + " LOGIN");
+      sql("postgres", "CREATE DATABASE " + target + " OWNER " + target);
       sql("postgres", "CREATE ROLE " + login + " LOGIN");
       const migrations = process.env.BADGEBOARD_MIGRATIONS;
       sql(database, "CREATE SCHEMA badgeboard");
@@ -221,7 +223,31 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
           claimPortalRateLimit: vi.fn(),
         } as unknown as PortalMcpToolContext,
       );
-      const { downloadUrl } = (
+      const replay = await tools.get("request_app_database_backup")(request);
+      expect(replay.structuredContent).toMatchObject({
+        backupId,
+        replayed: true,
+      });
+      const pause = await tools.get("set_app_database_backup_schedule")({
+        appId,
+        idempotencyKey: crypto.randomUUID(),
+        enabled: false,
+        utcTime: "03:00",
+      });
+      expect(pause.structuredContent.schedule.enabled).toBe(false);
+      expect(
+        (await listDatabaseBackups(actor.id, { appId })).schedule?.enabled,
+      ).toBe(false);
+      await setDatabaseBackupSchedule(actor.id, {
+        appId,
+        idempotencyKey: crypto.randomUUID(),
+        enabled: true,
+        utcTime: "03:00",
+      });
+      const listed = await tools.get("list_app_database_backups")({ appId });
+      expect(listed.structuredContent.schedule.enabled).toBe(true);
+      expect(listed.structuredContent.backups[0].id).toBe(backupId);
+      const { downloadUrl, digest } = (
         await tools.get("get_app_database_backup_download")({ appId, backupId })
       ).structuredContent;
       expect(downloadUrl).toBe(
@@ -238,6 +264,9 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
       expect(response.status).toBe(200);
       const bytes = Buffer.from(await response.arrayBuffer());
       expect(bytes.equals(fixture.bytes)).toBe(true);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(digest);
+      expect(digest).toBe(history.backups[0].archive?.digest);
+      const started = performance.now();
       const dump = execFileSync("age", ["-d", "-i", key], { input: bytes });
       execFileSync(
         "pg_restore",
@@ -245,7 +274,7 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
           "-h",
           host,
           "-U",
-          "backup_test",
+          target,
           "--exit-on-error",
           "--no-owner",
           "--no-acl",
@@ -254,6 +283,10 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
         ],
         { input: dump },
       );
+      console.info(
+        "Isolated decryption and restore (ms)",
+        Math.round(performance.now() - started),
+      );
       expect(
         sql(
           target,
@@ -261,8 +294,11 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
       JOIN badgeboard.course_badge_decisions USING(course_code) JOIN badgeboard.course_revisions r USING(course_code) JOIN badgeboard.course_work w USING(course_code) JOIN badgeboard.course_work_events e ON w.id=e.work_id`,
         ),
       ).toBe("true|approved|revision|second review");
+      fixture.actor = "";
+      expect((await get()).status).toBe(404);
       fixture.actor = "foreign";
       expect((await get()).status).toBe(404);
+      fixture.actor = actor.id;
       await prisma.databaseArchive.update({
         where: { backupId },
         data: { expiresAt: new Date(0) },
@@ -270,6 +306,7 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
       await expect(
         downloadRecord(actor.id, { appId, backupId }),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect((await get()).status).toBe(404);
       await Promise.all([enqueueDue(appId, now), enqueueDue(appId, now)]);
       const scheduled = await prisma.databaseBackup.findMany({
         where: { appId, trigger: "SCHEDULED" },
@@ -344,6 +381,11 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
         data: { email: suffix + "@example.invalid" },
       });
       await enqueueDue(appId, new Date(now.getTime() + 86400000));
+      await expect(
+        requestDatabaseBackup(actor.id, request),
+      ).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
       expect(
         (
           await prisma.databaseBackupSchedule.findUniqueOrThrow({
