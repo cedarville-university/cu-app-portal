@@ -2,6 +2,7 @@ import type { PublishStatus } from "@prisma/client";
 
 export const appDetailsSections = {
   overview: { title: "Overview" },
+  backups: { title: "Backups", description: "Save an encrypted PostgreSQL archive for isolated recovery or local testing." },
   security: { title: "Security review" },
   deployment: { title: "Deployment", description: "Publish to Azure and review the latest deployment." },
   health: { title: "App health", description: "Check whether the app responds at its published address." },
@@ -21,6 +22,7 @@ export function canOpenAppDetailsSection(
   userId: string,
   isAdmin: boolean,
 ) {
+  if (section === "backups") return app.userId === userId && app.publishStatus !== "DELETED";
   return isAdmin || app.publishStatus === "DELETED" || app.publishStatus === "SUCCEEDED" || app.publishStatus === "FAILED"
     || ((section === "security" || section === "support") && app.userId === userId);
 }
@@ -28,7 +30,7 @@ export function canOpenAppDetailsSection(
 export const appDetailsGroups: Array<{ title: string; open: boolean; sections: AppDetailsSection[] }> = [
   { title: "Publishing", open: true, sections: ["deployment", "health"] },
   { title: "Sharing and access", open: true, sections: ["listing", "collaborators"] },
-  { title: "Advanced", open: false, sections: ["repository", "environment", "support"] },
+  { title: "Advanced", open: false, sections: ["repository", "environment", "backups", "support"] },
 ];
 
 export function getAppDetailsSection(

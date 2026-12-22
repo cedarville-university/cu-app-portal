@@ -6,14 +6,14 @@ cd "$(dirname "$0")/../.."
 if [ "$#" -eq 0 ]; then
   set -- repository-import publish
 elif [ "$#" -eq 1 ] && [ "$1" = "--all" ]; then
-  set -- repository-import publish mcp-enrollment
+  set -- repository-import publish mcp-enrollment database-backup
 fi
 
 for worker do
   case "$worker" in
-    repository-import|publish|mcp-enrollment) ;;
+    repository-import|publish|mcp-enrollment|database-backup) ;;
     *)
-      printf 'Usage: npm run preflight:workers -- [--all | repository-import|publish|mcp-enrollment ...]\n' >&2
+      printf 'Usage: npm run preflight:workers -- [--all | repository-import|publish|mcp-enrollment|database-backup ...]\n' >&2
       exit 2
       ;;
   esac

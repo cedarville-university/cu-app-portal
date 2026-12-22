@@ -1,0 +1,47 @@
+import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
+import {
+  downloadRecord,
+  downloadInput,
+} from "@/features/database-backups/service";
+import { blobRequest, verifyBytes } from "@/features/database-backups/storage";
+import { prisma } from "@/lib/db";
+
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ requestId: string; backupId: string }> },
+) {
+  const { requestId: appId, backupId } = await params;
+  const actorId = await getCurrentUserIdOrNull();
+  const headers = {
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+  };
+  if (!actorId || !downloadInput.safeParse({ appId, backupId }).success)
+    return new Response(null, { status: 404, headers });
+  const audit = (event: string) =>
+    prisma.auditLog.create({
+      data: { event, details: { actorId, appId, backupId } },
+    });
+  try {
+    const record = await downloadRecord(actorId, { appId, backupId });
+    const bytes = await verifyBytes(
+      await blobRequest(record.blob, "GET", undefined, request.signal),
+      record.bytes,
+      record.digest,
+    );
+    await downloadRecord(actorId, { appId, backupId });
+    await audit("DATABASE_BACKUP_DOWNLOAD");
+    const date = record.snapshotAt.toISOString().slice(0, 10);
+    return new Response(new Uint8Array(bytes), {
+      headers: {
+        ...headers,
+        "Content-Type": "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": `attachment; filename="${date}-${backupId}.dump.age"`,
+      },
+    });
+  } catch {
+    await audit("DATABASE_BACKUP_DOWNLOAD_DENIED");
+    return new Response(null, { status: 404, headers });
+  }
+}

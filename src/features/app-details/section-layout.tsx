@@ -12,10 +12,12 @@ import {
 export function AppDetailsSectionLayout({
   section,
   publishFailed,
+  showBackups = false,
   children,
 }: {
   section: AppDetailsSection;
   publishFailed: boolean;
+  showBackups?: boolean;
   children: ReactNode;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -36,6 +38,7 @@ export function AppDetailsSectionLayout({
   }, [section]);
 
   function sectionLink(id: AppDetailsSection) {
+    if (id === "backups" && !showBackups) return null;
     return (
       <Link
         key={id}

@@ -4,6 +4,10 @@
 node_modules
 workers/repository-import/dist
 workers/publish/dist
+workers/database-backup/dist
+.superpowers
+tmp
+.artifacts
 .env
 .env.*
 playwright-report

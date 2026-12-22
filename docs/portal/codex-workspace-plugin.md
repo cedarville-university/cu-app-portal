@@ -1,5 +1,9 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## PostgreSQL backup pilot
+
+Server `1.13.0`, catalog `2026-12-22.backups`, plugin `1.0.20+codex.20261222`. Verify 40 tools. Enrolled app owners can use `request_app_database_backup`, `set_app_database_backup_schedule`, `list_app_database_backups` and `get_app_database_backup_download`. Both web and Codex downloads require an authenticated owner session at the portal. See the [backup runbook](database-backups.md) for encryption, retention and isolated recovery.
+
 ## December 22 experience candidate
 
 Server `1.12.0`, catalog `2026-12-22.experience`, plugin `1.0.19+codex.20261222`. Verify 36 tools after rollout. Deploy both worker images with the portal to include import checks and bounded prerequisite recovery.

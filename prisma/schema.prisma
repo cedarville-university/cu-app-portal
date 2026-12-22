@@ -716,6 +716,59 @@ enum NotificationDeliveryStatus {
   SKIPPED
 }
 
+model BackupScheduleChange {
+  appId String
+  key String
+  actorId String
+  enabled Boolean
+  utcTime String
+  createdAt DateTime @default(now())
+  @@id([appId, key])
+}
+
+model DatabaseBackupSchedule {
+  appId String @id
+  actorId String
+  binding String
+  enabled Boolean
+  utcTime String
+  nextAt DateTime
+  updatedAt DateTime @updatedAt
+  @@index([enabled, nextAt])
+}
+
+model DatabaseBackup {
+  id String @id @default(cuid())
+  appId String
+  actorId String
+  binding String
+  requestKey String
+  trigger String
+  createdAt DateTime @default(now())
+  status String @default("QUEUED")
+  lease String?
+  leaseUntil DateTime?
+  attempts Int @default(0)
+  failure String?
+  archive DatabaseArchive?
+  @@unique([appId, requestKey])
+  @@index([status, leaseUntil])
+  @@index([appId, createdAt])
+}
+
+model DatabaseArchive {
+  backupId String @id
+  backup DatabaseBackup @relation(fields: [backupId], references: [id])
+  blob String @unique
+  snapshotAt DateTime
+  expiresAt DateTime
+  digest String
+  bytes Int
+  postgresVersion String
+  extensions String[]
+  schemaDigest String
+}
+
 model AuditLog {
   id        String   @id @default(cuid())
   event     String

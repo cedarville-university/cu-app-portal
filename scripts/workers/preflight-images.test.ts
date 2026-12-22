@@ -26,7 +26,8 @@ fi
 describe("worker preflight image selection", () => {
   it.each([
     { args: [], workers: ["repository-import", "publish"] },
-    { args: ["--all"], workers: ["repository-import", "publish", "mcp-enrollment"] },
+    { args: ["--all"], workers: ["repository-import", "publish", "mcp-enrollment", "database-backup"] },
+    { args: ["database-backup"], workers: ["database-backup"] },
     { args: ["mcp-enrollment"], workers: ["mcp-enrollment"] },
   ])("prints, rebuilds and scans exactly $workers", ({ args, workers }) => {
     const result = preflight(args);

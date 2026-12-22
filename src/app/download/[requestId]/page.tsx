@@ -48,6 +48,8 @@ import { CollaborationInvitePanel } from "@/features/collaboration-invites/invit
 import { EnvVarsPanel } from "@/features/env-vars/env-vars-panel";
 import { AppReadinessChecklist } from "@/features/app-details/app-readiness-checklist";
 import { AppDetailsSectionLayout } from "@/features/app-details/section-layout";
+import { BackupPanel } from "@/features/database-backups/panel";
+import { sourceFor } from "@/features/database-backups/service";
 import { appDetailsSectionHref, canOpenAppDetailsSection, getAppDetailsSection } from "@/features/app-details/sections";
 import { McpAccess } from "@/features/app-details/mcp-access";
 import { selfServiceEnabled } from "@/features/mcp-servers/enrollment-policy";
@@ -984,7 +986,7 @@ export default async function DownloadPage({
   searchParams,
 }: {
   params: Promise<{ requestId: string }>;
-  searchParams?: Promise<{ section?: string | string[]; resumed?: string; removal?: string }>;
+  searchParams?: Promise<{ section?: string | string[]; resumed?: string; removal?: string; cursor?: string; backupResult?: string }>;
 }) {
   const [{ requestId }, query] = await Promise.all([params, searchParams]);
   const details = await getAppDetailsHeader(requestId);
@@ -993,6 +995,8 @@ export default async function DownloadPage({
   const { app, where, userId, isAdmin } = details;
   const publishFailed = app.publishStatus === "FAILED";
   const section = getAppDetailsSection(query?.section, publishFailed);
+  const showBackups = app.userId === userId && app.publishStatus !== "DELETED" && !!sourceFor(app.id);
+  if (section === "backups" && !showBackups) notFound();
   if (!canOpenAppDetailsSection(section, app, userId, isAdmin)) {
     redirect(`/onboarding/${app.id}${query?.resumed === "1" ? "?resumed=1" : ""}`);
   }
@@ -1005,6 +1009,10 @@ export default async function DownloadPage({
 
   let content: React.ReactNode;
   switch (section) {
+    case "backups": {
+      content = await BackupPanel({ appId: app.id, userId, cursor: query?.cursor, result: query?.backupResult });
+      break;
+    }
     case "deployment": {
       const appRequest = { ...app, ...await readSection({
         azureWebAppName: true,
@@ -1708,7 +1716,7 @@ export default async function DownloadPage({
       </header>
 
       {canDeleteAppRequest && app.publishStatus !== "DELETED" && <p><Link prefetch={false} href={`/download/${app.id}/guide`}>Publishing diagnostics, sharing and IT support</Link></p>}
-      <AppDetailsSectionLayout section={section} publishFailed={publishFailed}>
+      <AppDetailsSectionLayout section={section} publishFailed={publishFailed} showBackups={showBackups}>
         {content}
       </AppDetailsSectionLayout>
     </main>

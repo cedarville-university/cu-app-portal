@@ -1,4 +1,5 @@
 import { registerExperience } from "./tools/experience";
+import { registerBackupTools } from "./tools/backups";
 import { registerImportTools } from "./tools/imports";
 import { registerGetMyProfileTool } from "./tools/get-my-profile";
 import { registerSetMyGitHubUsernameTool } from "./tools/set-my-github-username";
@@ -28,8 +29,8 @@ import { registerAdminFindUsersTool } from "./tools/admin-find-users";
 import { registerAdminGetAppLogsTool } from "./tools/admin-get-app-logs";
 import type { PortalMcpServer, PortalMcpToolContext } from "./server";
 
-export const PORTAL_MCP_SERVER_VERSION = "1.12.0";
-export const PORTAL_CATALOG_REVISION = "2026-12-22.experience";
+export const PORTAL_MCP_SERVER_VERSION = "1.13.0";
+export const PORTAL_CATALOG_REVISION = "2026-12-22.backups";
 export const PORTAL_MCP_PROTOCOL_VERSION = "2026-07-28";
 
 // The inventory and registration order travel together. Protocol-level tests
@@ -56,6 +57,7 @@ const registrations = [
   { names: ["get_app_diagnostics"], register: registerGetAppDiagnosticsTool },
   { names: ["restart_app"], register: registerRestartAppTool },
   { names: ["verify_app_database"], register: registerVerifyAppDatabaseTool },
+  { names: ["request_app_database_backup", "set_app_database_backup_schedule", "list_app_database_backups", "get_app_database_backup_download"], register: registerBackupTools },
   { names: ["retry_publish"], register: registerRetryPublishTool },
   { names: ["get_app_environment"], register: registerGetAppEnvironmentTool },
   { names: ["set_app_environment"], register: registerSetAppEnvironmentTool },
