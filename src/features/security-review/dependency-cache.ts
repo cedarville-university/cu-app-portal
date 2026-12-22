@@ -1,3 +1,5 @@
+import { recordAuditEvent } from "@/lib/audit";
+import { refreshCategory } from "./refresh-error";
 import { prisma } from "@/lib/db";
 import { isFreshDependencyReview, savedDependencyObservation, type DependencyObservation } from "./results";
 import { readDependencyReview } from "./update-service";
@@ -24,7 +26,7 @@ export async function getDependencyReviewTime(appRequestId: string, repository: 
   return saved?.checkedAt.toISOString() ?? null;
 }
 
-export class DependencyRefreshTimedOut extends Error {}
+export class DependencyRefreshTimedOut extends Error {name="TimeoutError";}
 
 export async function refreshDependencyReview(
   appRequestId: string,
@@ -46,7 +48,13 @@ export async function refreshDependencyReview(
     const deadline = AbortSignal.timeout(10_000);
     const controller = new AbortController();
     try {
-      const dependency = await readDependencyReview(repository, AbortSignal.any([deadline, controller.signal]));
+      const signal=AbortSignal.any([deadline,controller.signal]);
+      const dependency = await readDependencyReview(repository, signal).catch(async error=>{
+        if(signal.aborted || refreshCategory(error)!=="TEMPORARY") throw error;
+        await new Promise(resolve=>setTimeout(resolve,400));
+        signal.throwIfAborted();
+        return readDependencyReview(repository,signal);
+      });
       deadline.throwIfAborted();
       const checkedAt = new Date(dependency.checkedAt);
       const saved = await prisma.appDependencyReview.upsert({
@@ -60,6 +68,7 @@ export async function refreshDependencyReview(
       if (!accepted) throw new Error("The saved GitHub review could not be read.");
       return accepted;
     } catch (error) {
+      await recordAuditEvent("DEPENDENCY_REFRESH_FAILED",{requestId:appRequestId,category:deadline.aborted?"TIMEOUT":refreshCategory(error)});
       if (deadline.aborted) throw new DependencyRefreshTimedOut("GitHub review timed out");
       throw error;
     } finally {

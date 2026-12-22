@@ -1,3 +1,4 @@
+import {Planning} from "@/features/experience/panels";
 import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
@@ -68,6 +69,7 @@ export default async function HelpPage() {
           ))}
         </ul>
       </nav>
+    <Planning/>
     </main>
   );
 }

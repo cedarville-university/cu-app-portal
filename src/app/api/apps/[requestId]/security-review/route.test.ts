@@ -144,3 +144,15 @@ it("bounds the whole GitHub lookup and returns a retryable error on timeout", as
     timeout.mockRestore();
   }
 });
+
+it("retries a transient provider read once and keeps permissions failures private",async()=>{
+  vi.mocked(prisma.appRequest.findFirst).mockResolvedValue(app as never);
+  vi.mocked(readDependencyReview).mockRejectedValueOnce(Object.assign(new Error("temporary"),{status:503})).mockResolvedValueOnce(dependency);
+  expect((await POST(new Request(url,{method:"POST"}),requestContext)).status).toBe(200);
+  expect(readDependencyReview).toHaveBeenCalledTimes(2);
+  vi.mocked(readDependencyReview).mockRejectedValueOnce(Object.assign(new Error("private"),{status:403}));
+  const denied=await POST(new Request(url,{method:"POST"}),requestContext);
+  expect(denied.headers.get("X-Review-Error")).toBe("PERMISSION");
+  expect(await denied.text()).toBe("");
+  expect(readDependencyReview).toHaveBeenCalledTimes(3);
+});

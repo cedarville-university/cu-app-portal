@@ -90,7 +90,7 @@ describe("get_app_security_review", () => {
     findDependency.mockResolvedValue({ dependency: { checkedAt, alerts: [alert], updates: [update] } } as never);
     const { name, config, call } = fixture();
     expect(name).toBe("get_app_security_review");
-    expect(config.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    expect(config.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: true });
     const result = await call({ appId: app.id });
     expect(result.structuredContent).toMatchObject({
       repositoryUrl, status: "SAVED_REVIEW",
@@ -330,4 +330,17 @@ describe("set_app_security_finding_reviewed", () => {
     expect(findApp).toHaveBeenCalledWith(expect.objectContaining({ where: { id: app.id, userId: app.userId } }));
     expect(executeIdempotentMutationWithMetadata).not.toHaveBeenCalled();
   });
+});
+
+it("distinguishes a failed live refresh from cached evidence",async()=>{
+ const cache=await import("@/features/security-review/dependency-cache");
+ const refresh=vi.spyOn(cache,"refreshDependencyReview").mockRejectedValueOnce(Object.assign(new Error("private"),{status:403}));
+ try{
+   findDependency.mockResolvedValue({dependency:{checkedAt,alerts:[alert],updates:[]}} as never);
+   const {call}=fixture();
+   const result=await call({appId:app.id,refreshDependencies:true});
+   expect(result.structuredContent).toMatchObject({refreshFailure:{category:"PERMISSION"},dependency:{checkedAt}});
+   expect(JSON.stringify(result)).not.toContain("private");
+   expect(refresh).toHaveBeenCalledOnce();
+ }finally{refresh.mockRestore();}
 });

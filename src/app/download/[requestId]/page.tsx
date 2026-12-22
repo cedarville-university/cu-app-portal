@@ -1,3 +1,4 @@
+import {latestFailure} from "@/features/experience/guide";
 import { RemovalStatus } from "@/features/collaboration-invites/removal-status";
 import { pendingRevocations } from "@/features/collaboration-invites/remove-collaborator";
 import { removeAndReport } from "@/features/collaboration-invites/removal-actions";
@@ -1025,7 +1026,7 @@ export default async function DownloadPage({
         publishAttempts: {
           orderBy: { createdAt: "desc" },
           take: 1,
-          select: { status: true, githubWorkflowRunUrl: true, dispatchReviewAt: true },
+          select: { id:true,status: true, githubWorkflowRunUrl: true, dispatchReviewAt: true },
         },
         publishSetupChecks: {
           orderBy: { checkedAt: "desc" },
@@ -1033,6 +1034,9 @@ export default async function DownloadPage({
           select: { checkKey: true, status: true, message: isAdmin },
         },
       }) };
+      const recentAttempt=appRequest.publishAttempts[0];
+      const diagnosis=canDeleteAppRequest && publishFailed && recentAttempt?.id && !recentAttempt.dispatchReviewAt
+        ? await latestFailure({userId,isAdmin},app.id,recentAttempt.id):null;
       const effectivePublishingSetupStatus = getEffectivePublishingSetupStatus(appRequest);
       const loginUpdateFramework = getLoginUpdateFramework(appRequest);
       const loginReview = needsImportedLoginReview(appRequest)
@@ -1068,6 +1072,7 @@ export default async function DownloadPage({
               </div>
             ) : null}
 
+            {diagnosis && <p className="warning-box"><strong>Suggested next step</strong> · {diagnosis.action}</p>}
             {renderPublishingSetupStatus({
               id: appRequest.id,
               repositoryStatus: appRequest.repositoryStatus,
@@ -1702,6 +1707,7 @@ export default async function DownloadPage({
         ) : null}
       </header>
 
+      {canDeleteAppRequest && app.publishStatus !== "DELETED" && <p><Link prefetch={false} href={`/download/${app.id}/guide`}>Publishing diagnostics, sharing and IT support</Link></p>}
       <AppDetailsSectionLayout section={section} publishFailed={publishFailed}>
         {content}
       </AppDetailsSectionLayout>

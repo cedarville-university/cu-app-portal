@@ -225,7 +225,7 @@ describe("portal MCP server contract", () => {
     expect(launch.description).toMatch(/never publishes to Azure/i);
   });
 
-  it("marks reads closed-world and accurately classifies mutation risk", () => {
+  it("marks provider reads open-world and accurately classifies mutation risk", () => {
     const { tools } = registeredPortalTools();
     const readNames = [
       "get_my_profile",
@@ -233,6 +233,8 @@ describe("portal MCP server contract", () => {
       "list_my_apps",
       "get_app",
       "get_publish_status",
+      "get_launch_guide",
+      "get_app_security_review",
     ];
     const additiveMutationNames = [
       "create_app",
@@ -249,7 +251,7 @@ describe("portal MCP server contract", () => {
       expect(tool(tools, name).config.annotations).toEqual({
         readOnlyHint: true,
         destructiveHint: false,
-        openWorldHint: false,
+        openWorldHint: ["get_publish_status", "get_launch_guide", "get_app_security_review"].includes(name),
       });
     }
     for (const name of additiveMutationNames) {
@@ -746,7 +748,7 @@ describe("portal MCP mutation adapters", () => {
 
 
 describe("admin MCP access boundary", () => {
-  const names = ["admin_list_apps", "admin_debug_app", "admin_find_users", "admin_get_app_logs"];
+  const names = ["admin_launch_experience", "admin_list_apps", "admin_debug_app", "admin_find_users", "admin_get_app_logs"];
   it.each(names)("denies non-admin calls to %s through the real MCP handler", async name => {
     const handler = createPortalMcpHandler(actor);
     const response = await handler(modernRequest("tools/call", { name, arguments: name.includes("debug") || name.includes("logs") ? { appId: "app-1" } : {} }));

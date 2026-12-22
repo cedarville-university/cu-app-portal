@@ -54,6 +54,7 @@ type PrepareImportedRepositoryInput = {
   name: string;
   defaultBranch: string;
   mode: PreparationMode;
+  reviewHead?: string;
   features?: ImportedAppFeatures;
   github: GitHubPreparationClient;
 };
@@ -112,6 +113,7 @@ export async function prepareImportedRepository({
   name,
   defaultBranch,
   mode,
+  reviewHead,
   features,
   github,
 }: PrepareImportedRepositoryInput) {
@@ -128,6 +130,9 @@ export async function prepareImportedRepository({
   });
   const compatibility = scanRepositoryCompatibility(files);
 
+  if (reviewHead && (reviewHead!==head.sha || compatibility.status!=="CONFLICTED")) {
+    throw new Error("The publishing review changed. Check the current branch before continuing.");
+  }
   if (compatibility.status === "CONFLICTED" && mode === "DIRECT_COMMIT") {
     throw new Error(
       formatCompatibilityError(

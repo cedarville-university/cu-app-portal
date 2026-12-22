@@ -63,6 +63,7 @@ export default async function AdminPage() {
       <div className="page-header">
         <h1>Admin</h1>
         <p>Manage portal users, app ownership, collaborators, and resources.</p>
+        <Link className="btn btn--secondary" href="/admin/experience">Usage and experience · Last 30 days</Link>
       </div>
 
       <div className="grid grid--3" style={{ gap: "1rem" }}>

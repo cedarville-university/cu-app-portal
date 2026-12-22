@@ -1,3 +1,4 @@
+import { readiness } from "../experience/readiness";
 import { hasActiveMaintenance } from "@/features/app-operations/state";
 import { localUploadFailurePhase } from "./local-upload-state";
 import { prisma } from "@/lib/db";
@@ -48,6 +49,7 @@ export async function getAppImportStatus(actor: ImportActor, appId: string) {
     const features = savedImportedFeatures(app.submittedConfig);
     compatibility = {
       ...scan,
+      guidance: readiness(files, scan.runtime ? [] : await github.repositoryPaths?.(target.owner,target.name,head.sha) ?? [],app.submittedConfig),
       findings: scan.findings.slice(0, 50),
       commitSha: head.sha,
       serviceIssue: features ? importedFeaturesIssue(scan.runtime, features) : null,

@@ -1,3 +1,4 @@
+import {inspectImport} from "../experience/readiness";
 import type { RepositoryImportAttemptStage } from "@prisma/client";
 import { safeNotifyAppEvent } from "@/features/notifications/safe-notify";
 import { loadGitHubAppConfig } from "@/features/repositories/config";
@@ -37,6 +38,7 @@ type AttemptContext = {
 export type RepositoryImportRunnerDeps = {
   db: typeof prisma;
   claimImportAttempt: typeof claimImportAttempt;
+  inspect?:typeof inspectImport;
   importRepository: typeof importRepositoryWithHistory;
   createGitHubClients: (context: AttemptContext) => {
     targetGithub: Parameters<typeof importRepositoryWithHistory>[0]["github"];
@@ -115,6 +117,7 @@ function defaultDependencies(): RepositoryImportRunnerDeps {
   return {
     db: prisma,
     claimImportAttempt,
+    inspect:inspectImport,
     importRepository: importRepositoryWithHistory,
     createGitHubClients: createDefaultGitHubClients,
     recordAuditEvent,
@@ -210,8 +213,10 @@ export async function runRepositoryImportAttempt(
     });
 
     currentStage = "COMPLETE";
+    const scan=await deps.inspect?.(repository.owner,repository.name,repository.defaultBranch);
     const completedAt = deps.now();
     const completed = await completeSuccess({
+      scan,
       deps,
       lease,
       repository,
@@ -347,6 +352,7 @@ async function persistTargetBeforeClone(input: {
 }
 
 async function completeSuccess(input: {
+  scan?:Awaited<ReturnType<typeof inspectImport>>;
   deps: RepositoryImportRunnerDeps;
   lease: ImportAttemptLease;
   repository: RepositoryMetadata;
@@ -375,6 +381,7 @@ async function completeSuccess(input: {
         targetRepositoryUrl: input.repository.url,
         targetRepositoryDefaultBranch: input.repository.defaultBranch,
         importStatus: "SUCCEEDED",
+        ...(input.scan?.status ? {compatibilityStatus:input.scan.status,compatibilityFindings:input.scan.findings}:{}),
         importErrorSummary: null,
         preparationStatus: "PENDING_USER_CHOICE",
         preparationErrorSummary: null,

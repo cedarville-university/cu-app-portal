@@ -491,6 +491,7 @@ export function scanRepositoryCompatibility(
 
   for (const path of publishingBundlePathsForRuntime(runtime)) {
     if (hasFile(files, path)) {
+      if (path.startsWith("docs/publishing/")) continue;
       if (
         path === PORTAL_SKILL_PATH &&
         isCanonicalManagedAppPortalSkill(files[path])

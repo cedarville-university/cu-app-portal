@@ -32,7 +32,7 @@ export function LiveSecurityReview({
   applyAction?: UpdateControls["apply"];
   automaticPublishing: boolean;
 }) {
-  const { result, loading, unavailable, refresh } = useGitHubReviewRefresh(
+  const { result, loading, unavailable, refresh, reason } = useGitHubReviewRefresh(
     appId, repository, !isFreshDependencyReview(cachedDependency, asOf),
   );
   const dependency = result ?? cachedDependency;
@@ -52,7 +52,7 @@ export function LiveSecurityReview({
           githubCheckedAt={dependency?.checkedAt ?? null}
           scanCheckedAt={savedReview?.scanCheckedAt}
         />
-        <GitHubRefreshButton loading={loading} unavailable={unavailable} refresh={refresh} />
+        <GitHubRefreshButton reason={reason} loading={loading} unavailable={unavailable} refresh={refresh} />
       </div>
       <SecurityReviewPanel findingControls={findingControls} ownerAppId={ownerAppId} appName={appName} repository={repository} review={review} showDate={false} controls={{
         live: review?.dependencyEvidence === "cached_github" && !loading && !unavailable,

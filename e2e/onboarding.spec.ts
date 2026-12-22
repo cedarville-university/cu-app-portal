@@ -182,6 +182,27 @@ test.describe("novice onboarding", () => {
     await prisma.$disconnect();
   });
 
+  test("owners can inspect the guide and prepare an unsent support draft",async({page})=>{
+    await page.goto(`/download/${fixtureIds.published}`);
+    await page.getByRole("link",{name:"Publishing diagnostics, sharing and IT support"}).click();
+    await expect(page.getByRole("heading",{name:"Share and manage access"})).toBeVisible();
+    await page.getByRole("button",{name:"Prepare an IT request draft"}).click();
+    await expect(page.getByLabel("Draft for TeamDynamix")).toHaveValue(/Support reference E2E/);
+    await page.goto("/admin/experience");
+    await expect(page.getByRole("heading",{name:"Not Authorized"})).toBeVisible();
+  });
+
+  test("administrators can open the usage report",async({page})=>{
+    const user=await prisma.user.findUniqueOrThrow({where:{entraOid:"e2e-bypass-user"}});
+    const role=await prisma.userRole.create({data:{userId:user.id,role:"ADMIN"}});
+    try {
+      await page.goto("/admin");
+      await page.getByRole("link",{name:/Usage and experience/}).click();
+      await expect(page.getByRole("heading",{name:"Median time to first success"})).toBeVisible();
+      await expect(page.getByRole("heading",{name:"Possible test or pilot"})).toBeVisible();
+    } finally {await prisma.userRole.delete({where:{id:role.id}});}
+  });
+
   test("post-sign-in GitHub setup can be skipped or saved and reuses a saved username", async ({ page }) => {
     const user = await prisma.user.findUniqueOrThrow({ where: { entraOid: "e2e-bypass-user" } });
     try {

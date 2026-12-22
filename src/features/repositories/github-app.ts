@@ -701,6 +701,13 @@ export function createGitHubAppClient({
       }
       return [...alerts.values()];
     },
+    async repositoryPaths(owner: string, name: string, sha: string) {
+      const headers = await withInstallationHeaders({repositories:[name], permissions:{contents:"read"}});
+      const tree = await readJson<{truncated:boolean;tree:{path:string}[]}>(await fetchImpl(
+        `https://api.github.com/repos/${githubPathSegment(owner)}/${githubPathSegment(name)}/git/trees/${githubPathSegment(sha)}?recursive=1`, {headers}));
+      if (tree.truncated) throw new Error("Incomplete tree");
+      return tree.tree.map(entry=>entry.path);
+    },
     async createSourceReadToken(name: string) {
       return createInstallationToken({ repositories: [name], permissions: { contents: "read" } });
     },

@@ -754,7 +754,8 @@ export async function prepareExistingAppForActor(
   const preparation = appRequest.repositoryImport;
   const isInitialDirectPreparation =
     preparation.preparationStatus === "PENDING_USER_CHOICE" &&
-    (mode === "DIRECT_COMMIT" || actor.source === "codex-mcp");
+    (mode === "DIRECT_COMMIT" || actor.source === "codex-mcp" ||
+      (mode === "PULL_REQUEST" && /^[a-f0-9]{40}$/.test(String(formData.get("reviewHead")))));
   const isSameModeRetry =
     preparation.preparationStatus === "FAILED" &&
     preparation.preparationMode === mode;
@@ -776,10 +777,8 @@ export async function prepareExistingAppForActor(
 
   if (
     ("source" in actor && actor.source === "codex-mcp") ||
-    isConflictReview ||
-    isLoginPreparationRefresh ||
+    mode === "PULL_REQUEST" ||
     isLocalUploadConfirmation ||
-    isPullRequestRetry ||
     isLocalPreparationRetry
   ) {
     const actor = await prisma.user.findUnique({
@@ -796,7 +795,7 @@ export async function prepareExistingAppForActor(
     const actorHasAccess = actorAccess.status === "GRANTED";
 
     if (!actorHasAccess) {
-      const message = isConflictReview || isLoginPreparationRefresh
+      const message = isConflictReview || isLoginPreparationRefresh || (isInitialDirectPreparation && mode==="PULL_REQUEST")
         ? "GitHub access for the signed-in user is required before opening a review."
         : isLocalPreparationRetry
           ? "GitHub access for the signed-in user is required before retrying a local upload."
@@ -836,6 +835,7 @@ export async function prepareExistingAppForActor(
       name: appRequest.repositoryName,
       defaultBranch: appRequest.repositoryDefaultBranch,
       mode,
+      ...(mode==="PULL_REQUEST" && isInitialDirectPreparation && !actor.source ? {reviewHead:String(formData.get("reviewHead"))}:{}),
       ...(features ? { features } : {}),
       github:
         deps.github ?? createDefaultPreparationGitHubClient(appRequest.repositoryOwner),

@@ -1,3 +1,4 @@
+import {latestFailure} from "@/features/experience/guide";
 import { z } from "zod/v3";
 import {
   portalMcpInputSchema,
@@ -26,12 +27,12 @@ export function registerGetPublishStatusTool(
     "get_publish_status",
     {
       title: "Get Publish Status",
-      description: "Get the safe recorded state of an accessible publish attempt. Use refresh_app_status for a bounded fresh deployment/health observation and scoped reconciliation without deploying.",
+      description: "Get the safe recorded state of an accessible publish attempt. For a failed latest attempt, owners and administrators may receive a suggested diagnosis from GitHub. Use get_launch_guide for prerequisite checks. Use refresh_app_status for a bounded fresh deployment/health observation and scoped reconciliation without deploying.",
       inputSchema: getPublishStatusMcpInputSchema,
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
-        openWorldHint: false,
+        openWorldHint: true,
       },
     },
     async (input: GetPublishStatusToolInput) => {
@@ -45,9 +46,11 @@ export function registerGetPublishStatusTool(
           context.actor,
           attempt.appId,
         );
+        const diagnosis=attempt.status==="FAILED" && !attempt.dispatchReviewAt ? await latestFailure(context.actor,attempt.appId,attempt.id):null;
         return portalToolSuccess(
           {
             ...attempt,
+            ...(diagnosis && {diagnosis}),
             supportReference: app.supportReference,
             liveUrl: app.liveUrl,
             publishWarningSummary: app.publishWarningSummary ?? null,
@@ -55,7 +58,7 @@ export function registerGetPublishStatusTool(
           },
           attempt.dispatchReviewAt
             ? `GitHub may have accepted this deployment. Contact support with reference ${app.supportReference} before retrying.`
-            : `Publish status is ${attempt.status} at stage ${attempt.stage}.`,
+            : diagnosis?.action ?? `Publish status is ${attempt.status} at stage ${attempt.stage}.`,
         );
       } catch (error) {
         return portalToolFailure(error);

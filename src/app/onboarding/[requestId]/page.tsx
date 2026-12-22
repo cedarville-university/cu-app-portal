@@ -1,3 +1,6 @@
+import {latestFailure} from "@/features/experience/guide";
+import { inspectImport } from "@/features/experience/readiness";
+import { Readiness } from "@/features/experience/panels";
 import { AppHealthPanel } from "@/features/app-details/app-health-panel";
 import { ImportServicesHandoff } from "@/features/repository-imports/import-services-handoff";
 import { savedImportedFeatures } from "@/features/repository-imports/features";
@@ -215,11 +218,13 @@ function PublishingTechnicalDetails({
 function PreparationForm({
   requestId,
   mode,
+  reviewHead,
   label,
   pendingLabel,
   statusText,
 }: {
   requestId: string;
+  reviewHead?:string|null;
   mode: "DIRECT_COMMIT" | "PULL_REQUEST";
   label: string;
   pendingLabel: string;
@@ -227,6 +232,7 @@ function PreparationForm({
 }) {
   return (
     <form action={prepareExistingAppAction.bind(null, requestId)}>
+      {reviewHead && <input type="hidden" name="reviewHead" value={reviewHead}/>}
       <input type="hidden" name="preparationMode" value={mode} />
       <PendingSubmitButton
         idleLabel={label}
@@ -461,9 +467,14 @@ export default async function AppOnboardingPage({
         )}
       </section>
     )) : null;
+  const attempt=app.publishAttempts[0];
+  const diagnosis=state.kind==="PUBLISH_FAILED" && (app.userId===userId || isAdmin) && attempt?.id && !attempt.dispatchReviewAt
+    ? await latestFailure({userId,isAdmin},app.id,attempt.id):null;
   const onboardingHelp = (
     <>
       {query.resumed === "1" && <p role="status">Resuming an existing CU Launch app. Your new import choices were not applied.</p>}
+      {(app.userId === userId || isAdmin) && <p><Link prefetch={false} href={`/download/${app.id}/guide`}>Check publishing readiness and get help</Link></p>}
+      {diagnosis && <p className="warning-box">Suggested next step · {diagnosis.action}</p>}
       {importHandoff}
       {app.publishStatus === "FAILED" ? (
         <div className="info-box">
@@ -841,6 +852,8 @@ export default async function AppOnboardingPage({
     app.repositoryUrl
   ) {
     const isRepair = state.kind === "LOCAL_CODE_REPAIR";
+    const uploaded=app.repositoryOwner && app.repositoryName && app.repositoryDefaultBranch && app.repositoryImport?.preparationStatus==="PENDING_USER_CHOICE"
+      ? await inspectImport(app.repositoryOwner,app.repositoryName,app.repositoryDefaultBranch,app.submittedConfig):null;
     const prompt = buildLocalCodexGitSetupPrompt({
       repositoryUrl: app.repositoryUrl,
       appName: app.appName,
@@ -899,10 +912,12 @@ export default async function AppOnboardingPage({
               Do not select the confirmation until Codex reports that the push
               to the managed repository succeeded.
             </p>
+            {uploaded?.sha && <Readiness report={uploaded}/>}
             <PreparationForm
               requestId={app.id}
-              mode="DIRECT_COMMIT"
-              label={
+              reviewHead={uploaded?.sha}
+              mode={uploaded?.mode==="PULL_REQUEST"?"PULL_REQUEST":"DIRECT_COMMIT"}
+              label={uploaded?.mode==="PULL_REQUEST"?"Open publishing review":
                 isRepair
                   ? LOCAL_REPAIR_CONFIRMATION_LABEL
                   : LOCAL_UPLOAD_CONFIRMATION_LABEL
@@ -917,6 +932,8 @@ export default async function AppOnboardingPage({
   }
 
   if (state.kind === "PREPARATION_READY") {
+    const report = app.repositoryOwner && app.repositoryName && app.repositoryDefaultBranch
+      ? await inspectImport(app.repositoryOwner,app.repositoryName,app.repositoryDefaultBranch,app.submittedConfig) : null;
     return (
       <main>
         <OnboardingStepShell
@@ -929,13 +946,15 @@ export default async function AppOnboardingPage({
           supportReference={app.supportReference}
           details={repositoryDetails}
         >
-          <PreparationForm
+          {report && <Readiness report={report}/>}
+          {report?.mode === "BLOCKED" ? <a href={`/onboarding/${app.id}`}>Recheck updated branch</a> : <PreparationForm
             requestId={app.id}
-            mode="DIRECT_COMMIT"
-            label="Prepare my app for publishing"
+            reviewHead={report?.sha}
+            mode={report?.mode === "PULL_REQUEST" ? "PULL_REQUEST" : "DIRECT_COMMIT"}
+            label={report?.mode === "PULL_REQUEST" ? "Open publishing review" : "Prepare my app for publishing"}
             pendingLabel="Preparing my app..."
             statusText="Preparing your app files and completing publishing setup automatically."
-          />
+          />}
         </OnboardingStepShell>
       </main>
     );

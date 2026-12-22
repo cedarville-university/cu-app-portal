@@ -343,6 +343,17 @@ async function defaultSleep(ms: number) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// A secret PUT replaces the same managed value. Never retry workflow dispatch.
+export async function writeManagedSecret(write:()=>Promise<void>, sleep=defaultSleep) {
+  try { await write(); }
+  catch(error) {
+    const status=Number(error && typeof error==="object" && "status" in error ? error.status : 0);
+    if(![502,503,504].includes(status)) throw error;
+    await sleep(750);
+    await write();
+  }
+}
+
 export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
   let mcpAppId: string | null = null;
   let lastDeploymentRun:
@@ -525,34 +536,18 @@ export function createAzurePublishRuntime(deps: RuntimeDeps): PublishRuntime {
       }
 
       options?.onSetupStep?.("github_actions_secrets");
-      await options?.authorizeProviderMutation?.();
-      await deps.github.setActionsSecret({
-        owner,
-        name,
-        secretName: "AZURE_CLIENT_ID",
-        secretValue: deployIdentity.clientId,
-      });
-      await options?.authorizeProviderMutation?.();
-      await deps.github.setActionsSecret({
-        owner,
-        name,
-        secretName: "AZURE_TENANT_ID",
-        secretValue: config.azureTenantId,
-      });
-      await options?.authorizeProviderMutation?.();
-      await deps.github.setActionsSecret({
-        owner,
-        name,
-        secretName: "AZURE_SUBSCRIPTION_ID",
-        secretValue: config.azureSubscriptionId,
-      });
-      await options?.authorizeProviderMutation?.();
-      await deps.github.setActionsSecret({
-        owner,
-        name,
-        secretName: "AZURE_WEBAPP_NAME",
-        secretValue: names.webAppName,
-      });
+      const managedSecrets = {
+        AZURE_CLIENT_ID: deployIdentity.clientId,
+        AZURE_TENANT_ID: config.azureTenantId,
+        AZURE_SUBSCRIPTION_ID: config.azureSubscriptionId,
+        AZURE_WEBAPP_NAME: names.webAppName,
+      };
+      for (const [secretName, secretValue] of Object.entries(managedSecrets)) {
+        await writeManagedSecret(async()=>{
+          await options?.authorizeProviderMutation?.();
+          await deps.github.setActionsSecret({owner,name,secretName,secretValue});
+        }, deps.sleep);
+      }
 
       // Stage generated workflows until the user explicitly requests first publish.
       // Skipping CI on this commit avoids a push run racing the manual dispatch.

@@ -13,7 +13,7 @@ export function OverviewSecurityNotice({ appId, repository, githubCheckedAt, sca
   scanCheckedAt?: string;
   asOf: number;
 }) {
-  const { result, loading, unavailable, refresh } = useGitHubReviewRefresh(appId, repository, false);
+  const { result, loading, unavailable, refresh, reason } = useGitHubReviewRefresh(appId, repository, false);
   const lastRefresh = result?.checkedAt ?? githubCheckedAt;
   const hasResults = Boolean(lastRefresh || scanCheckedAt);
   return (
@@ -26,7 +26,7 @@ export function OverviewSecurityNotice({ appId, repository, githubCheckedAt, sca
       />
       <div className="security-review__actions">
         <Link className="btn btn--ghost" href={appDetailsSectionHref("security")}>Review security details</Link>
-        {repository && <GitHubRefreshButton loading={loading} unavailable={unavailable} refresh={refresh} />}
+        {repository && <GitHubRefreshButton reason={reason} loading={loading} unavailable={unavailable} refresh={refresh} />}
       </div>
     </section>
   );

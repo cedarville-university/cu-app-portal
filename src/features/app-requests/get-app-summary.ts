@@ -32,7 +32,7 @@ const appSummaryInclude = {
   },
 };
 
-async function actorGithubUsername(actor: PortalActor) {
+async function actorGithubUsername(actor: Pick<PortalActor,"userId">) {
   const user = await prisma.user.findUnique({
     where: { id: actor.userId },
     select: { githubUsername: true },
@@ -41,8 +41,8 @@ async function actorGithubUsername(actor: PortalActor) {
   return user?.githubUsername ?? null;
 }
 
-async function repositoryAccessForActor(
-  actor: PortalActor,
+export async function repositoryAccessForActor(
+  actor: Pick<PortalActor,"userId">,
   app: {
     id: string;
     repositoryAccessStatus: "NOT_REQUESTED" | "INVITED" | "GRANTED" | "FAILED";

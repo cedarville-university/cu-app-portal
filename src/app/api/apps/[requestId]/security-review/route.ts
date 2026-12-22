@@ -1,3 +1,4 @@
+import {refreshCategory} from "@/features/security-review/refresh-error";
 import { canOpenAppDetailsSection } from "@/features/app-details/sections";
 import { appAccessWhere, userHasAdminRole } from "@/features/app-requests/access";
 import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
@@ -29,7 +30,7 @@ async function dependencyReview({ params }: RouteContext, force: boolean) {
     const dependency = await refreshDependencyReview(requestId, app.repositoryUrl, repository, force);
     return Response.json({ repository: app.repositoryUrl, dependency }, { headers });
   } catch (error) {
-    return new Response(null, { status: error instanceof DependencyRefreshTimedOut ? 504 : 502, headers });
+    return new Response(null, { status: error instanceof DependencyRefreshTimedOut ? 504 : 502, headers:{...headers,"X-Review-Error":refreshCategory(error)} });
   }
 }
 

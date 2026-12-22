@@ -496,3 +496,9 @@ describe("prepareImportedRepository", () => {
     });
   });
 });
+
+it("refuses stale consent for an initial conflict review", async()=>{
+ const github={getBranchHead:vi.fn().mockResolvedValue({sha:"changed"}),readRepositoryTextFiles:vi.fn().mockResolvedValue({...files,"app-portal/deployment-manifest.json":"{}"}),commitFiles:vi.fn(),createPullRequestWithFiles:vi.fn()};
+ await expect(prepareImportedRepository({appName:"App",owner:"org",name:"app",defaultBranch:"main",mode:"PULL_REQUEST",reviewHead:"old",github})).rejects.toThrow("review changed");
+ expect(github.createPullRequestWithFiles).not.toHaveBeenCalled();
+});

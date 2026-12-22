@@ -3,6 +3,9 @@ import type { Prisma } from "@prisma/client";
 
 export const AUDIT_EVENTS = [
   "SIGN_IN",
+  "AUTH_FAILURE",
+  "DEPENDENCY_REFRESH_FAILED",
+  "SUPPORT_DRAFT_CREATED",
   "PORTAL_ACCESS_USER_ADDED",
   "PORTAL_ACCESS_USER_REMOVED",
   "PORTAL_ACCESS_GROUP_ADDED",

@@ -1,5 +1,9 @@
 # CU Launch Codex Workspace Plugin Operations
 
+## December 22 experience candidate
+
+Server `1.12.0`, catalog `2026-12-22.experience`, plugin `1.0.19+codex.20261222`. Verify 36 tools after rollout. Deploy both worker images with the portal to include import checks and bounded prerequisite recovery.
+
 ## December 18 MCP sharing
 
 Server `1.11.0`, catalog `2026-12-18.sharing`, and plugin `1.0.18+codex.20261218` add four owner-only tools. Use `list_mcp_access` for managed grants and `search_mcp_groups` for group candidates. After publication, `grant_mcp_access` accepts a Cedarville email or one security group ID. Use `revoke_mcp_access` with a listed principal ID. Both changes use the enrollment worker and require a UUID idempotency key. Refresh the CU Launch tool list after deployment and verify 34 tools. Share the recipient plugin separately. Existing server-specific data restrictions still apply.
@@ -183,6 +187,16 @@ The supported tool list is deliberately narrow:
 28. `get_app_security_review`
 29. `set_app_security_finding_reviewed`
 30. `register_mcp_callback`
+31. `get_launch_guide`
+32. `admin_launch_experience`
+
+### Planning and troubleshooting
+
+The website Help page and `get_launch_guide` without arguments cover project fit and sharing. Owners and administrators may pass `appId` or open the guide from onboarding or App details. This reads the managed branch before preparation and classifies bounded, failed GitHub job evidence for the latest failed attempt. The latest failed attempt also gets a suggested next step in Deployment, onboarding, and `get_publish_status`. Failure categories are hints. The existing publishing workflow reconciles managed prerequisites, and the worker retries a managed GitHub secret write once after a gateway error with a fresh authorization check. Workflow dispatch is never retried by this logic. No raw logs, repair, deployment or ticket submission occurs. Set `draftSupport: true` to prepare and count a draft. Use the support draft with TeamDynamix only after review and explicit authorization. Existing publishing documentation is preserved. Use the suggested review PR for conflicting files after approval.
+
+The Security section and owner-only `get_app_security_review` support a live GitHub read. Pass `refreshDependencies: true` on the first page only. The default remains a saved read. A failed refresh leaves prior evidence in place and reports `refreshFailure`. Use the regular review cursor on subsequent pages.
+
+Administrators can open `/admin/experience` or call `admin_launch_experience` with no arguments. The 30-day report separates app cohorts and unassigned activity. Test names are heuristic. Publish attempts are linked to audit sources and recorded GitHub run IDs. Activity measures portal interactions only. Draft counts reflect generation requests including reloads. They do not establish TeamDynamix ticket creation. The report shows an alert at the third failure with sign-in state for the same short-lived browser marker. This indicates a possible sign-in loop. It does not identify an account. Use the displayed reference to search Events. External notifications are not sent.
 
 `request_github_access` accepts only the signed-in actor's GitHub username already saved in CU Launch settings. The portal records the app, actor, and normalized username before asking GitHub to grant access so later collaborator removal can revoke every recorded identity even if the profile changes.
 
