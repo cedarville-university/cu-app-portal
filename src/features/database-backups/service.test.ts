@@ -39,3 +39,11 @@ it("rejects a foreign owner before listing history", async () => {
 it("requires explicit enrollment", () => {
   expect(sourceFor("missing")).toBeUndefined();
 });
+it("isolates broken enrollment settings", () => {
+  vi.stubEnv("BACKUP_SOURCES", '{"other":{"recipient":"broken"}}');
+  try {
+    expect(sourceFor("missing")).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

@@ -12,6 +12,7 @@ CREATE TABLE "BackupScheduleChange" (
 
 -- CreateTable
 CREATE TABLE "DatabaseBackupSchedule" (
+    "configuredAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "appId" TEXT NOT NULL,
     "actorId" TEXT NOT NULL,
     "binding" TEXT NOT NULL,
@@ -43,6 +44,8 @@ CREATE TABLE "DatabaseBackup" (
 
 -- CreateTable
 CREATE TABLE "DatabaseArchive" (
+    "etag" TEXT NOT NULL,
+    "recipient" TEXT NOT NULL,
     "backupId" TEXT NOT NULL,
     "blob" TEXT NOT NULL,
     "snapshotAt" TIMESTAMP(3) NOT NULL,

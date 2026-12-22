@@ -10,6 +10,8 @@ param imageDigest string = ''
 param sources object = {}
 param exportSecretNames object = {}
 param deployJobs bool = false
+param logWorkspaceName string = 'cula-rimp-import-logs'
+param actionGroupIds array = []
 
 var suffix = uniqueString(resourceGroup().id, 'database-backups')
 var sender = subscriptionResourceId('Microsoft.Authorization/roleDefinitions','69a216fc-b8fb-44d8-bc22-1f3c2cd27a39')
@@ -162,3 +164,33 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for scheduler in [true,false]: 
 }]
 output account string = storage.name
 output credentialVault string = vault.name
+
+resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = { name: logWorkspaceName }
+resource alerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (deployJobs) {
+  name: 'cu-launch-backup-health'
+  location: location
+  kind: 'LogAlert'
+  properties: {
+    displayName: 'CU Launch backup failure, stale archive or missing scheduler heartbeat'
+    enabled: true
+    severity: 2
+    scopes: [logs.id]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    skipQueryValidation: true
+    criteria: {
+      allOf: [{
+        query: '''
+ContainerAppConsoleLogs_CL
+| where ContainerName_s == "backup"
+| summarize heartbeats=countif(Log_s contains "Backup scheduler completed"), failures=countif(Log_s contains "Backup failed" or Log_s contains "Backup job failed" or Log_s contains "Stale scheduled backup")
+| where heartbeats == 0 or failures > 0
+'''
+        timeAggregation: 'Count'
+        operator: 'GreaterThan'
+        threshold: 0
+      }]
+    }
+    actions: {actionGroups: actionGroupIds}
+  }
+}

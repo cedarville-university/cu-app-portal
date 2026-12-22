@@ -13,6 +13,7 @@ async function main() {
     if (process.env.BACKUP_MODE === "scheduler") {
       const sender = client.createSender(queue);
       await sweep((id) => sender.sendMessages({ body: { id } }));
+      console.info("Backup scheduler completed");
       return;
     }
     const receiver = client.createReceiver(queue);

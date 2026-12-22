@@ -33,7 +33,7 @@ export async function sweep(
   const overdue = await prisma.databaseBackupSchedule.findMany({
     where: {
       enabled: true,
-      updatedAt: { lt: new Date(now.getTime() - 26 * 3600000) },
+      configuredAt: { lt: new Date(now.getTime() - 26 * 3600000) },
     },
   });
   for (const schedule of overdue) {
@@ -120,11 +120,15 @@ export async function runBackup(
     );
     failure = "STORAGE_FAILED";
     await deps.blobRequest(blob, "PUT", data, abort.signal);
-    await verifyBytes(
-      await deps.blobRequest(blob, "GET", undefined, abort.signal),
-      metadata.bytes,
-      metadata.digest,
+    const uploaded = await deps.blobRequest(
+      blob,
+      "GET",
+      undefined,
+      abort.signal,
     );
+    const etag = uploaded.headers.get("etag");
+    if (!etag) throw new Error("Missing archive version");
+    await verifyBytes(uploaded, metadata.bytes, metadata.digest);
     failure = "COMMIT_FAILED";
     await checkSource(row);
     abort.signal.throwIfAborted();
@@ -138,6 +142,8 @@ export async function runBackup(
         data: {
           backupId: id,
           blob,
+          etag,
+          recipient: source.recipient,
           ...metadata,
           expiresAt: new Date(metadata.snapshotAt.getTime() + 30 * 86400000),
         },
@@ -152,6 +158,7 @@ export async function runBackup(
     const saved = await prisma.databaseArchive.findUnique({ where: { blob } });
     if (!saved) await deps.blobRequest(blob, "DELETE").catch(() => undefined);
     console.error("Backup failed", id, failure);
+    throw new Error("Backup failed");
   } finally {
     clearInterval(heartbeat);
   }

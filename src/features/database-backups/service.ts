@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { checkPortalAccess } from "@/features/portal-access/service";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod/v3";
 import { prisma } from "@/lib/db";
@@ -18,23 +19,28 @@ export const listInput = z
   .strict();
 export const downloadInput = z.object({ appId: id, backupId: id }).strict();
 
-const sources = z.record(
-  id,
-  z
-    .object({
-      server: z.string().regex(/^[a-z0-9-]+$/),
-      group: id,
-      database: id,
-      login: z.string().regex(/^backup_[a-z0-9_]+$/),
-      recipient: z.string().regex(/^age1[a-z0-9]{58}$/),
-      schedules: z.boolean().default(false),
-    })
-    .strict(),
-);
+const sourceSchema = z
+  .object({
+    server: z.string().regex(/^[a-z0-9-]+$/),
+    group: id,
+    database: id,
+    login: z.string().regex(/^backup_[a-z0-9_]+$/),
+    recipient: z.string().regex(/^age1[a-z0-9]{58}$/),
+    schedules: z.boolean().default(false),
+  })
+  .strict();
 
 export function sourceFor(appId: string) {
-  const config = sources.parse(JSON.parse(process.env.BACKUP_SOURCES || "{}"));
-  return Object.hasOwn(config, appId) ? config[appId] : undefined;
+  try {
+    const config = JSON.parse(process.env.BACKUP_SOURCES || "{}");
+    if (!Object.hasOwn(config, appId)) return undefined;
+    const parsed = sourceSchema.safeParse(config[appId]);
+    if (parsed.success) return parsed.data;
+  } catch {
+    // Never include configuration or parser input in logs.
+  }
+  console.error("Invalid backup enrollment");
+  return undefined;
 }
 
 export function nextRun(time: string, now: Date) {
@@ -52,6 +58,7 @@ export async function authorizeSource(db: Db, actorId: string, appId: string) {
     where: { id: appId, userId: actorId },
     select: {
       azureDatabaseName: true,
+      user: { select: { email: true, entraOid: true } },
       azurePostgresServer: true,
       azureResourceGroup: true,
       publishStatus: true,
@@ -77,17 +84,11 @@ export async function authorizeSource(db: Db, actorId: string, appId: string) {
       azureDatabaseName: source.database,
     },
   });
-  if (matches !== 1) throw missing();
+  if (matches !== 1 || !(await checkPortalAccess(app.user, db)).allowed)
+    throw missing();
   const binding = createHash("sha256")
     .update(
-      JSON.stringify([
-        appId,
-        source.group,
-        source.server,
-        source.database,
-        source.login,
-        source.recipient,
-      ]),
+      JSON.stringify([appId, source.group, source.server, source.database]),
     )
     .digest("hex");
   return { source, binding };
@@ -171,6 +172,7 @@ export async function setDatabaseBackupSchedule(
         data: { appId, key, actorId, enabled, utcTime },
       });
       const settings = {
+        configuredAt: new Date(),
         actorId,
         binding,
         enabled,
@@ -228,6 +230,7 @@ export async function enqueueDue(appId: string, now: Date) {
 }
 
 const metadata = {
+  recipient: true,
   snapshotAt: true,
   expiresAt: true,
   bytes: true,

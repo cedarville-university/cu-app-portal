@@ -727,6 +727,7 @@ model BackupScheduleChange {
 }
 
 model DatabaseBackupSchedule {
+  configuredAt DateTime @default(now())
   appId String @id
   actorId String
   binding String
@@ -757,6 +758,8 @@ model DatabaseBackup {
 }
 
 model DatabaseArchive {
+  etag String
+  recipient String
   backupId String @id
   backup DatabaseBackup @relation(fields: [backupId], references: [id])
   blob String @unique

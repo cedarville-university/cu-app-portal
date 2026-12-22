@@ -3,7 +3,7 @@ import {
   downloadRecord,
   downloadInput,
 } from "@/features/database-backups/service";
-import { blobRequest, verifyBytes } from "@/features/database-backups/storage";
+import { blobRequest } from "@/features/database-backups/storage";
 import { prisma } from "@/lib/db";
 
 export async function GET(
@@ -24,18 +24,27 @@ export async function GET(
     });
   try {
     const record = await downloadRecord(actorId, { appId, backupId });
-    const bytes = await verifyBytes(
-      await blobRequest(record.blob, "GET", undefined, request.signal),
-      record.bytes,
-      record.digest,
+    const response = await blobRequest(
+      record.blob,
+      "GET",
+      undefined,
+      request.signal,
+      record.etag,
     );
+    if (
+      !response.body ||
+      response.headers.get("etag") !== record.etag ||
+      Number(response.headers.get("content-length")) !== record.bytes
+    )
+      throw new Error("Archive changed");
     await downloadRecord(actorId, { appId, backupId });
     await audit("DATABASE_BACKUP_DOWNLOAD");
     const date = record.snapshotAt.toISOString().slice(0, 10);
-    return new Response(new Uint8Array(bytes), {
+    return new Response(response.body, {
       headers: {
         ...headers,
         "Content-Type": "application/octet-stream",
+        "Content-Length": String(record.bytes),
         "X-Content-Type-Options": "nosniff",
         "Content-Disposition": `attachment; filename="${date}-${backupId}.dump.age"`,
       },

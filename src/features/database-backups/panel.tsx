@@ -103,8 +103,8 @@ export async function BackupPanel({
       </p>
       <h3>Backup history</h3>
       <p>
-        Cloud copies expire after 30 days. Downloads require the recovery key
-        held by CU Launch Operations.
+        Cloud copies expire after 30 days. Contact CU Launch Operations for the
+        recovery key before decrypting a download.
       </p>
       {!backups.length && <p>No backups yet.</p>}
       {backups.map(({ id, createdAt, status, trigger, archive, failure }) => (

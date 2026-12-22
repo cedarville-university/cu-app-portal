@@ -29,7 +29,9 @@ vi.mock("./storage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./storage")>()),
   blobRequest: async (_name: string, method: string, bytes?: Buffer) => {
     if (method === "PUT" && bytes) fixture.bytes = Buffer.from(bytes);
-    return new Response(new Uint8Array(fixture.bytes));
+    return new Response(new Uint8Array(fixture.bytes), {
+      headers: { etag: '"v1"', "content-length": String(fixture.bytes.length) },
+    });
   },
 }));
 
@@ -39,7 +41,7 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
     const host = process.env.BACKUP_TEST_SOCKET!;
     expect(host).toMatch(/^\/private\/tmp\/launch-db\.[a-zA-Z0-9]+$/);
     expect(process.env.DATABASE_URL).toBe(
-      "postgresql://backup_test@localhost/postgres?host=" + host,
+      "postgresql://backup_test@localhost/backup_drill?host=" + host,
     );
     const dir = mkdtempSync(join(tmpdir(), "backup-drill-"));
     const key = join(dir, "key.txt");
@@ -114,7 +116,7 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
       const actor = await prisma.user.create({
         data: {
           entraOid: suffix,
-          email: suffix + "@example.invalid",
+          email: suffix + "@cedarville.edu",
           displayName: "Test",
         },
       });
@@ -273,10 +275,82 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
         where: { appId, trigger: "SCHEDULED" },
       });
       expect(scheduled).toHaveLength(1);
+      sql("postgres", "GRANT pg_read_all_data TO " + login);
+      await expect(
+        opts.exportArchive(
+          { database, host, user: login, password: "fixture", recipient },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow();
+      sql("postgres", "REVOKE pg_read_all_data FROM " + login);
       await runBackup(scheduled[0].id, opts);
       expect(
         (await listDatabaseBackups(actor.id, { appId })).backups[0].status,
       ).toBe("READY");
+      const broken = await requestDatabaseBackup(actor.id, {
+        appId,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      await expect(
+        runBackup(broken.backupId, {
+          ...opts,
+          blobRequest: async () => {
+            throw new Error("provider failure");
+          },
+        }),
+      ).rejects.toThrow("Backup failed");
+      expect(
+        await prisma.databaseBackup.findUniqueOrThrow({
+          where: { id: broken.backupId },
+        }),
+      ).toMatchObject({ status: "FAILED", failure: "STORAGE_FAILED" });
+      const stale = await requestDatabaseBackup(actor.id, {
+        appId,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      await expect(
+        runBackup(stale.backupId, {
+          ...opts,
+          blobRequest: async (name, method, data) => {
+            if (method === "PUT")
+              await prisma.databaseBackup.update({
+                where: { id: stale.backupId },
+                data: { lease: "replaced" },
+              });
+            return opts.blobRequest(name, method, data);
+          },
+        }),
+      ).rejects.toThrow("Backup failed");
+      expect(
+        await prisma.databaseArchive.findUnique({
+          where: { backupId: stale.backupId },
+        }),
+      ).toBeNull();
+      await prisma.databaseBackup.update({
+        where: { id: stale.backupId },
+        data: { leaseUntil: new Date(0) },
+      });
+      vi.stubEnv("BACKUP_PASSWORD_" + login, "");
+      await expect(runBackup(stale.backupId, opts)).rejects.toThrow(
+        "Backup failed",
+      );
+      expect(
+        await prisma.databaseBackup.findUniqueOrThrow({
+          where: { id: stale.backupId },
+        }),
+      ).toMatchObject({ status: "FAILED", failure: "SOURCE_UNAVAILABLE" });
+      await prisma.user.update({
+        where: { id: actor.id },
+        data: { email: suffix + "@example.invalid" },
+      });
+      await enqueueDue(appId, new Date(now.getTime() + 86400000));
+      expect(
+        (
+          await prisma.databaseBackupSchedule.findUniqueOrThrow({
+            where: { appId },
+          })
+        ).enabled,
+      ).toBe(false);
       await prisma.appRequest.update({
         where: { id: appId },
         data: { publishStatus: "DELETED" },

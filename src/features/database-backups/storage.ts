@@ -6,6 +6,7 @@ export async function blobRequest(
   method: "GET" | "PUT" | "DELETE",
   data?: Buffer,
   signal?: AbortSignal,
+  etag?: string,
 ) {
   const account = process.env.BACKUP_STORAGE_ACCOUNT || "";
   if (
@@ -31,6 +32,7 @@ export async function blobRequest(
         Authorization: "Bearer " + token.token,
         "x-ms-version": "2023-11-03",
         "x-ms-date": new Date().toUTCString(),
+        ...(etag ? { "If-Match": etag } : {}),
         ...(data
           ? { "x-ms-blob-type": "BlockBlob", "If-None-Match": "*" }
           : {}),

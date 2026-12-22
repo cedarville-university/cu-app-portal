@@ -56,6 +56,17 @@ export async function exportArchive(
         current_setting('server_version_num')::int / 10000 AS major,
         current_database() AS db, current_user AS login,
         ARRAY(SELECT extname || '@' || extversion FROM pg_extension ORDER BY extname) AS extensions,
+        EXISTS(SELECT FROM pg_roles WHERE rolname<>current_user AND pg_has_role(oid,'MEMBER')) OR
+        EXISTS(SELECT FROM pg_namespace WHERE has_schema_privilege(oid,'CREATE')) OR
+        has_database_privilege(current_database(),'CREATE') OR
+        EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind='S'
+          AND (NOT has_sequence_privilege(c.oid,'SELECT') OR has_sequence_privilege(c.oid,'UPDATE,USAGE'))) OR
+        EXISTS(SELECT FROM pg_largeobject_metadata m WHERE lomowner=current_user::regrole
+          OR NOT EXISTS (SELECT FROM aclexplode(m.lomacl) WHERE grantee IN (0,current_user::regrole)
+            AND privilege_type='SELECT')
+          OR EXISTS (SELECT FROM aclexplode(m.lomacl) WHERE grantee IN (0,current_user::regrole)
+            AND privilege_type='UPDATE')) OR
         EXISTS(SELECT FROM pg_roles WHERE rolname=current_user AND
           (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)) OR
         EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
