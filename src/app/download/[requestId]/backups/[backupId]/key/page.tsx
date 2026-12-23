@@ -1,3 +1,4 @@
+import { LocalRestoreGuide } from "@/features/database-backups/local-restore-guide";
 import { prisma } from "@/lib/db";
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
@@ -141,19 +142,14 @@ export default async function KeyPage({
             </form>
           </>
         )}
-        <h2>Decrypt locally</h2>
-        <p>
-          Place the files in a private working directory. Run this command with
-          the downloaded filenames.
-        </p>
-        <code style={{ overflowWrap: "anywhere" }}>
-          age -d -i {backupId}.key.txt -o backup.dump{" "}
-          {archive.snapshotAt.toISOString().slice(0, 10)}-{backupId}.dump.age
-        </code>
-        <p>
-          Restore only to a new isolated PostgreSQL {archive.postgresVersion}{" "}
-          database. Remove the plaintext file when finished.
-        </p>
+        <h2>Decrypt and restore locally</h2>
+        <LocalRestoreGuide
+          backupId={backupId}
+          snapshotAt={archive.snapshotAt}
+          digest={archive.digest}
+          postgresVersion={archive.postgresVersion}
+          extensions={archive.extensions}
+        />
       </section>
     </main>
   );

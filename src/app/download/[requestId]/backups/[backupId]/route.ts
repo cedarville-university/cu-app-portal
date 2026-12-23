@@ -1,3 +1,4 @@
+import { archiveFilename } from "@/features/database-backups/local-restore";
 import { getCurrentUserIdOrNull } from "@/features/app-requests/current-user";
 import {
   downloadRecord,
@@ -39,14 +40,13 @@ export async function GET(
       throw new Error("Archive changed");
     await downloadRecord(actorId, { appId, backupId });
     await audit("DATABASE_BACKUP_DOWNLOAD");
-    const date = record.snapshotAt.toISOString().slice(0, 10);
     return new Response(response.body, {
       headers: {
         ...headers,
         "Content-Type": "application/octet-stream",
         "Content-Length": String(record.bytes),
         "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": `attachment; filename="${date}-${backupId}.dump.age"`,
+        "Content-Disposition": `attachment; filename="${archiveFilename(backupId, record.snapshotAt)}"`,
       },
     });
   } catch {

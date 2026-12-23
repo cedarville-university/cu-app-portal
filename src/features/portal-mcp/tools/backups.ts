@@ -1,3 +1,4 @@
+import { localRestoreGuide } from "@/features/database-backups/local-restore";
 import type { z } from "zod/v3";
 import { getPortalApiOrigin } from "@/features/portal-api/config";
 import {
@@ -88,17 +89,18 @@ export function registerBackupTools(
   register(
     "get_app_database_backup_download",
     "Get backup download",
-    "Owner only. Open the returned CU Launch URL while signed in to download an encrypted archive. Open recoveryUrl for owner verification and key download. Keep keys and contents out of chat.",
+    "Owner only. Open the returned CU Launch URL while signed in to download an encrypted archive. Open recoveryUrl for owner verification and key download. Use localRestore for Windows, macOS or Linux installation, SHA-256 verification, decryption and isolated local PostgreSQL restore commands. Keep keys and contents out of chat.",
     downloadInput,
     true,
     async (actor, input) => {
-      const { digest, expiresAt, postgresVersion, extensions } =
+      const { digest, expiresAt, postgresVersion, extensions, snapshotAt } =
         await downloadRecord(actor, input);
       return {
         digest,
         expiresAt,
         postgresVersion,
         extensions,
+        localRestore: localRestoreGuide(input.backupId, snapshotAt),
         recoveryUrl:
           getPortalApiOrigin() +
           downloadPath(input.appId, input.backupId) +

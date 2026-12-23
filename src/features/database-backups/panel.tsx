@@ -1,3 +1,4 @@
+import { LocalRestoreGuide } from "@/features/database-backups/local-restore-guide";
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { resolveCurrentUserId } from "@/features/app-requests/current-user";
@@ -142,29 +143,14 @@ export async function BackupPanel({
                 {archive.expiresAt.toUTCString()}
               </p>
               <details>
-                <summary>Restore locally</summary>
-                <p>
-                  Verify the file with SHA-256{" "}
-                  <code style={{ overflowWrap: "anywhere" }}>
-                    {archive.digest}
-                  </code>
-                  . Use an approved isolated PostgreSQL{" "}
-                  {archive.postgresVersion} instance with{" "}
-                  {archive.extensions.join(", ")}. Disable external
-                  integrations.
-                </p>
-                <p>
-                  With the recovery key, run{" "}
-                  <code>
-                    age -d -i {id}.key.txt -o backup.dump FILE.dump.age
-                  </code>
-                  . Restore to a fresh empty local database with{" "}
-                  <code>
-                    pg_restore --exit-on-error --no-owner --no-acl -h localhost
-                    -d empty_test backup.dump
-                  </code>
-                  . Remove the decrypted file after testing.
-                </p>
+                <summary>Restore locally on Windows, macOS or Linux</summary>
+                <LocalRestoreGuide
+                  backupId={id}
+                  snapshotAt={archive.snapshotAt}
+                  digest={archive.digest}
+                  postgresVersion={archive.postgresVersion}
+                  extensions={archive.extensions}
+                />
               </details>
             </>
           )}

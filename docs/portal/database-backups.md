@@ -27,15 +27,26 @@ The portal checks the Entra authentication time, owner, current app binding, arc
 
 The PostgreSQL 16 job holds a read-only snapshot during export, encrypts the custom dump with age and verifies uploaded bytes before marking it ready. The pilot limits encrypted output to 128 MiB and export time to ten minutes. The portal checks the recorded ETag before streaming a file. Expected extensions, column schema digest and SHA-256 for the encrypted file are in the backup history. Preserve these together with the app revision and the key reference in the recovery record. External files, server roles, app secrets and integrations need separate recovery arrangements.
 
-Download the same archive from the portal or the authenticated Codex link on an approved isolated host. Check the encrypted file against the recorded digest. Provision a fresh, empty PostgreSQL 16 database with the listed extensions and an unprivileged test owner. Disable all production integrations, outbound actions and automatic migrations. Confirm the test server and database name before running the commands.
+Open **Restore locally** in backup history or **Decrypt and restore locally** on the key page. In Codex use the download tool’s `localRestore` commands. Download the encrypted archive and matching key into a new private folder outside cloud sync on an approved isolated machine. Open a terminal in that folder. The portal fills in the actual filenames. Adjust them for any browser renames.
+
+| Platform | Install [age](https://github.com/FiloSottile/age#installation) | Check the encrypted file |
+| --- | --- | --- |
+| Windows PowerShell | `winget install --id FiloSottile.age` then reopen PowerShell | `(Get-FileHash -Algorithm SHA256 -LiteralPath "FILE.dump.age").Hash` |
+| macOS Terminal with Homebrew | `brew install age` | `shasum -a 256 "FILE.dump.age"` |
+| Ubuntu 22.04+ or Debian 12+ | `sudo apt update && sudo apt install age` | `sha256sum "FILE.dump.age"` |
+| Fedora | `sudo dnf install age` | `sha256sum "FILE.dump.age"` |
+
+Check `age --version`. Compare the SHA-256 value with the backup digest, ignoring case. Stop on a mismatch. Decrypt with `age --decrypt -i "BACKUP_ID.key.txt" -o "BACKUP_ID.dump" "FILE.dump.age"` after replacing filenames and checking that the output file does not exist.
+
+Install the matching [PostgreSQL](https://www.postgresql.org/download/) version with command-line tools and the listed extensions. Disable integrations, external actions and automatic migrations. Verify that 127.0.0.1 port 5432 reaches the isolated instance with no forwarding. Replace `local_user` with a non-admin local role allowed to create databases. Run each command separately. Stop on any error, including an existing database. Only restore to the database just created.
 
 ```sh
-shasum -a 256 FILE.dump.age
-age -d -i key.txt -o backup.dump FILE.dump.age
-pg_restore --exit-on-error --no-owner --no-acl -h localhost -d empty_test backup.dump
+createdb -h 127.0.0.1 -p 5432 -U local_user -T template0 empty_test
+pg_restore -h 127.0.0.1 -p 5432 -U local_user --exit-on-error --single-transaction --no-owner --no-acl --no-tablespaces -d empty_test "BACKUP_ID.dump"
+psql -h 127.0.0.1 -p 5432 -U local_user -X -d empty_test -c "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND table_type = 'BASE TABLE' ORDER BY 1, 2;"
 ```
 
-Recreate test-only grants. Verify Badgeboard review history, checklist findings, badge decisions, revision notes, reviewer work and their relationships. Record counts and timing without copying sensitive records. Remove temporary plaintext and the isolated instance. Obtain CTL confirmation of recovery, authorized handoff, retention, cadence and future drills before closing [ticket 31335802](https://cedarville.teamdynamix.com/TDNext/Apps/634/Tickets/TicketDet?TicketID=31335802).
+Store the key separately from the encrypted file after use. Recreate test-only grants. Verify Badgeboard review history, checklist findings, badge decisions, revision notes, reviewer work and their relationships. Record counts and timing without copying sensitive records. Remove temporary plaintext and the isolated instance. Obtain CTL confirmation of recovery, authorized handoff, retention, cadence and future drills before closing [ticket 31335802](https://cedarville.teamdynamix.com/TDNext/Apps/634/Tickets/TicketDet?TicketID=31335802).
 
 ## Repeatable synthetic test
 

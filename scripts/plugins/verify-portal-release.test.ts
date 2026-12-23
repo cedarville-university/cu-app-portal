@@ -101,7 +101,7 @@ describe("portal release catalog verification", () => {
     for (const name of ["request_app_database_backup", "list_app_database_backups", "set_app_database_backup_schedule", "get_app_database_backup_download"]) {
       expect(snapshot.tools.some((item: { name: string }) => item.name === name)).toBe(true);
     }
-    expect(snapshot).toMatchObject({ serverInfo: { name: "cedarville-app-portal", version: "1.13.2" }, catalogRevision: "2026-12-23.owner-keys" });
+    expect(snapshot).toMatchObject({ serverInfo: { name: "cedarville-app-portal", version: "1.13.3" }, catalogRevision: "2026-12-23.local-restore" });
     expect(catalogDigest(snapshot.tools)).toMatch(/^[a-f0-9]{64}$/);
   });
 });

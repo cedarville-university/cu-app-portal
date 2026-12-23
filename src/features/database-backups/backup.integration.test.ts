@@ -295,7 +295,7 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
       const listed = await tools.get("list_app_database_backups")({ appId });
       expect(listed.structuredContent.schedule.enabled).toBe(true);
       expect(listed.structuredContent.backups[0].id).toBe(backupId);
-      const { downloadUrl, digest, recoveryUrl } = (
+      const { downloadUrl, digest, recoveryUrl, localRestore } = (
         await tools.get("get_app_database_backup_download")({ appId, backupId })
       ).structuredContent;
       expect(downloadUrl).toBe(
@@ -310,6 +310,11 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
         });
       const response = await get();
       expect(response.status).toBe(200);
+      expect(response.headers.get("content-disposition")).toBe(
+        'attachment; filename="' + localRestore.archive + '"',
+      );
+      expect(localRestore.key).toBe(backupId + ".key.txt");
+      expect(localRestore.decrypt).toContain(localRestore.archive);
       const bytes = Buffer.from(await response.arrayBuffer());
       expect(bytes.equals(fixture.bytes)).toBe(true);
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(digest);

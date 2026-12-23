@@ -9,7 +9,20 @@ description: Use when a Cedarville employee says "add this to CU Launch", wants 
 
 For owners of managed PostgreSQL databases, CU Launch prepares read-only credentials and encryption automatically on demand. Daily schedules start disabled and require explicit opt-in. Use `list_app_database_backups` with the app ID and follow nextCursor. On explicit request use `request_app_database_backup` or `set_app_database_backup_schedule` with a new UUID per change. Reuse the UUID and inputs for uncertain retries. Confirm daily UTC time, use enabled=false to pause, and check the recorded schedule. Queued backups require a later read for READY. Cloud retention is 30 days.
 
-Use `get_app_database_backup_download` for the selected app and backup ID. Give the owner downloadUrl for the encrypted archive and recoveryUrl for the separate key. The owner must sign in again with Microsoft, verify the backup, and explicitly confirm on their own trusted device. Never automate confirmation, read the key, or request it in chat. Keep archive data and recovery keys out of chat. On an approved isolated machine verify the SHA-256 digest, store the downloaded key separately, and decrypt with `age -d -i BACKUP_ID.key.txt -o backup.dump FILE.dump.age`. With the listed PostgreSQL major version and extensions installed and integrations disabled, use `pg_restore --exit-on-error --no-owner --no-acl -h localhost -d empty_test backup.dump` against a fresh local test database. Verify recovered records and remove temporary plaintext.
+Use `get_app_database_backup_download` for the selected app and backup ID. Give the owner downloadUrl for the encrypted archive and recoveryUrl for the separate key. The owner must sign in again with Microsoft, verify the backup, and explicitly confirm on their own trusted device. Never automate confirmation, read the key, or request it in chat. Keep archive data and recovery keys out of chat.
+
+### Decrypt and restore a backup locally
+
+For local recovery, use the selected backup’s `localRestore` instructions from the download tool. Show only the relevant platform if known. Use its exact filenames and quoted commands, adjusting for any browser renames. The owner runs these commands on an approved isolated device in a new private folder outside cloud sync. Keep key material, plaintext and database records out of chat and logs.
+
+1. Install age and run `age --version`. See the [official installation options](https://github.com/FiloSottile/age#installation) if needed.
+   - Windows PowerShell users run `winget install --id FiloSottile.age`, reopen PowerShell and use `(Get-FileHash -Algorithm SHA256 -LiteralPath "FILE.dump.age").Hash`.
+   - macOS Terminal users run `brew install age` with Homebrew and use `shasum -a 256 "FILE.dump.age"`.
+   - Linux users run `sudo apt update && sudo apt install age` on Ubuntu 22.04+ or Debian 12+, or `sudo dnf install age` on Fedora. Use `sha256sum "FILE.dump.age"`.
+2. Compare the encrypted file hash to `digest` ignoring case. Stop on mismatch. Use `localRestore.decrypt` to run `age --decrypt -i "BACKUP_ID.key.txt" -o "BACKUP_ID.dump" "FILE.dump.age"` with the actual files. Avoid overwriting an existing dump.
+3. Install and start the matching [PostgreSQL](https://www.postgresql.org/download/) major version with the listed extensions and command-line tools available. Confirm an isolated local server, no port forwarding and disabled external integrations. In the returned commands replace `local_user` with a non-admin local role with database creation rights and verify the local port. Never use production credentials.
+4. Show `localRestore.create` (createdb using template0) and `localRestore.restore` (pg_restore with --exit-on-error, --single-transaction, --no-owner and --no-acl) separately. Run one step at a time. Stop on any error, including an existing database. Restore only to the newly created database.
+5. Use `localRestore.verify` to list user tables with psql. Check expected records locally. Delete the plaintext dump, store the key separately from the archive and remove the test database when finished.
 
 Operate portal records with the CU Launch tools. This workspace skill is not the generated app-local `cu-app-portal` skill, which governs work inside one existing managed repository.
 
