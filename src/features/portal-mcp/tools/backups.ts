@@ -64,7 +64,7 @@ export function registerBackupTools(
   register(
     "request_app_database_backup",
     "Queue a database backup",
-    "Owner only. Queue an encrypted PostgreSQL backup for an enrolled app on explicit request. Reuse the UUID for retries.",
+    "Owner only. Queue an encrypted PostgreSQL backup for a managed app on explicit request. Reuse the UUID for retries.",
     requestInput,
     false,
     requestDatabaseBackup,

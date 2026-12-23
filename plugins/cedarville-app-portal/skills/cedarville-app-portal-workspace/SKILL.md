@@ -7,7 +7,7 @@ description: Use when a Cedarville employee says "add this to CU Launch", wants 
 
 ## PostgreSQL backups
 
-For enrolled owners, use `list_app_database_backups` with the app ID and follow nextCursor. On explicit request use `request_app_database_backup` or `set_app_database_backup_schedule` with a new UUID per change. Reuse the UUID and inputs for uncertain retries. Confirm daily UTC time, use enabled=false to pause, and check the recorded schedule. Queued backups require a later read for READY. Cloud retention is 30 days.
+For owners of managed PostgreSQL databases, CU Launch prepares read-only credentials and encryption automatically on demand. Daily schedules start disabled and require explicit opt-in. Use `list_app_database_backups` with the app ID and follow nextCursor. On explicit request use `request_app_database_backup` or `set_app_database_backup_schedule` with a new UUID per change. Reuse the UUID and inputs for uncertain retries. Confirm daily UTC time, use enabled=false to pause, and check the recorded schedule. Queued backups require a later read for READY. Cloud retention is 30 days.
 
 Use `get_app_database_backup_download` for the selected app and backup ID. Give the owner the returned authenticated portal link. Keep archive data and recovery keys out of chat. On an approved isolated machine verify the SHA-256 digest, obtain the recovery key separately from Operations, and decrypt with `age -d -i key.txt -o backup.dump FILE.dump.age`. With the listed PostgreSQL major version and extensions installed and integrations disabled, use `pg_restore --exit-on-error --no-owner --no-acl -h localhost -d empty_test backup.dump` against a fresh local test database. Verify recovered records and remove temporary plaintext.
 

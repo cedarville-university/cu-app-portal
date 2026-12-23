@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { redirect, notFound } from "next/navigation";
+import { redirect } from "next/navigation";
 import { resolveCurrentUserId } from "@/features/app-requests/current-user";
 import { PortalApiError } from "@/features/portal-api/errors";
 import {
@@ -46,13 +46,25 @@ export async function BackupPanel({
   cursor?: string;
   result?: string;
 }) {
-  const { backups, schedule, nextCursor, schedulesAllowed } =
-    await listDatabaseBackups(userId, { appId, cursor }).catch(() =>
-      notFound(),
+  const history = await listDatabaseBackups(userId, { appId, cursor }).catch(
+    () => null,
+  );
+  if (!history)
+    return (
+      <section className="card">
+        <p role="status">
+          Backups are unavailable for this database. Contact CU Launch
+          Operations if this persists.
+        </p>
+      </section>
     );
+  const { backups, schedule, nextCursor, schedulesAllowed } = history;
   const busy = backups.some((b) => ["QUEUED", "RUNNING"].includes(b.status));
   const messages = new Map([
-    ["backup", "Backup queued."],
+    [
+      "backup",
+      "Backup queued. CU Launch will prepare read-only access and encrypt your backup. Refresh for status.",
+    ],
     ["schedule", "Schedule saved."],
     ["CONFLICT", "A backup is already in progress."],
     ["RATE_LIMITED", "The hourly backup limit has been reached."],
@@ -80,7 +92,7 @@ export async function BackupPanel({
             <input
               type="checkbox"
               name="enabled"
-              defaultChecked={schedule?.enabled}
+              defaultChecked={schedule?.enabled ?? false}
             />{" "}
             Run daily
           </label>{" "}

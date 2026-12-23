@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { prisma } from "@/lib/db";
+import { Client } from "pg";
+import { grantReadAccess } from "./provision";
 import { exportArchive } from "./export";
 import {
   enqueueDue,
@@ -115,6 +117,37 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
       GRANT SELECT ON ALL TABLES IN SCHEMA badgeboard TO ${login};
       GRANT SELECT ON ALL SEQUENCES IN SCHEMA badgeboard TO ${login}`,
       );
+      const binding = createHash("sha256").update(suffix).digest("hex");
+      const generated = "backup_" + binding.slice(0, 32);
+      const admin = new Client({ host, database, user: "backup_test" });
+      await admin.connect();
+      try {
+        await grantReadAccess(admin, generated, binding);
+        await grantReadAccess(admin, generated, binding);
+        expect(
+          sql(
+            database,
+            `SELECT has_table_privilege('${generated}','badgeboard.course_work','SELECT'),has_table_privilege('${generated}','badgeboard.course_work','UPDATE'),rolcanlogin FROM pg_roles WHERE rolname='${generated}'`,
+          ),
+        ).toBe("t|f|f");
+        const other = readFileSync(
+          "workers/database-backup/check-other-database.sql",
+          "utf8",
+        ).replaceAll(":'export_login'", "'" + generated + "'");
+        expect(sql(target, other)).toBe("t");
+        sql(
+          target,
+          `CREATE TABLE other_app(id int); GRANT SELECT ON other_app TO PUBLIC`,
+        );
+        expect(sql(target, other)).toBe("f");
+        sql(target, "DROP TABLE other_app");
+        sql(database, `GRANT pg_read_all_data TO ${generated}`);
+        await expect(
+          grantReadAccess(admin, generated, binding),
+        ).rejects.toThrow("Unmanaged role");
+      } finally {
+        await admin.end();
+      }
       const actor = await prisma.user.create({
         data: {
           entraOid: suffix,

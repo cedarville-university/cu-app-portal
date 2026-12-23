@@ -47,3 +47,40 @@ it("isolates broken enrollment settings", () => {
     vi.unstubAllEnvs();
   }
 });
+
+it("derives access only inside the configured server and respects schedule holds", () => {
+  vi.stubEnv("BACKUP_SERVER", "managed");
+  vi.stubEnv("BACKUP_GROUP", "apps");
+  vi.stubEnv("BACKUP_SCHEDULE_HOLD", "held");
+  vi.stubEnv("BACKUP_SOURCES", "{}");
+  const target = {
+    azureResourceGroup: "apps",
+    azurePostgresServer: "managed",
+    azureDatabaseName: "db_fixture",
+  };
+  try {
+    const source = sourceFor("owner-app", target);
+    expect(source?.recipient).toBeNull();
+    expect(source?.login).toMatch(/^backup_[0-9a-f]{32}$/);
+    expect(source?.schedules).toBe(true);
+    expect(sourceFor("held", target)?.schedules).toBe(false);
+    expect(sourceFor("held", target)?.login).not.toEqual(source?.login);
+    expect(
+      sourceFor("app", { ...target, azureResourceGroup: "foreign" }),
+    ).toBeUndefined();
+    expect(
+      sourceFor("app", { ...target, azurePostgresServer: "foreign" }),
+    ).toBeUndefined();
+    for (const azureDatabaseName of [
+      "postgres",
+      "db_bad;sql",
+      "azure_sys",
+      "db_" + "x".repeat(61),
+    ])
+      expect(
+        sourceFor("app", { ...target, azureDatabaseName }),
+      ).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

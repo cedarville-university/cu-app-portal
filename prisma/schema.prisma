@@ -739,6 +739,7 @@ model DatabaseBackupSchedule {
 }
 
 model DatabaseBackup {
+  preparedUntil DateTime?
   id String @id @default(cuid())
   appId String
   actorId String

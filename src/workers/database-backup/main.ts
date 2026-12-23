@@ -1,9 +1,19 @@
 import { ManagedIdentityCredential } from "@azure/identity";
 import { ServiceBusClient } from "@azure/service-bus";
 import { prisma } from "@/lib/db";
+import { provisionPending } from "@/features/database-backups/provision";
 import { runBackup, sweep } from "@/features/database-backups/worker";
 
 async function main() {
+  if (process.env.BACKUP_MODE === "provision") {
+    try {
+      await provisionPending();
+      console.info("Backup provisioner completed");
+    } finally {
+      await prisma.$disconnect();
+    }
+    return;
+  }
   const client = new ServiceBusClient(
     process.env.BACKUP_NAMESPACE!,
     new ManagedIdentityCredential({ clientId: process.env.BACKUP_CLIENT_ID }),

@@ -8,6 +8,13 @@ param registryName string
 param pullIdentityName string
 param imageDigest string = ''
 param sources object = {}
+param backupServer string = 'psql-cu-apps-published'
+param backupGroup string = 'rg-cu-apps-published'
+param scheduleHold string = 'cmwttx2ow003gr8j48a7jm1fn'
+param publisherVault string = 'cularimp-iqif7jtatmvw6-k'
+param publisherIdentity string = 'cu-launch-publish-worker'
+param directoryAudience string = '420be1cc-9b1b-4e08-8c84-2401e34a0819'
+param adminLogin string = 'portaladmin'
 param exportSecretNames object = {}
 param deployJobs bool = false
 param logWorkspaceName string = 'cula-rimp-import-logs'
@@ -102,7 +109,22 @@ resource queueAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for
 }]
 resource pull 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: pullIdentityName }
 resource environment 'Microsoft.App/managedEnvironments@2024-03-01' existing = { name: environmentName }
+resource publisher 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: publisherIdentity }
+resource adminVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: publisherVault }
+var common = [
+  {name:'BACKUP_DIRECTORY_AUDIENCE',value:directoryAudience}
+  {name: 'BACKUP_SERVER', value: backupServer}
+  {name: 'BACKUP_GROUP', value: backupGroup}
+  {name: 'BACKUP_VAULT', value: vault.name}
+  {name: 'BACKUP_SCHEDULE_HOLD', value: scheduleHold}
+  {name: 'BACKUP_SOURCES', value: string(sources)}
+]
 var names = union({ DATABASE_URL: 'backup-portal-url' },exportSecretNames)
+var jobSecrets = [for entry in items(names): {
+  name: toLower(replace(entry.key,'_','-'))
+  keyVaultUrl: 'https://${vault.name}${az.environment().suffixes.keyvaultDns}/secrets/${entry.value}'
+  identity: identity.id
+}]
 var secretEnv = [for entry in items(names): { name: entry.key, secretRef: toLower(replace(entry.key,'_','-')) }]
 resource jobs 'Microsoft.App/jobs@2025-01-01' = [for scheduler in [true,false]: if (deployJobs) {
   name: scheduler ? 'cu-launch-backup-scheduler' : 'cu-launch-backup-worker'
@@ -140,19 +162,14 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for scheduler in [true,false]: 
         }
       }
       registries: [{server: '${registryName}.azurecr.io', identity: pull.id}]
-      secrets: [for entry in items(names): {
-        name: toLower(replace(entry.key,'_','-'))
-        keyVaultUrl: '${vault.properties.vaultUri}secrets/${entry.value}'
-        identity: identity.id
-      }]
+      secrets: jobSecrets
     }
     template: {
       containers: [{
         name: 'backup'
         image: '${registryName}.azurecr.io/database-backup@${imageDigest}'
         resources: {cpu: json('1'), memory: '2Gi'}
-        env: concat([
-          { name: 'BACKUP_SOURCES', value: string(sources) }
+        env: concat(common,[
           { name: 'BACKUP_CLIENT_ID', value: identity.properties.clientId }
           { name: 'BACKUP_MODE', value: scheduler ? 'scheduler' : 'worker' }
           { name: 'BACKUP_NAMESPACE', value: '${bus.name}.servicebus.windows.net' }
@@ -162,6 +179,56 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for scheduler in [true,false]: 
     }
   }
 }]
+resource portalSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = {
+  parent: vault
+  name: 'backup-portal-url'
+}
+resource readPortal 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployJobs) {
+  name: guid(portalSecret.id,publisher.id,secretsReader)
+  scope: portalSecret
+  properties: { principalId:publisher.properties.principalId,principalType:'ServicePrincipal',roleDefinitionId:secretsReader }
+}
+// Provisioning is a separate job in the existing publishing trust boundary.
+// No export containers receive the admin reference or publisher identity.
+resource provision 'Microsoft.App/jobs@2025-01-01' = if (deployJobs) {
+  name: 'cu-launch-backup-provision'
+  location: location
+  dependsOn: [readPortal]
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${publisher.id}': {}, '${pull.id}': {} }
+  }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Schedule'
+      replicaTimeout: 240
+      replicaRetryLimit: 0
+      scheduleTriggerConfig: {cronExpression:'* * * * *',parallelism:1,replicaCompletionCount:1}
+      registries: [{server:'${registryName}.azurecr.io',identity:pull.id}]
+      secrets: [
+        { name:'database-url', keyVaultUrl:'${vault.properties.vaultUri}secrets/backup-portal-url', identity:publisher.id }
+        { name:'publisher-admin', keyVaultUrl:'${adminVault.properties.vaultUri}secrets/publish-postgres-admin-password', identity:publisher.id }
+      ]
+    }
+    template: {
+      containers: [{
+        name: 'provision'
+        image: '${registryName}.azurecr.io/database-backup@${imageDigest}'
+        resources: {cpu:json('0.5'),memory:'1Gi'}
+        env: concat(common,[
+          {name:'DATABASE_URL',secretRef:'database-url'}
+          {name:'BACKUP_MODE',value:'provision'}
+          {name:'BACKUP_CLIENT_ID',value:publisher.properties.clientId}
+          {name:'BACKUP_RECOVERY_VAULT',value:'kv-cul-key-${suffix}'}
+          {name:'AZURE_PUBLISH_POSTGRES_ADMIN_USER',value:adminLogin}
+          {name:'AZURE_PUBLISH_POSTGRES_ADMIN_PASSWORD',secretRef:'publisher-admin'}
+        ])
+      }]
+    }
+  }
+}
 output account string = storage.name
 output credentialVault string = vault.name
 
@@ -182,9 +249,9 @@ resource alerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (deploy
       allOf: [{
         query: '''
 ContainerAppConsoleLogs_CL
-| where ContainerName_s == "backup"
-| summarize heartbeats=countif(Log_s contains "Backup scheduler completed"), failures=countif(Log_s contains "Backup failed" or Log_s contains "Backup job failed" or Log_s contains "Stale scheduled backup")
-| where heartbeats == 0 or failures > 0
+| where ContainerName_s in ("backup","provision")
+| summarize heartbeats=countif(Log_s contains "Backup scheduler completed"), provisions=countif(Log_s contains "Backup provisioner completed"), failures=countif(Log_s contains "Backup failed" or Log_s contains "Backup job failed" or Log_s contains "Stale scheduled backup")
+| where heartbeats == 0 or provisions == 0 or failures > 0
 '''
         timeAggregation: 'Count'
         operator: 'GreaterThan'

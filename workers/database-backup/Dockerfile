@@ -17,6 +17,7 @@ RUN rm /usr/local/bin/gosu
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends age ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+COPY workers/database-backup/check-other-database.sql ./workers/database-backup/check-other-database.sql
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /runtime/node_modules ./node_modules
 COPY --from=build /workspace/node_modules/.prisma ./node_modules/.prisma

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseBackup } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { authorizeSource, enqueueDue } from "./service";
+import { readAccess } from "./credentials";
+import { authorizeSource, enqueueDue, sourceFor } from "./service";
 import { blobRequest, verifyBytes } from "./storage";
 import { exportArchive } from "./export";
 
@@ -22,10 +23,24 @@ export async function sweep(
     take: 100,
   });
   for (const row of work) {
-    if (row.attempts >= 3) {
+    const awaitingAccess =
+      !!process.env.BACKUP_SERVER &&
+      !sourceFor(row.appId) &&
+      (!row.preparedUntil ||
+        row.preparedUntil.getTime() <= now.getTime() + 120000);
+    if (
+      awaitingAccess &&
+      row.status === "QUEUED" &&
+      now.getTime() - row.createdAt.getTime() < 15 * 60000
+    )
+      continue;
+    if (row.attempts >= 3 || awaitingAccess) {
       await prisma.databaseBackup.updateMany({
         where: { id: row.id, ...pending(now) },
-        data: { status: "FAILED", failure: "WORKER_TIMEOUT" },
+        data: {
+          status: "FAILED",
+          failure: awaitingAccess ? "ACCESS_TIMEOUT" : "WORKER_TIMEOUT",
+        },
       });
       console.error("Backup failed", row.id);
     } else await send(row.id);
@@ -50,7 +65,7 @@ export async function sweep(
   }
 }
 
-async function checkSource(row: DatabaseBackup) {
+export async function checkSource(row: DatabaseBackup) {
   const { source, binding } = await authorizeSource(
     prisma,
     row.actorId,
@@ -105,7 +120,12 @@ export async function runBackup(
   try {
     const row = await prisma.databaseBackup.findFirstOrThrow({ where: own() });
     const source = await checkSource(row);
-    const password = process.env["BACKUP_PASSWORD_" + source.login];
+    const { password, recipient } = source.recipient
+      ? {
+          password: process.env["BACKUP_PASSWORD_" + source.login],
+          recipient: source.recipient,
+        }
+      : await readAccess(row.binding, row.id);
     if (!password) throw new Error("Export credentials unavailable");
     failure = "EXPORT_FAILED";
     const { data, metadata } = await deps.exportArchive(
@@ -114,7 +134,7 @@ export async function runBackup(
         database: source.database,
         user: source.login,
         password,
-        recipient: source.recipient,
+        recipient,
       },
       abort.signal,
     );
@@ -143,7 +163,7 @@ export async function runBackup(
           backupId: id,
           blob,
           etag,
-          recipient: source.recipient,
+          recipient,
           ...metadata,
           expiresAt: new Date(metadata.snapshotAt.getTime() + 30 * 86400000),
         },

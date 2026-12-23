@@ -13,7 +13,7 @@ export const getAppDetailsHeader = cache(async (requestId: string) => {
   const where = appAccessWhere(requestId, userId, isAdmin);
   const app = await prisma.appRequest.findFirst({
     where,
-    select: { id: true, userId: true, appName: true, publishStatus: true, primaryPublishUrl: true, publishUrl: true },
+    select: { id: true, userId: true, appName: true, publishStatus: true, azureDatabaseName: true, azurePostgresServer: true, azureResourceGroup: true, primaryPublishUrl: true, publishUrl: true },
   });
   return app ? { app, where, userId, isAdmin } : null;
 });

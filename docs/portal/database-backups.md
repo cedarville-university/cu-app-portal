@@ -2,29 +2,18 @@
 
 App owners open **App details → Advanced → Backups**. On-demand requests enter a durable queue. The scheduler checks every minute, including for interrupted work, even when daily backups are off. The pilot permits three manual requests per hour and one active backup per app. Daily backups use UTC. A missed schedule produces one current backup. Cloud copies expire after 30 days. Azure lifecycle deletion runs asynchronously.
 
-## Enroll an app
+## Automatic provisioning
 
-1. Apply migration `20261222221500_database_backups` to the portal. Deploy `infra/database-backup-worker/main.bicep` with the portal runtime principal and the existing environment, Service Bus, registry and pull identity names. The default deployment provisions storage with anonymous and shared-key access disabled, a queue, identity and a credential vault. It starts no jobs. The portal has blob reader access and the worker has blob contributor access on the backups container. Both use managed identity over HTTPS.
-2. Operations creates a dedicated portal database login and assigns the group from [portal-grants.sql](../../workers/database-backup/portal-grants.sql). Store its TLS connection string as `backup-portal-url` in the dedicated credential vault. Only place worker-readable secrets in this vault. If portal admission uses groups, configure the worker's existing directory client settings through the secret mapping so revocation can be checked. Missing admission evidence blocks export.
-3. In the selected application's managed database provision a unique `backup_...` login with no role memberships or administrative attributes. Grant CONNECT, USAGE on application schemas and SELECT on all required tables, sequences and large objects. Include future objects in the schema owner's default privileges. Check effective PUBLIC grants, column grants and security-definer functions. Run [check-other-database.sql](../../workers/database-backup/check-other-database.sql) with `psql -X -v ON_ERROR_STOP=1 -v export_login=backup_example` in every other app database from the existing authorized Azure administration environment. Require every result to be true. Repeat after privilege changes. The pilot rejects row security, foreign tables, broad role membership and unsupported PostgreSQL versions. Keep the publisher admin credential out of both jobs. Store the dedicated export password in the backup credential vault.
-4. Operations designates a recovery custodian. Generate an age X25519 recipient using `age-keygen -pq=false -o key.txt` with age 1.4 on an approved recovery system. Escrow the identity separately from the worker, portal, logs and archives. Retain old keys through the lifetime of all downloaded copies. Use only the public recipient from `age-keygen -y key.txt` in deployment settings.
-5. Configure the same approved mapping in the jobs' `sources` parameter and the portal's `BACKUP_SOURCES` JSON setting. Use the actual immutable app ID and recorded group, server and database. The portal also needs `BACKUP_STORAGE_ACCOUNT` from the deployment output. Keep schedules disabled for Badgeboard pending CTL agreement. Configure only disposable apps with schedules enabled for the initial drill.
+Managed PostgreSQL owners see Backups under Advanced. A new app has no schedule. Only an explicit owner change enables daily runs. The Badgeboard schedule remains on hold. A missing server, ambiguous binding or denied identity blocks export. Neither user interface accepts database locations, role names or keys.
 
-```json
-{
-  "exampleAppId": {
-    "server": "example-server",
-    "group": "example-group",
-    "database": "example_database",
-    "login": "backup_example",
-    "recipient": "<approved age1 public recipient>",
-    "schedules": false
-  }
-}
-```
+1. Apply the portal migrations, including `20261223144500_automatic_backup_access`. Deploy the base resources in `infra/database-backup-worker/main.bicep` with jobs off, then `provisioning.bicep` for the recovery vault and vault-scoped write-only secret grants.
+2. For a new environment only, deploy and run `bootstrap.bicep` with the reviewed private image digest. The job uses the existing publishing identity and portal connection reference to apply `portal-grants.sql` and store the dedicated worker connection as `backup-portal-url`. Verify success, then remove the bootstrap job. Do not rerun to rotate an existing login.
+3. Configure the portal's `BACKUP_SERVER`, `BACKUP_GROUP`, `BACKUP_STORAGE_ACCOUNT`, and `BACKUP_SCHEDULE_HOLD` (comma-separated app IDs) to match the jobs. Set `BACKUP_JOB_IDENTITIES` to the comma-separated object ID/client ID pairs of the backup and provisioning identities. The managed directory API must be enabled. Only those identities can request an owner admission check. Set the same server, group, audience and hold in the worker template. Keep the hold for Badgeboard pending CTL approval.
+4. Run `npm run preflight:workers -- database-backup`, build the image in the private registry, scan it, and deploy `main.bicep` with the immutable digest, `deployJobs=true`, the logs workspace and approved Operations action group IDs. Monitor scheduler and provisioner heartbeats, failures and stale schedules. If no action group is configured, monitor Azure Monitor alerts directly.
+5. Verify an owner request, readback and download. The separate publisher job refreshes read grants on each request, checks other databases and issues a 30-minute login scoped to the recorded binding. The export worker receives no publisher credential. The scheduler sends only prepared operations to Service Bus. Jobs poll every minute even with all daily schedules off. A new grant or object in a different database that permits cross-app reads blocks the next export. Investigate failed isolation checks before retrying.
+6. Each automatic backup uses a fresh age X25519 key. The private identity is held in the separate recovery vault under `key-` plus the SHA-256 hex digest of the public recipient string (without newline). Only authorize the recovery custodian for that exact key. Keep keys through the lifetime of retained copies. The worker vault contains only the portal login and temporary export credentials with public recipients. Never place private keys or plaintext in logs or support tickets.
 
-6. Run `npm run preflight:workers -- database-backup`. Build the reviewed image in the private registry and pin its sha256 digest as `imageDigest`. Set `exportSecretNames` to a mapping such as `{"BACKUP_PASSWORD_backup_example":"backup-example-password"}`. Use secret names only. Configure the worker Log Analytics workspace and Operations action group IDs. Set `deployJobs=true` and redeploy. Verify role propagation, scheduler heartbeat, job success, and alert routing. Any failed export, missing heartbeat or scheduled backup older than 26 hours warrants investigation. Inspect sanitized failure categories and the operation ID. Disable intake by removing enrollment from both surfaces and jobs, then drain outstanding work before removing privileges.
-7. Validate on a disposable app first. Check owner access on both surfaces, denial for another user, repeated UUID handling, one manual and one scheduled result, and refusal of a corrupt archive. Verify the [plugin release](codex-workspace-plugin.md) and fresh-chat visibility. An enrolled owner must run the production pilot. An administrator cannot download on the owner's behalf.
+The optional legacy `BACKUP_SOURCES` map continues to override automatic provisioning for explicitly configured entries. Leave it empty for new deployments. Disable automatic access by removing the server setting from the portal and jobs. Drain in-flight requests first.
 
 ## Isolated recovery
 

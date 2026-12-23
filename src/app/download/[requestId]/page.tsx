@@ -49,7 +49,7 @@ import { EnvVarsPanel } from "@/features/env-vars/env-vars-panel";
 import { AppReadinessChecklist } from "@/features/app-details/app-readiness-checklist";
 import { AppDetailsSectionLayout } from "@/features/app-details/section-layout";
 import { BackupPanel } from "@/features/database-backups/panel";
-import { sourceFor } from "@/features/database-backups/service";
+
 import { appDetailsSectionHref, canOpenAppDetailsSection, getAppDetailsSection } from "@/features/app-details/sections";
 import { McpAccess } from "@/features/app-details/mcp-access";
 import { selfServiceEnabled } from "@/features/mcp-servers/enrollment-policy";
@@ -995,7 +995,7 @@ export default async function DownloadPage({
   const { app, where, userId, isAdmin } = details;
   const publishFailed = app.publishStatus === "FAILED";
   const section = getAppDetailsSection(query?.section, publishFailed);
-  const showBackups = app.userId === userId && app.publishStatus !== "DELETED" && !!sourceFor(app.id);
+  const showBackups = app.userId === userId && app.publishStatus !== "DELETED" && !!(app.azureDatabaseName && app.azurePostgresServer && app.azureResourceGroup);
   if (section === "backups" && !showBackups) notFound();
   if (!canOpenAppDetailsSection(section, app, userId, isAdmin)) {
     redirect(`/onboarding/${app.id}${query?.resumed === "1" ? "?resumed=1" : ""}`);

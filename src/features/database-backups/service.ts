@@ -1,3 +1,4 @@
+import { ManagedIdentityCredential } from "@azure/identity";
 import { createHash } from "node:crypto";
 import { checkPortalAccess } from "@/features/portal-access/service";
 import type { Prisma } from "@prisma/client";
@@ -30,10 +31,43 @@ const sourceSchema = z
   })
   .strict();
 
-export function sourceFor(appId: string) {
+type RecordedSource = {
+  azurePostgresServer: string | null;
+  azureResourceGroup: string | null;
+  azureDatabaseName: string | null;
+};
+
+export function sourceFor(appId: string, app?: RecordedSource) {
   try {
     const config = JSON.parse(process.env.BACKUP_SOURCES || "{}");
-    if (!Object.hasOwn(config, appId)) return undefined;
+    if (!Object.hasOwn(config, appId)) {
+      const server = app?.azurePostgresServer;
+      const group = app?.azureResourceGroup;
+      const database = app?.azureDatabaseName;
+      if (
+        !server ||
+        !group ||
+        !database ||
+        server !== process.env.BACKUP_SERVER ||
+        group !== process.env.BACKUP_GROUP ||
+        !/^[a-z0-9-]+$/.test(server) ||
+        !/^db_[a-z0-9_]{1,60}$/.test(database)
+      )
+        return undefined;
+      const hash = createHash("sha256")
+        .update(JSON.stringify([appId, group, server, database]))
+        .digest("hex");
+      return {
+        server,
+        group,
+        database,
+        login: "backup_" + hash.slice(0, 32),
+        recipient: null,
+        schedules: !(process.env.BACKUP_SCHEDULE_HOLD || "")
+          .split(",")
+          .includes(appId),
+      };
+    }
     const parsed = sourceSchema.safeParse(config[appId]);
     if (parsed.success) return parsed.data;
   } catch {
@@ -53,6 +87,34 @@ type Db = Prisma.TransactionClient;
 const missing = () =>
   new PortalApiError("NOT_FOUND", "Backup or app unavailable.");
 
+let identity: ManagedIdentityCredential | undefined;
+async function jobAdmission(appId: string, actorId: string) {
+  const audience = process.env.BACKUP_DIRECTORY_AUDIENCE;
+  if (!audience || !process.env.BACKUP_CLIENT_ID)
+    throw Error("Missing worker identity");
+  identity ??= new ManagedIdentityCredential({
+    clientId: process.env.BACKUP_CLIENT_ID,
+  });
+  const token = await identity.getToken("api://" + audience + "/.default");
+  const response = await fetch(
+    "https://launch.cedarville.edu/api/internal/backup-admission",
+    {
+      method: "POST",
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(13000),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token.token,
+      },
+      body: JSON.stringify({ appId, actorId }),
+    },
+  );
+  if (response.status === 404) return false;
+  if (response.status !== 204) throw Error("Admission unavailable");
+  return true;
+}
+
 export async function authorizeSource(db: Db, actorId: string, appId: string) {
   const app = await db.appRequest.findFirst({
     where: { id: appId, userId: actorId },
@@ -67,7 +129,7 @@ export async function authorizeSource(db: Db, actorId: string, appId: string) {
       template: { select: { slug: true } },
     },
   });
-  const source = sourceFor(appId);
+  const source = sourceFor(appId, app ?? undefined);
   if (
     !app ||
     !source ||
@@ -84,8 +146,11 @@ export async function authorizeSource(db: Db, actorId: string, appId: string) {
       azureDatabaseName: source.database,
     },
   });
-  if (matches !== 1 || !(await checkPortalAccess(app.user, db)).allowed)
-    throw missing();
+  if (matches !== 1) throw missing();
+  const allowed = process.env.BACKUP_MODE
+    ? await jobAdmission(appId, actorId)
+    : (await checkPortalAccess(app.user, db)).allowed;
+  if (!allowed) throw missing();
   const binding = createHash("sha256")
     .update(
       JSON.stringify([appId, source.group, source.server, source.database]),
@@ -148,8 +213,8 @@ export async function setDatabaseBackupSchedule(
   } = scheduleInput.parse(raw);
   return prisma.$transaction(async (tx) => {
     await lockApp(tx, appId);
-    const { binding } = await authorizeSource(tx, actorId, appId);
-    if (enabled && !sourceFor(appId)?.schedules)
+    const { binding, source } = await authorizeSource(tx, actorId, appId);
+    if (enabled && !source.schedules)
       throw new PortalApiError(
         "ACTION_REQUIRED",
         "Scheduled backups require pilot enrollment.",
@@ -194,39 +259,44 @@ export async function setDatabaseBackupSchedule(
 }
 
 export async function enqueueDue(appId: string, now: Date) {
-  await prisma.$transaction(async (tx) => {
-    await lockApp(tx, appId);
-    const current = await tx.databaseBackupSchedule.findUnique({
-      where: { appId },
-    });
-    if (!current?.enabled || current.nextAt > now) return;
-    const { actorId, binding, utcTime } = current;
-    const access = await authorizeSource(tx, actorId, appId).catch((error) => {
-      if (error instanceof PortalApiError) return null;
-      throw error;
-    });
-    if (access?.binding !== binding || !access.source.schedules) {
+  await prisma.$transaction(
+    async (tx) => {
+      await lockApp(tx, appId);
+      const current = await tx.databaseBackupSchedule.findUnique({
+        where: { appId },
+      });
+      if (!current?.enabled || current.nextAt > now) return;
+      const { actorId, binding, utcTime } = current;
+      const access = await authorizeSource(tx, actorId, appId).catch(
+        (error) => {
+          if (error instanceof PortalApiError) return null;
+          throw error;
+        },
+      );
+      if (access?.binding !== binding || !access.source.schedules) {
+        await tx.databaseBackupSchedule.update({
+          where: { appId },
+          data: { enabled: false },
+        });
+        return;
+      }
+      if (await tx.databaseBackup.findFirst({ where: { appId, ...active } }))
+        return;
+      const nextAt = nextRun(utcTime, now);
+      const requestKey =
+        "daily:" + new Date(nextAt.getTime() - 86400000).toISOString();
+      await tx.databaseBackup.upsert({
+        where: { appId_requestKey: { appId, requestKey } },
+        update: {},
+        create: { appId, binding, actorId, requestKey, trigger: "SCHEDULED" },
+      });
       await tx.databaseBackupSchedule.update({
         where: { appId },
-        data: { enabled: false },
+        data: { nextAt },
       });
-      return;
-    }
-    if (await tx.databaseBackup.findFirst({ where: { appId, ...active } }))
-      return;
-    const nextAt = nextRun(utcTime, now);
-    const requestKey =
-      "daily:" + new Date(nextAt.getTime() - 86400000).toISOString();
-    await tx.databaseBackup.upsert({
-      where: { appId_requestKey: { appId, requestKey } },
-      update: {},
-      create: { appId, binding, actorId, requestKey, trigger: "SCHEDULED" },
-    });
-    await tx.databaseBackupSchedule.update({
-      where: { appId },
-      data: { nextAt },
-    });
-  });
+    },
+    { timeout: 20000 },
+  );
 }
 
 const metadata = {
@@ -244,7 +314,7 @@ export async function listDatabaseBackups(
   raw: z.input<typeof listInput>,
 ) {
   const { appId, cursor } = listInput.parse(raw);
-  const { binding } = await authorizeSource(prisma, actorId, appId);
+  const { binding, source } = await authorizeSource(prisma, actorId, appId);
   const where = { appId, binding, actorId };
   const [schedule, rows] = await Promise.all([
     prisma.databaseBackupSchedule.findFirst({ where, select: scheduleFields }),
@@ -272,7 +342,7 @@ export async function listDatabaseBackups(
     );
   return {
     schedule,
-    schedulesAllowed: !!sourceFor(appId)?.schedules,
+    schedulesAllowed: source.schedules,
     backups,
     nextCursor: rows.length > 20 ? backups[19].id : null,
   };
