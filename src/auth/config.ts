@@ -133,9 +133,19 @@ export async function authConfig() {
       async authorized({ auth }) {
         return isE2EAuthBypassEnabled() || !!auth?.user;
       },
-      async jwt({ token, profile, user }) {
+      async jwt({ token, profile, user, account }) {
         if (typeof profile?.oid === "string") {
           token.entraOid = profile.oid;
+          // Only a provider callback can set this evidence. Never use the
+          // local JWT issue time (it changes during session renewal).
+          delete token.entraAuthTime;
+          delete token.entraLoginId;
+          if (account?.provider === "microsoft-entra-id" &&
+              profile.iss === authEnv.AUTH_MICROSOFT_ENTRA_ID_ISSUER &&
+              typeof profile.auth_time === "number" && Number.isSafeInteger(profile.auth_time)) {
+            token.entraAuthTime = profile.auth_time;
+            token.entraLoginId = crypto.randomUUID();
+          }
         }
 
         if (typeof user?.id === "string") {
@@ -152,6 +162,10 @@ export async function authConfig() {
           }
 
           session.user.entraOid = token.entraOid;
+          if (typeof token.entraAuthTime === "number" && typeof token.entraLoginId === "string") {
+            session.user.entraAuthTime = token.entraAuthTime;
+            session.user.entraLoginId = token.entraLoginId;
+          }
         }
         return session;
       },

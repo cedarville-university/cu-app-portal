@@ -2,7 +2,7 @@
 
 ## PostgreSQL backup pilot
 
-Server `1.13.1`, catalog `2026-12-23.automatic-backups`, plugin `1.0.21+codex.20261223`. Verify 40 tools. Managed PostgreSQL owners can use `request_app_database_backup`, `set_app_database_backup_schedule`, `list_app_database_backups` and `get_app_database_backup_download`. The first request provisions a time-limited login and an escrowed recovery key. Scheduling starts disabled. Both web and Codex downloads require an authenticated owner session at the portal. See the [backup runbook](database-backups.md) for encryption, retention and isolated recovery.
+Server `1.13.2`, catalog `2026-12-23.owner-keys`, plugin `1.0.22+codex.20261223`. Verify 40 tools. Managed PostgreSQL owners can use `request_app_database_backup`, `set_app_database_backup_schedule`, `list_app_database_backups` and `get_app_database_backup_download`. The first request provisions a time-limited login and an escrowed recovery key. Scheduling starts disabled. Both web and Codex downloads require an authenticated owner session at the portal. The tool returns an encrypted archive link and a separate `recoveryUrl`. The owner completes fresh Microsoft sign-in and confirms the key download in a trusted browser. Codex never receives the key. See the [backup runbook](database-backups.md) for encryption, retention and isolated recovery.
 
 ## December 22 experience candidate
 

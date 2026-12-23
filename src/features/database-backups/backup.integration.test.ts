@@ -2,7 +2,13 @@
 import { expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
+import {
+  writeFileSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { prisma } from "@/lib/db";
@@ -16,6 +22,15 @@ import {
   setDatabaseBackupSchedule,
   downloadRecord,
 } from "./service";
+import {
+  beginRelease,
+  browserRelease,
+  confirmRelease,
+  claimRelease,
+  completeRelease,
+  collectRelease,
+} from "./key-release";
+import { createRequire } from "node:module";
 import { runBackup, sweep } from "./worker";
 import { GET } from "@/app/download/[requestId]/backups/[backupId]/route";
 import { registerBackupTools } from "@/features/portal-mcp/tools/backups";
@@ -50,7 +65,7 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
     const key = join(dir, "key.txt");
     const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 10);
     const login = "backup_" + suffix;
-    const database = "source_" + suffix;
+    const database = "db_" + suffix;
     const target = "restore_" + suffix;
     const sql = (db: string, query: string) =>
       execFileSync(
@@ -280,7 +295,7 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
       const listed = await tools.get("list_app_database_backups")({ appId });
       expect(listed.structuredContent.schedule.enabled).toBe(true);
       expect(listed.structuredContent.backups[0].id).toBe(backupId);
-      const { downloadUrl, digest } = (
+      const { downloadUrl, digest, recoveryUrl } = (
         await tools.get("get_app_database_backup_download")({ appId, backupId })
       ).structuredContent;
       expect(downloadUrl).toBe(
@@ -299,8 +314,103 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
       expect(bytes.equals(fixture.bytes)).toBe(true);
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(digest);
       expect(digest).toBe(history.backups[0].archive?.digest);
+      expect(recoveryUrl).toBe(downloadUrl + "/key");
+      const originalSources = process.env.BACKUP_SOURCES;
+      const owner = { id: actor.id, entraOid: suffix, entraLoginId: "initial" };
+      const ref = { appId, backupId };
+      await expect(beginRelease(owner, ref)).rejects.toThrow();
+      vi.stubEnv("BACKUP_SOURCES", "{}");
+      vi.stubEnv("BACKUP_SERVER", "test");
+      vi.stubEnv("BACKUP_GROUP", "pilot");
+      await expect(
+        beginRelease({ ...owner, id: "other" }, ref),
+      ).rejects.toThrow();
+      const cookie = await beginRelease(owner, ref);
+      const read = () => browserRelease(owner, ref, cookie);
+      expect(
+        await browserRelease({ ...owner, id: "other" }, ref, cookie),
+      ).toBeNull();
+      expect(await browserRelease(owner, ref, "a".repeat(64))).toBeNull();
+      const row = (await read())!;
+      const pair = await crypto.subtle.generateKey(
+        {
+          name: "RSA-OAEP",
+          modulusLength: 3072,
+          publicExponent: new Uint8Array([1, 0, 1]),
+          hash: "SHA-256",
+        },
+        false,
+        ["encrypt", "decrypt"],
+      );
+      const spki = Buffer.from(
+        await crypto.subtle.exportKey("spki", pair.publicKey),
+      ).toString("base64");
+      const verified = {
+        ...owner,
+        entraLoginId: crypto.randomUUID(),
+        entraAuthTime: Math.floor(Date.now() / 1000) + 1,
+      };
+      await expect(confirmRelease(row, owner, spki)).rejects.toThrow();
+      await expect(
+        confirmRelease(row, { ...verified, entraAuthTime: 1 }, spki),
+      ).rejects.toThrow();
+      await expect(confirmRelease(row, verified, "garbage")).rejects.toThrow();
+      const confirmations = await Promise.allSettled([
+        confirmRelease(row, verified, spki),
+        confirmRelease(row, verified, spki),
+      ]);
+      expect(
+        confirmations.filter((x) => x.status === "fulfilled"),
+      ).toHaveLength(1);
+      const claim = (await claimRelease())!;
+      expect(claim.id).toBe(row.id);
+      expect(await claimRelease()).toBeNull();
+      const { wrapIdentity } = createRequire(import.meta.url)(
+        "../../../workers/database-backup/release-key.cjs",
+      );
+      const keyMaterial = readFileSync(key, "utf8");
+      expect(() => wrapIdentity(spki, "wrong", keyMaterial)).toThrow();
+      const wrapped = wrapIdentity(
+        claim.publicKey,
+        claim.recipient,
+        keyMaterial,
+      );
+      await completeRelease(row.id, wrapped);
+      const ready = (await read())!;
+      await expect(
+        collectRelease(ready, { ...verified, entraLoginId: "different" }),
+      ).rejects.toThrow();
+      const deliveries = await Promise.allSettled([
+        collectRelease(ready, verified),
+        collectRelease(ready, verified),
+      ]);
+      const successful = deliveries.filter((x) => x.status === "fulfilled");
+      expect(successful).toHaveLength(1);
+      expect((await read())!.wrapped).toBeNull();
+      const audit = await prisma.auditLog.findMany({
+        where: { details: { path: ["releaseId"], equals: row.id } },
+        orderBy: { createdAt: "asc" },
+      });
+      expect(audit.map((x) => x.event)).toEqual([
+        "BACKUP_KEY_SIGN_IN_REQUESTED",
+        "BACKUP_KEY_CONFIRMED",
+        "BACKUP_KEY_VAULT_READ_REQUESTED",
+        "BACKUP_KEY_VAULT_READ",
+        "BACKUP_KEY_RELEASED",
+      ]);
+      expect(JSON.stringify(audit).includes("AGE-SECRET")).toBe(false);
+      const recovered = join(dir, "recovered.txt");
+      const unwrapped = await crypto.subtle.decrypt(
+        { name: "RSA-OAEP" },
+        pair.privateKey,
+        Buffer.from(successful[0].value!, "base64"),
+      );
+      writeFileSync(recovered, new Uint8Array(unwrapped), { mode: 0o600 });
+      vi.stubEnv("BACKUP_SOURCES", originalSources);
       const started = performance.now();
-      const dump = execFileSync("age", ["-d", "-i", key], { input: bytes });
+      const dump = execFileSync("age", ["-d", "-i", recovered], {
+        input: bytes,
+      });
       execFileSync(
         "pg_restore",
         [

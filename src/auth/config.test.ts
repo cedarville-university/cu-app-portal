@@ -50,6 +50,21 @@ describe("authConfig", () => {
     ensureInitialAdminRoleMock.mockReset();
   });
 
+  it("records authentication time only from the expected Entra callback", async () => {
+    const config = await (await import("./config")).authConfig();
+    const sign = (profile:object) => config.callbacks!.jwt!({
+      token: {}, profile: {oid:"oid", ...profile}, account:{provider:"microsoft-entra-id"},
+    } as never);
+    const iss = process.env.AUTH_MICROSOFT_ENTRA_ID_ISSUER;
+    expect(await sign({iss})).not.toHaveProperty("entraLoginId");
+    expect(await sign({iss:"other",auth_time:12})).not.toHaveProperty("entraLoginId");
+    const token = await sign({iss,auth_time:12});
+    expect(token).toMatchObject({entraAuthTime:12,entraLoginId:expect.any(String)});
+    const renewed = await config.callbacks!.jwt!({token,trigger:"update",session:{entraAuthTime:55}} as never);
+    expect(renewed).toEqual(token);
+    expect(renewed?.entraAuthTime).toBe(12);
+  });
+
   it("rejects an ineligible first sign-in before creating a user", async () => {
     const { PortalAccessError } = await import(
       "@/features/portal-access/policy"

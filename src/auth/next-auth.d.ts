@@ -6,6 +6,8 @@ declare module "next-auth" {
     user: DefaultSession["user"] & {
       id?: string;
       entraOid?: string;
+      entraLoginId?: string;
+      entraAuthTime?: number;
     };
   }
 }
@@ -14,5 +16,7 @@ declare module "next-auth/jwt" {
   interface JWT extends DefaultJWT {
     entraOid?: string;
     userId?: string;
+    entraLoginId?: string;
+    entraAuthTime?: number;
   }
 }

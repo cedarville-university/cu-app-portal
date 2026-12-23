@@ -803,3 +803,24 @@ model PortalAllowedGroup {
   displayName String
   createdAt DateTime @default(now())
 }
+
+// Short-lived browser-bound approvals. Only ciphertext wrapped to the
+// browser's ephemeral public key may be stored here.
+model BackupKeyRelease {
+  id           String @id @default(cuid())
+  browserHash  String @unique
+  actorId      String
+  appId        String
+  backupId     String
+  digest       String
+  recipient    String
+  priorLogin   String?
+  loginId      String? @unique
+  publicKey    String?
+  wrapped      String?
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+  status       String @default("PENDING")
+  @@index([status, expiresAt])
+  @@index([actorId, createdAt])
+}

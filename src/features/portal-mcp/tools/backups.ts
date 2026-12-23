@@ -88,7 +88,7 @@ export function registerBackupTools(
   register(
     "get_app_database_backup_download",
     "Get backup download",
-    "Owner only. Open the returned CU Launch URL while signed in to download an encrypted archive. Keep keys and contents out of chat.",
+    "Owner only. Open the returned CU Launch URL while signed in to download an encrypted archive. Open recoveryUrl for owner verification and key download. Keep keys and contents out of chat.",
     downloadInput,
     true,
     async (actor, input) => {
@@ -99,6 +99,10 @@ export function registerBackupTools(
         expiresAt,
         postgresVersion,
         extensions,
+        recoveryUrl:
+          getPortalApiOrigin() +
+          downloadPath(input.appId, input.backupId) +
+          "/key",
         downloadUrl:
           getPortalApiOrigin() + downloadPath(input.appId, input.backupId),
       };

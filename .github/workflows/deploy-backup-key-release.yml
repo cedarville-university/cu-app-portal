@@ -1,0 +1,47 @@
+name: Deploy backup key release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency: backup-key-release
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy the isolated key release job
+        env:
+          GROUP: rg-cu-app-portal
+        run: |
+          set -euo pipefail
+          identity=$(az deployment group create -g "$GROUP" -n cu-backup-key-release \
+            --template-file infra/database-backup-worker/key-release.bicep \
+            --query properties.outputs.expectedIdentity.value -o tsv)
+          [[ "$identity" =~ ^[a-f0-9-]{36}/[a-f0-9-]{36}$ ]]
+          az webapp config appsettings set -g "$GROUP" -n cu-app-portal \
+            --settings BACKUP_KEY_JOB_IDENTITY="$identity" --output none
+      - name: Check scheduled job authentication and portal availability
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          for attempt in {1..16}; do
+            sleep 20
+            completed=$(az containerapp job execution list -g rg-cu-app-portal --name cu-launch-backup-key \
+              --query "sort_by([?properties.status=='Succeeded'], &properties.startTime)[-1].properties.startTime" -o tsv)
+            if [[ -n "$completed" && $(date -d "$completed" +%s) -ge $start ]]; then
+              curl -fsS --max-time 30 -o /dev/null https://launch.cedarville.edu/login
+              exit 0
+            fi
+          done
+          echo "No successful release job observed after deployment"
+          exit 1

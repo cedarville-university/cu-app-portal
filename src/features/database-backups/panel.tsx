@@ -115,8 +115,8 @@ export async function BackupPanel({
       </p>
       <h3>Backup history</h3>
       <p>
-        Cloud copies expire after 30 days. Contact CU Launch Operations for the
-        recovery key before decrypting a download.
+        Cloud copies expire after 30 days. Download your recovery key separately
+        and keep it in a secure location.
       </p>
       {!backups.length && <p>No backups yet.</p>}
       {backups.map(({ id, createdAt, status, trigger, archive, failure }) => (
@@ -133,6 +133,10 @@ export async function BackupPanel({
               <p>
                 <a href={downloadPath(appId, id)} download>
                   Download encrypted backup
+                </a>
+                {" · "}
+                <a href={downloadPath(appId, id) + "/key"}>
+                  Get decryption key
                 </a>{" "}
                 · {archive.bytes.toLocaleString()} bytes · Expires{" "}
                 {archive.expiresAt.toUTCString()}
@@ -151,8 +155,10 @@ export async function BackupPanel({
                 </p>
                 <p>
                   With the recovery key, run{" "}
-                  <code>age -d -i key.txt -o backup.dump FILE.dump.age</code>.
-                  Restore to a fresh empty local database with{" "}
+                  <code>
+                    age -d -i {id}.key.txt -o backup.dump FILE.dump.age
+                  </code>
+                  . Restore to a fresh empty local database with{" "}
                   <code>
                     pg_restore --exit-on-error --no-owner --no-acl -h localhost
                     -d empty_test backup.dump
