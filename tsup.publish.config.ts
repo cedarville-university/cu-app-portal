@@ -15,6 +15,7 @@ export default defineConfig({
     "@azure/identity",
     "@azure/service-bus",
     "@prisma/client",
+    "pg",
     "nodemailer",
     "yaml",
   ],

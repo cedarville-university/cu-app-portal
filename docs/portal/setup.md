@@ -209,7 +209,7 @@ Current v1 design decisions:
 - Generated user apps share one Azure resource group: `rg-cu-apps-published`.
 - Generated user apps share one App Service Plan: `asp-cu-apps-published`.
 - Generated user apps share one PostgreSQL flexible server: `psql-cu-apps-published`.
-- Each published app gets its own Azure Web App. When PostgreSQL is selected for that app, it also gets its own PostgreSQL database on the shared server.
+- Each published app gets its own Azure Web App. Each new PostgreSQL database gets one app login for startup migrations and normal use. Before deployment, check [the shared server permissions and publisher access](technical-operations.md#managed-postgresql-logins).
 - Each published app gets its own user-assigned managed identity (`id-{slug}-{shortRequestId}`) that holds the app's GitHub OIDC federated credential and is assigned **Website Contributor** on that app's Web App only. The repository's `AZURE_CLIENT_ID` secret is this identity's client ID, so a repository can deploy to its own app and nothing else. Microsoft caps an identity at 20 federated credentials; one identity per app keeps the portal clear of that limit.
 - Managed-app deployment workflows verify Azure OIDC login immediately. If Azure has not yet recognized a new deploy identity's Website Contributor assignment, the workflow retries that login after 30 seconds and 60 seconds; it deploys immediately after the first successful login.
 - `AZURE_PUBLISH_RUNTIME_STACK=NODE|24-lts` remains the current default for the legacy/imported Node publishing path.
@@ -246,7 +246,7 @@ secrets as well as custom environment variables.
 
 ### Azure Permissions for the Portal Runtime Identity
 
-Managed app database URLs and authentication secrets are stored in per-app Key Vaults and referenced by App Service settings. Existing apps require **Repair Publishing Setup** after the updated portal, worker, and worker permissions are deployed; see [the migration runbook](technical-operations.md#migrating-managed-credentials-to-key-vault). Client/tenant IDs and public URLs remain ordinary configuration.
+Managed app database URLs and authentication secrets are stored in per-app Key Vaults and referenced by App Service settings. Repair preserves an existing legacy database reference. Migrating its login is a separate operation. For authentication settings, see [the migration runbook](technical-operations.md#migrating-managed-credentials-to-key-vault). Client/tenant IDs and public URLs remain ordinary configuration.
 
 The portal authenticates to Azure with `DefaultAzureCredential`. The identity
 it resolves to (a managed identity on the portal's App Service, or a service

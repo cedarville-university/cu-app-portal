@@ -54,7 +54,6 @@ describe("buildDeploymentManifest", () => {
           },
           database: {
             provider: "postgresql",
-            adminUser: "portaladmin",
             sslMode: "require",
           },
         },
@@ -141,7 +140,6 @@ describe("buildDeploymentManifest", () => {
           },
           database: {
             provider: "postgresql",
-            adminUser: "portaladmin",
             sslMode: "require",
           },
         },
@@ -286,7 +284,6 @@ describe("buildDeploymentManifest", () => {
       },
       database: {
         provider: "postgresql",
-        adminUser: "portaladmin",
         sslMode: "require",
       },
     });

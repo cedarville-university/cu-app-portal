@@ -2,7 +2,6 @@ import { keyVaultReference } from "@/features/env-vars/settings";
 import { KEY_VAULT_SECRETS_USER_ROLE_DEFINITION_ID } from "./arm-client";
 import type { createAzureArmClient } from "./arm-client";
 import type { AzurePublishConfig } from "./config";
-import type { DatabaseProvider } from "@/features/templates/types";
 import { buildPublishTargetNames, toKeyVaultSecretName } from "./naming";
 
 export const MANAGED_SECRET_SETTING_NAMES: ReadonlySet<string> = new Set([
@@ -21,22 +20,16 @@ export type AppSecretStoreDeps = {
     | "putRoleAssignment"
   >;
   createKeyVaultClient(vaultUri: string): {
+    readDatabaseUrl(): Promise<string>;
     setSecret(input: { name: string; value: string }): Promise<void>;
   };
 };
 
 export function managedSecretValues(
-  config: AzurePublishConfig,
-  features: {
-    databaseProvider: DatabaseProvider;
-    databaseName: string;
-    entraLogin: boolean;
-  },
+  config: Pick<AzurePublishConfig, "authSecret" | "entraClientSecret">,
+  features: { entraLogin: boolean },
 ): Record<string, string> {
   const values: Record<string, string> = {};
-  if (features.databaseProvider === "postgresql") {
-    values.DATABASE_URL = `postgresql://${encodeURIComponent(config.postgresAdminUser)}:${encodeURIComponent(config.postgresAdminPassword)}@${config.postgresServer}.postgres.database.azure.com:5432/${features.databaseName}?sslmode=require`;
-  }
   if (features.entraLogin) {
     values.AUTH_SECRET = config.authSecret;
     values.AUTH_MICROSOFT_ENTRA_ID_SECRET = config.entraClientSecret;
@@ -59,6 +52,7 @@ export async function configureAppSecretStore(input: {
   tags: Record<string, string>;
   secrets: Record<string, string>;
   hasUserSecrets?: boolean;
+  database?: (client: ReturnType<AppSecretStoreDeps["createKeyVaultClient"]>) => Promise<"isolated" | "legacy">;
   authorizeProviderMutation?: () => Promise<void>;
   onVaultReady(metadata: {
     azureKeyVaultName: string;
@@ -66,10 +60,11 @@ export async function configureAppSecretStore(input: {
   }): Promise<void>;
 }) {
   const { deps, appRequest, authorizeProviderMutation } = input;
-  const needsVault = input.hasUserSecrets || Object.keys(input.secrets).length > 0;
+  const needsVault = input.database || input.hasUserSecrets || Object.keys(input.secrets).length > 0;
   let vaultName = appRequest.azureKeyVaultName;
   let vaultUri = appRequest.azureKeyVaultUri;
   const settings: Record<string, string> = {};
+  let legacyDatabase = false;
 
   if (needsVault) {
     vaultName ??= buildPublishTargetNames({
@@ -111,6 +106,10 @@ export async function configureAppSecretStore(input: {
       principalId,
     });
     const client = deps.createKeyVaultClient(vaultUri);
+    if (input.database) {
+      legacyDatabase = (await input.database(client)) === "legacy";
+      if (!legacyDatabase) settings.DATABASE_URL = keyVaultReference(vaultUri, "CU_LAUNCH_DATABASE_URL");
+    }
     for (const [key, value] of Object.entries(input.secrets)) {
       await authorizeProviderMutation?.();
       await client.setSecret({ name: toKeyVaultSecretName(key), value });
@@ -118,5 +117,5 @@ export async function configureAppSecretStore(input: {
     }
   }
 
-  return { azureKeyVaultName: vaultName, azureKeyVaultUri: vaultUri, settings };
+  return { azureKeyVaultName: vaultName, azureKeyVaultUri: vaultUri, settings, legacyDatabase };
 }

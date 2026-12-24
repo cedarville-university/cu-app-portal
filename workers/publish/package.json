@@ -8,6 +8,7 @@
     "@azure/service-bus": "7.9.5",
     "@prisma/client": "6.19.3",
     "nodemailer": "10.1.4",
+    "pg": "8.23.1",
     "yaml": "2.8.3"
   },
   "overrides": {

@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { createEnvironmentLock, type EnvironmentLock, type EnvironmentLockDatabase } from "@/features/env-vars/lock";
-import { buildUserAppSettings } from "@/features/env-vars/settings";
+import { createDatabase, provisionDatabaseLogin } from "./postgres";
+import { buildUserAppSettings, keyVaultReference } from "@/features/env-vars/settings";
 import { buildAppDirectorySettings } from "@/features/app-directory/config";
 import { ensureDefaultMcpIdentity } from "@/features/mcp-servers/default-identity";
 import type { DatabaseProvider } from "@/features/templates/types";
@@ -16,6 +17,7 @@ export type ProvisioningDeps = AppSecretStoreDeps & {
     "assertOwnedWebApp" | "appServicePlanId" | "webAppId" | "putWebApp" | "putAppSettings" | "getAppSettings" |
     "putPostgresDatabase" | "putUserAssignedIdentity">;
   config: AzurePublishConfig;
+  provisionLogin?: typeof provisionDatabaseLogin;
   withEnvironmentLock?: EnvironmentLock;
   ensureMcpIdentity?: typeof ensureDefaultMcpIdentity;
 };
@@ -107,10 +109,17 @@ export async function provisionAzureTarget(input: ProvisionInfrastructureOptions
   const names = resolvePublishTargetNames(appRequest);
   const web = { resourceGroup, name: names.webAppName };
   const database = databaseProvider === "postgresql" ? names.databaseName : null;
-  if (database) {
+  const target = database ? { appId: appRequest.id, resourceGroup, server: postgresServer, database } : null;
+  if (target) {
+    const recordBinding = () => checkpoint({
+      azureResourceGroup: resourceGroup, azurePostgresServer: postgresServer, azureDatabaseName: target.database,
+    });
     await authorize?.();
-    await arm.putPostgresDatabase({ resourceGroup, serverName: postgresServer, databaseName: database, tags });
-    await checkpoint({ azureResourceGroup: resourceGroup, azurePostgresServer: postgresServer, azureDatabaseName: database });
+    const result = await arm.putPostgresDatabase({
+      resourceGroup, serverName: postgresServer, databaseName: target.database, tags,
+      create: () => createDatabase(target, recordBinding, authorize),
+    });
+    if (!result.created) await recordBinding();
   }
 
   await authorize?.();
@@ -149,17 +158,18 @@ export async function provisionAzureTarget(input: ProvisionInfrastructureOptions
   });
 
   if (input.repair) input.onSetupStep?.("azure_app_settings");
-  const secrets = managedSecretValues(config, { databaseProvider, databaseName: names.databaseName, entraLogin });
+  const secrets = managedSecretValues(config, { entraLogin });
   const configureStore = (app: Parameters<typeof configureAppSecretStore>[0]["appRequest"], hasUserSecrets: boolean) =>
     configureAppSecretStore({
       deps, appRequest: app, webAppName: web.name,
+      database: target ? client => (deps.provisionLogin ?? provisionDatabaseLogin)(target, client, authorize) : undefined,
       webAppPrincipalId: webApp.identity?.principalId, tags, hasUserSecrets, secrets,
       authorizeProviderMutation: authorize, onVaultReady: checkpoint,
     });
 
   // Reserved managed keys are disjoint from user settings. Keep their vault
   // writes and role propagation outside the environment transaction.
-  const managed = Object.keys(secrets).length ? await configureStore(appRequest, false) : null;
+  const managed = target || Object.keys(secrets).length ? await configureStore(appRequest, false) : null;
   const withLock = deps.withEnvironmentLock ?? createEnvironmentLock(prisma as unknown as EnvironmentLockDatabase);
   const vault = await withLock(appRequest.id, async (db, current) => {
     // A concurrent save may have provisioned the first vault or changed
@@ -167,10 +177,18 @@ export async function provisionAzureTarget(input: ProvisionInfrastructureOptions
     const variables = await db.appEnvironmentVariable.findMany({ where: { appRequestId: appRequest.id } });
     const store = managed ?? await configureStore(current ?? appRequest, variables.some(variable => variable.isSecret));
     await arm.assertOwnedWebApp({ ...web, appRequestId: appRequest.id });
-    const existing = input.repair ? await arm.getAppSettings(web) : null;
+    const existing = input.repair || store.legacyDatabase ? await arm.getAppSettings(web) : null;
+    if (store.legacyDatabase) {
+      // Preserve only a previously configured reference in this app's own vault.
+      // A missing or plaintext legacy credential requires a deliberate migration.
+      if (!existing?.exists || !store.azureKeyVaultUri ||
+          existing.settings.DATABASE_URL !== keyVaultReference(store.azureKeyVaultUri, "DATABASE_URL"))
+        throw Error("Existing database needs a credential migration before repair.");
+      store.settings.DATABASE_URL = existing.settings.DATABASE_URL;
+    }
     const settings = buildManagedAppSettings({
       existingSettings: {
-        ...(existing?.exists ? existing.settings : {}),
+        ...(input.repair && existing?.exists ? existing.settings : {}),
         ...buildUserAppSettings(variables, store.azureKeyVaultUri),
       },
       config, secretSettings: store.settings, databaseProvider,

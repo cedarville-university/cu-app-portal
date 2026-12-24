@@ -33,6 +33,16 @@ export function createKeyVaultClient({
   }
 
   return {
+    async readDatabaseUrl() {
+      const response = await fetchImpl(
+        `${baseUrl}/secrets/CU-LAUNCH-DATABASE-URL?api-version=${KEY_VAULT_API_VERSION}`,
+        { headers: await headers(), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000) },
+      );
+      if (!response.ok) throw new Error("Cannot read the app's database credential.");
+      const secret = await response.json();
+      if (typeof secret.value !== "string") throw new Error("Missing database credential.");
+      return secret.value as string;
+    },
     async setSecret(input: { name: string; value: string }) {
       const writeSecret = async () =>
         fetchImpl(

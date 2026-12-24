@@ -1,3 +1,4 @@
+import { fakeDatabaseLogin } from "@/features/publishing/azure/fake-database-login";
 import { describe, expect, it, vi } from "vitest";
 
 import { createAzurePublishRuntime } from "./runtime";
@@ -8,8 +9,6 @@ const config = {
   resourceGroup: "rg-cu-apps-published",
   appServicePlan: "asp-cu-apps-published",
   postgresServer: "psql-cu-apps-published",
-  postgresAdminUser: "portaladmin",
-  postgresAdminPassword: "secret",
   location: "eastus2",
   runtimeStack: "NODE|24-lts",
   azureTenantId: "tenant-id",
@@ -176,7 +175,7 @@ function createDeps({
     }),
     getAppSettings: vi.fn().mockResolvedValue({ exists: true, settings: {} }),
     putAppSettings: vi.fn().mockResolvedValue(undefined),
-    putPostgresDatabase: vi.fn().mockResolvedValue(undefined),
+    putPostgresDatabase: vi.fn().mockResolvedValue({ created: false }),
     putKeyVault: vi.fn().mockResolvedValue({
       vaultUri: "https://kv-campus-dashb-clx9abc1.vault.azure.net",
     }),
@@ -233,13 +232,14 @@ function createDeps({
   return {
     deps: {
       config,
+      provisionLogin: fakeDatabaseLogin,
       withEnvironmentLock: async <T>(_id: string, fn: (db: never) => Promise<T>) => fn(prisma as never),
       prisma: prisma as unknown as Parameters<typeof createAzurePublishRuntime>[0]["prisma"],
       arm,
       graph,
       github,
       createKeyVaultClient: vi.fn(() => ({
-        setSecret: vi.fn().mockResolvedValue(undefined),
+        readDatabaseUrl: vi.fn(), setSecret: vi.fn().mockResolvedValue(undefined),
       })),
     },
     arm,
@@ -285,7 +285,7 @@ describe("createAzurePublishRuntime", () => {
     expect(arm.putPostgresDatabase).toHaveBeenCalledWith(expect.objectContaining({ resourceGroup: "original-rg", serverName: "original-postgres", databaseName: "original_db" }));
     expect(arm.putWebApp).toHaveBeenCalledWith(expect.objectContaining({ name: "original-web", resourceGroup: "original-rg" }));
     expect(arm.putKeyVault).toHaveBeenCalledWith(expect.objectContaining({ name: "kv-campus-dashb-clx9abc1" }));
-    expect(deps.createKeyVaultClient.mock.results[0].value.setSecret).toHaveBeenCalledWith({ name: "DATABASE-URL", value: expect.stringContaining("@original-postgres.postgres.database.azure.com:5432/original_db?") });
+    expect(deps.createKeyVaultClient.mock.results[0].value.setSecret).toHaveBeenCalledWith({ name: "CU-LAUNCH-DATABASE-URL", value: expect.stringContaining("@original-postgres.postgres.database.azure.com:5432/original_db?") });
     expect(graph.ensureRedirectUri).toHaveBeenCalledWith(expect.objectContaining({ redirectUri: "https://original.example.edu/api/auth/callback/microsoft-entra-id" }));
     await runtime.deployRepository(readyAppRequest.id);
     expect(arm.ensureFederatedIdentityCredential).toHaveBeenCalledWith(expect.objectContaining({ identityName: "original-identity", name: "github-campus-dashboard-clx9abc1" }));
@@ -305,13 +305,13 @@ describe("createAzurePublishRuntime", () => {
   });
   it("provisions selected MCP PostgreSQL through the existing database and Key Vault path", async () => {
     const {deps,arm,graph}=createDeps({appRequest:{...readyAppRequest,template:{slug:"mcp-server"},submittedConfig:{entraLogin:true,databaseProvider:"postgresql"}}});
-    const setSecret=vi.fn().mockResolvedValue(undefined); deps.createKeyVaultClient.mockReturnValue({setSecret});
+    const setSecret=vi.fn().mockResolvedValue(undefined); deps.createKeyVaultClient.mockReturnValue({ readDatabaseUrl: vi.fn(), setSecret });
     const target=await createAzurePublishRuntime({...deps,ensureMcpIdentity:vi.fn().mockResolvedValue({MCP_RESOURCE_URL:"https://tools.azurewebsites.net/api/mcp"})}).provisionInfrastructure(readyAppRequest.id);
     expect(arm.putPostgresDatabase).toHaveBeenCalledOnce();
     expect(target.azureDatabaseName).toMatch(/^db_/);
-    expect(setSecret).toHaveBeenCalledWith({name:"DATABASE-URL",value:expect.stringContaining("sslmode=require")});
+    expect(setSecret).toHaveBeenCalledWith({name:"CU-LAUNCH-DATABASE-URL",value:expect.stringContaining("sslmode=require")});
     const settings=arm.putAppSettings.mock.calls[0][0].settings;
-    expect(settings.DATABASE_URL).toBe(`@Microsoft.KeyVault(SecretUri=${target.azureKeyVaultUri}/secrets/DATABASE-URL)`);
+    expect(settings.DATABASE_URL).toBe(`@Microsoft.KeyVault(SecretUri=${target.azureKeyVaultUri}/secrets/CU-LAUNCH-DATABASE-URL)`);
     expect(settings).not.toHaveProperty("AUTH_SECRET");
     expect(graph.ensureRedirectUri).not.toHaveBeenCalled();
   });
@@ -391,28 +391,29 @@ describe("createAzurePublishRuntime", () => {
   it("stores managed credentials in Key Vault without custom secret variables", async () => {
     const { deps, arm } = createDeps();
     const setSecret = vi.fn().mockResolvedValue(undefined);
-    deps.createKeyVaultClient.mockReturnValue({ setSecret });
+    deps.createKeyVaultClient.mockReturnValue({ readDatabaseUrl: vi.fn(), setSecret });
     const target = await createAzurePublishRuntime(deps).provisionInfrastructure(readyAppRequest.id);
 
     expect(arm.putKeyVault).toHaveBeenCalledTimes(1);
-    expect(setSecret).toHaveBeenCalledWith({ name: "DATABASE-URL", value: expect.stringContaining("portaladmin:secret@") });
+    expect(setSecret).toHaveBeenCalledWith({ name: "CU-LAUNCH-DATABASE-URL", value: expect.stringContaining("cu_app_example:") });
     expect(setSecret).toHaveBeenCalledWith({ name: "AUTH-SECRET", value: config.authSecret });
     expect(setSecret).toHaveBeenCalledWith({ name: "AUTH-MICROSOFT-ENTRA-ID-SECRET", value: config.entraClientSecret });
     const settings = arm.putAppSettings.mock.calls[0][0].settings;
-    for (const key of ["DATABASE_URL", "AUTH_SECRET", "AUTH_MICROSOFT_ENTRA_ID_SECRET"]) {
+    expect(settings.DATABASE_URL).toBe(`@Microsoft.KeyVault(SecretUri=${target.azureKeyVaultUri}/secrets/CU-LAUNCH-DATABASE-URL)`);
+    for (const key of ["AUTH_SECRET", "AUTH_MICROSOFT_ENTRA_ID_SECRET"]) {
       expect(settings[key]).toBe(`@Microsoft.KeyVault(SecretUri=${target.azureKeyVaultUri}/secrets/${key.replaceAll("_", "-")})`);
     }
     expect(settings.AUTH_MICROSOFT_ENTRA_ID_ID).toBe(config.entraClientId);
   });
 
   it.each([
-    ["postgresql", false, ["DATABASE-URL"]],
+    ["postgresql", false, ["CU-LAUNCH-DATABASE-URL"]],
     ["none", true, ["AUTH-SECRET", "AUTH-MICROSOFT-ENTRA-ID-SECRET"]],
     ["none", false, []],
   ] as const)("stores only enabled feature credentials (%s, Entra=%s)", async (databaseProvider, entraLogin, names) => {
     const { deps, arm } = createDeps({ appRequest: { ...readyNoFeatureRequest, submittedConfig: { ...readyNoFeatureRequest.submittedConfig, databaseProvider, entraLogin } } });
     const setSecret = vi.fn().mockResolvedValue(undefined);
-    deps.createKeyVaultClient.mockReturnValue({ setSecret });
+    deps.createKeyVaultClient.mockReturnValue({ readDatabaseUrl: vi.fn(), setSecret });
     await createAzurePublishRuntime(deps).provisionInfrastructure(readyAppRequest.id);
     expect(setSecret.mock.calls.map(([input]) => input.name)).toEqual(names);
     const settings = arm.putAppSettings.mock.calls[0][0].settings;
@@ -429,7 +430,7 @@ describe("createAzurePublishRuntime", () => {
     prisma.appRequest.findUnique.mockResolvedValue({ ...readyAppRequest, azureKeyVaultName: "existing-vault", azureKeyVaultUri: "https://existing-vault.vault.azure.net" });
     arm.putKeyVault.mockResolvedValue({ vaultUri: "https://existing-vault.vault.azure.net" });
     const setSecret = vi.fn().mockRejectedValue(new Error("vault unavailable"));
-    deps.createKeyVaultClient.mockReturnValue({ setSecret });
+    deps.createKeyVaultClient.mockReturnValue({ readDatabaseUrl: vi.fn(), setSecret });
     await expect(createAzurePublishRuntime(deps).provisionInfrastructure(readyAppRequest.id)).rejects.toThrow("vault unavailable");
     expect(arm.putKeyVault).toHaveBeenCalledWith(expect.objectContaining({ name: "existing-vault" }));
     expect(prisma.appRequest.update).toHaveBeenCalledWith({ where: { id: readyAppRequest.id }, data: { azureKeyVaultName: "existing-vault", azureKeyVaultUri: "https://existing-vault.vault.azure.net" } });
@@ -440,7 +441,7 @@ describe("createAzurePublishRuntime", () => {
   it("rechecks actor authorization before each vault secret write", async () => {
     const { deps, arm } = createDeps();
     const setSecret = vi.fn().mockResolvedValue(undefined);
-    deps.createKeyVaultClient.mockReturnValue({ setSecret });
+    deps.createKeyVaultClient.mockReturnValue({ readDatabaseUrl: vi.fn(), setSecret });
     const authorizeProviderMutation = vi.fn(async () => {
       if (setSecret.mock.calls.length === 1) throw new Error("access revoked");
     });
@@ -449,24 +450,17 @@ describe("createAzurePublishRuntime", () => {
     expect(arm.putAppSettings).not.toHaveBeenCalled();
   });
 
-  it("encodes database credentials inside the vault secret rather than app settings", async () => {
+  it("stops before changing settings when database isolation fails", async () => {
     const { deps, arm } = createDeps();
-    const setSecret = vi.fn().mockResolvedValue(undefined);
-    deps.createKeyVaultClient.mockReturnValue({ setSecret });
-    await createAzurePublishRuntime({
-      ...deps,
-      config: { ...config, postgresAdminUser: "portal@admin", postgresAdminPassword: "p@ss:/?#%" },
-    }).provisionInfrastructure(readyAppRequest.id);
-    expect(setSecret).toHaveBeenCalledWith({
-      name: "DATABASE-URL",
-      value: "postgresql://portal%40admin:p%40ss%3A%2F%3F%23%25@psql-cu-apps-published.postgres.database.azure.com:5432/db_campus_dashboard_clx9abc1?sslmode=require",
-    });
-    expect(arm.putAppSettings.mock.calls[0][0].settings.DATABASE_URL).toMatch(/^@Microsoft.KeyVault\(/);
+    await expect(createAzurePublishRuntime({
+      ...deps, provisionLogin: vi.fn().mockRejectedValue(new Error("unsafe grants")),
+    }).provisionInfrastructure(readyAppRequest.id)).rejects.toThrow("unsafe grants");
+    expect(arm.putAppSettings).not.toHaveBeenCalled();
   });
 
   it("does not write app settings if storing a managed secret fails", async () => {
     const { deps, arm } = createDeps();
-    deps.createKeyVaultClient.mockReturnValue({ setSecret: vi.fn().mockRejectedValue(new Error("vault unavailable")) });
+    deps.createKeyVaultClient.mockReturnValue({ readDatabaseUrl: vi.fn(), setSecret: vi.fn().mockRejectedValue(new Error("vault unavailable")) });
     await expect(createAzurePublishRuntime(deps).provisionInfrastructure(readyAppRequest.id)).rejects.toThrow("vault unavailable");
     expect(arm.putAppSettings).not.toHaveBeenCalled();
   });
@@ -568,6 +562,7 @@ describe("createAzurePublishRuntime", () => {
       arm.putRoleAssignment.mock.invocationCallOrder[0],
     );
     expect(arm.putPostgresDatabase).toHaveBeenCalledWith({
+      create: expect.any(Function),
       resourceGroup: "rg-cu-apps-published",
       serverName: "psql-cu-apps-published",
       databaseName: "db_campus_dashboard_clx9abc1",
@@ -592,7 +587,7 @@ describe("createAzurePublishRuntime", () => {
       expect.objectContaining({
         settings: expect.objectContaining({
           DATABASE_URL:
-            "@Microsoft.KeyVault(SecretUri=https://kv-campus-dashb-clx9abc1.vault.azure.net/secrets/DATABASE-URL)",
+            "@Microsoft.KeyVault(SecretUri=https://kv-campus-dashb-clx9abc1.vault.azure.net/secrets/CU-LAUNCH-DATABASE-URL)",
           AUTH_URL:
             "https://app-campus-dashboard-clx9abc1.azurewebsites.net",
           NEXTAUTH_URL:
@@ -770,7 +765,7 @@ describe("createAzurePublishRuntime", () => {
       expect.objectContaining({
         settings: expect.objectContaining({
           DATABASE_URL:
-            "@Microsoft.KeyVault(SecretUri=https://kv-campus-dashb-clx9abc1.vault.azure.net/secrets/DATABASE-URL)",
+            "@Microsoft.KeyVault(SecretUri=https://kv-campus-dashb-clx9abc1.vault.azure.net/secrets/CU-LAUNCH-DATABASE-URL)",
           AUTH_URL:
             "https://app-campus-dashboard-clx9abc1.azurewebsites.net",
           NEXTAUTH_URL:

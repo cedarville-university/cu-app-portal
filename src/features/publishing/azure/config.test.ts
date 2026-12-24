@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadAzurePublishConfig } from "./config";
+import { loadAzurePublishConfig, loadDatabaseProvisioningConfig } from "./config";
 
 function buildAzurePublishConfigSource(
   overrides: Record<string, string | undefined> = {},
@@ -32,8 +32,6 @@ describe("loadAzurePublishConfig", () => {
       resourceGroup: "rg-cu-apps-published",
       appServicePlan: "asp-cu-apps-published",
       postgresServer: "psql-cu-apps-published",
-      postgresAdminUser: "portaladmin",
-      postgresAdminPassword: "secret",
       location: "eastus2",
       runtimeStack: "NODE|24-lts",
       azureTenantId: "tenant-id",
@@ -68,8 +66,17 @@ describe("loadAzurePublishConfig", () => {
     ).toThrow(/AZURE_PUBLISH_RESOURCE_GROUP|non-whitespace/);
   });
 
+  it("keeps provisioning credentials out of general configuration and pins the server", () => {
+    const source = buildAzurePublishConfigSource();
+    expect(loadAzurePublishConfig(source)).not.toHaveProperty("postgresAdminPassword");
+    expect(() => loadDatabaseProvisioningConfig("different", source)).toThrow();
+    expect(loadDatabaseProvisioningConfig(source.AZURE_PUBLISH_POSTGRES_SERVER, source).user).toBe("portaladmin");
+  });
+
   it("preserves secret values exactly", () => {
     const postgresAdminPassword = " secret with edge spaces ";
+    const source = buildAzurePublishConfigSource({ AZURE_PUBLISH_POSTGRES_ADMIN_PASSWORD: postgresAdminPassword });
+    expect(loadDatabaseProvisioningConfig(source.AZURE_PUBLISH_POSTGRES_SERVER, source).password).toBe(postgresAdminPassword);
     const authSecret = " auth secret with edge spaces ";
     const entraClientSecret = " entra secret with edge spaces ";
 
@@ -82,7 +89,6 @@ describe("loadAzurePublishConfig", () => {
         }),
       ),
     ).toMatchObject({
-      postgresAdminPassword,
       authSecret,
       entraClientSecret,
     });

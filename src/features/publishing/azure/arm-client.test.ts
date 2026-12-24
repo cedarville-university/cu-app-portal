@@ -97,43 +97,25 @@ describe("createAzureArmClient", () => {
     );
   });
 
-  it("creates or updates a PostgreSQL database on the shared server", async () => {
-    const fetchImpl = vi
-      .fn<typeof fetch>()
+  it.each([true, false])("requires the correct Azure parent before closed database creation (matched=%s)", async matched => {
+    const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(text("not found", { status: 404 }))
-      .mockResolvedValue(json({ id: "database-id" }));
+      .mockResolvedValue(json({
+        id: dbId.split("/databases/")[0],
+        properties: { fullyQualifiedDomainName: matched ? owner.azurePostgresServer + ".postgres.database.azure.com" : "other" },
+      }));
     const client = createAzureArmClient({
-      databaseOwners: async () => [],
-      subscriptionId: "sub",
-      tokenProvider: async () => "token",
-      fetchImpl,
+      databaseOwners: async () => [], subscriptionId: "sub", tokenProvider: async () => "token", fetchImpl,
     });
-
-    await client.putPostgresDatabase({
-      resourceGroup: "rg-cu-apps-published",
-      serverName: "psql-cu-apps-published",
-      databaseName: "db_campus_dashboard_clx9abc1",
-      tags: {
-        managedBy: "cu-app-portal",
-        appRequestId: "request-123",
-        ownerUsername: "portalstaff",
-      },
+    const create = vi.fn();
+    const result = client.putPostgresDatabase({
+      resourceGroup: owner.azureResourceGroup, serverName: owner.azurePostgresServer,
+      databaseName: "db_campus_dashboard_clx9abc1", tags, create,
     });
-
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "https://management.azure.com/subscriptions/sub/resourceGroups/rg-cu-apps-published/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-cu-apps-published/databases/db_campus_dashboard_clx9abc1?api-version=2023-06-01-preview",
-      expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify({
-          tags: {
-            managedBy: "cu-app-portal",
-            appRequestId: "request-123",
-            ownerUsername: "portalstaff",
-          },
-          properties: { charset: "UTF8", collation: "en_US.utf8" },
-        }),
-      }),
-    );
+    if (matched) await expect(result).resolves.toEqual({ created: true });
+    else await expect(result).rejects.toThrow(/server identity/);
+    expect(create).toHaveBeenCalledTimes(matched ? 1 : 0);
+    expect(fetchImpl.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   });
 
   it("creates or updates web app settings", async () => {
@@ -882,7 +864,7 @@ describe("provider ownership before Azure mutations", () => {
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => json({ id: dbId }));
     const arm = createAzureArmClient({ ...options, fetchImpl, databaseOwners: async () => owners });
     const db = { databaseName: "db_campus_dashboard_clx9abc1", resourceGroup: owner.azureResourceGroup, serverName: owner.azurePostgresServer };
-    await expect(arm.putPostgresDatabase({ ...db, tags })).rejects.toThrow(/ambiguous/);
+    await expect(arm.putPostgresDatabase({ ...db, tags, create: vi.fn() })).rejects.toThrow(/ambiguous/);
     await expect(arm.deletePostgresDatabase({ ...db, appRequestId: owner.id })).rejects.toThrow(/ambiguous/);
     expect(fetchImpl.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   });

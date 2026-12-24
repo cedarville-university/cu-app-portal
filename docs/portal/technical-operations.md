@@ -327,6 +327,18 @@ The portal runtime identity (the identity `DefaultAzureCredential` resolves to) 
 
 The `docs/portal/setup.md` file contains the approved role-assignment shape and ABAC condition. An Azure `403` during publishing setup marks the app `BLOCKED` with "Azure permission is missing for publishing setup."; the usual cause is an ABAC condition that still allows only the Key Vault role. Key Vaults soft-delete for 90 days; the portal never purges them.
 
+### Managed PostgreSQL logins
+
+New databases get one random password and one login for the app and its migrations. The login can create and change its own objects in the public schema. The publisher owns the database and can grant backup readers access. The app receives a versionless `DATABASE_URL` reference to `CU-LAUNCH-DATABASE-URL` in its vault. Repair verifies the saved credential without changing the password.
+
+**Before deployment**, confirm the portal and publishing worker can reach the configured PostgreSQL 16 server with certificate validation, create databases and roles, and read and write app secrets. Preserve required service grants and remove PUBLIC CONNECT on all app databases and `postgres` in a separately reviewed change. New database creation stops if any of these remain open. The publisher never changes peer grants. Drain older publishing and repair processes before switching versions.
+
+**Existing apps** keep their existing same-vault `DATABASE-URL` reference. Repair cannot replace a missing or plaintext legacy binding. Migrate each app separately, including ownership of its Prisma ledger and application objects, and disable all legacy secret versions. A healthy settings check alone cannot establish isolation. Retire the shared password after all consumers move.
+
+A failed database checkpoint can leave a closed database. Verify the portal binding, database owner and grants before intervening. Never open an unverified database. Preserve the database and role comments that identify the binding. Database deletion can leave a server login behind. Review dependencies before retiring it.
+
+Run `sh scripts/test-postgres-isolation.sh` locally with PostgreSQL 16 tools, Node, npm and age. It installs the generated Prisma CLI in a temporary directory, runs migrations and an encrypted backup on a private socket, and tests denials between synthetic apps.
+
 ### Migrating managed credentials to Key Vault
 
 Publishing and Repair Publishing Setup store the complete password-bearing `DATABASE_URL`, `AUTH_SECRET`, and `AUTH_MICROSOFT_ENTRA_ID_SECRET` as secrets in the app's vault, then write versionless `@Microsoft.KeyVault(SecretUri=...)` references into App Service settings. The Web App system identity receives vault-scoped Key Vault Secrets User. Client/tenant IDs, issuer URLs, and public app URLs remain ordinary settings. Existing user secrets and custom settings remain intact during repair. The portal records vault metadata before later provider operations so a failed setup can be retried or the tracked vault deleted with the app.
@@ -334,7 +346,7 @@ Publishing and Repair Publishing Setup store the complete password-bearing `DATA
 1. Apply the updated `infra/publish-worker/main.bicep` infrastructure so the publishing worker has **Key Vault Secrets Officer** on the publish resource group. Verify the portal identity has that role too. An image-only worker deployment does not update these assignments.
 2. Deploy the updated portal and publishing worker. This change needs no database migration.
 3. Run publishing preflight for existing apps. Raw managed credentials, empty values, and references that do not match the app's recorded vault are reported as `NEEDS_REPAIR`; check metadata contains setting names only.
-4. Run **Repair Publishing Setup** for each affected app. It writes configured credentials into Key Vault before replacing App Service settings, preserves custom settings and custom domains, and does not dispatch a deployment. Updating settings can restart a running app. A normal portal publish also writes managed credentials through the same helper.
+4. Run **Repair Publishing Setup** to refresh authentication secrets and restore managed references. Resolve legacy database credentials separately as described above. Repair preserves custom settings and custom domains and does not dispatch a deployment. Updating settings can restart a running app. A normal portal publish also writes managed credentials through the same helper.
 5. In Azure, verify the references resolve and the app's database connection and Entra sign-in work. Allow for Azure role/reference propagation and retry repair if needed. The local tests do not establish live reference resolution.
 
 This migration retains the currently configured credentials; it does not rotate database passwords or Entra secrets or revoke anyone's existing permissions. People with secret-read or application-management access may still obtain runtime secrets. A failed secret write aborts before settings are replaced; repair is retryable, though Azure and the portal database are not transactional. Setup preflight validates reference configuration, not secret contents or live reference resolution.

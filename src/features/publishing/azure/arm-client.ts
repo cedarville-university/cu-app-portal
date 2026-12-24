@@ -173,7 +173,7 @@ export function createAzureArmClient({
     }
     const data = await readJson<{
       id?: string; tags?: Record<string, string>;
-      properties?: { vaultUri?: string; defaultHostName?: string };
+      properties?: { vaultUri?: string; defaultHostName?: string; fullyQualifiedDomainName?: string };
     }>(response);
     const expected = `/subscriptions/${subscriptionId}${path}`;
     if (!data || (data.id && data.id.toLowerCase() !== expected.toLowerCase())) {
@@ -214,6 +214,15 @@ export function createAzureArmClient({
       throw new Error("Database ownership is ambiguous. Ask an administrator to reconcile the Azure binding.");
     }
     return true;
+  }
+
+  async function assertPostgresServer(input: { resourceGroup: string; serverName: string }) {
+    const parent = await readResource(
+      `/resourceGroups/${input.resourceGroup}/providers/Microsoft.DBforPostgreSQL/flexibleServers/${input.serverName}`,
+      "2024-08-01",
+    );
+    if (!parent?.id || parent.properties?.fullyQualifiedDomainName !== input.serverName + ".postgres.database.azure.com")
+      throw Error("Managed PostgreSQL server identity could not be verified.");
   }
 
   function federatedCredentialsPath(resourceGroup: string, identityName: string) {
@@ -587,27 +596,15 @@ export function createAzureArmClient({
       serverName: string;
       databaseName: string;
       tags: Record<string, string>;
+      create: () => Promise<void>;
     }) {
-      if (await ownedDatabase(input, input.tags.appRequestId)) return;
-      await readJson<unknown>(
-        await fetchImpl(
-          resourceUrl(
-            `/resourceGroups/${input.resourceGroup}/providers/Microsoft.DBforPostgreSQL/flexibleServers/${input.serverName}/databases/${input.databaseName}`,
-            "2023-06-01-preview",
-          ),
-          {
-            method: "PUT",
-            headers: { ...await headers(), "If-None-Match": "*" },
-            body: JSON.stringify({
-              tags: input.tags,
-              properties: {
-                charset: "UTF8",
-                collation: "en_US.utf8",
-              },
-            }),
-          },
-        ),
-      );
+      if (await ownedDatabase(input, input.tags.appRequestId)) return { created: false };
+      // The ARM database PUT initially grants PUBLIC CONNECT. Validate the
+      // parent in the authorized subscription and group, then create with
+      // connections disabled through PostgreSQL instead. Never upsert.
+      await assertPostgresServer(input);
+      await input.create();
+      return { created: true };
     },
     async deletePostgresDatabase(input: {
       appRequestId: string;

@@ -20,6 +20,17 @@ function text(body: string, init: ResponseInit) {
 describe("createKeyVaultClient", () => {
   afterEach(() => vi.useRealTimers());
 
+  it("reads only the dedicated app URL without caching or exposing errors", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ value: "fixture" }))
+      .mockResolvedValueOnce(text("private provider detail", { status: 403 }));
+    const client = createKeyVaultClient({ vaultUri: "https://vault.example/", tokenProvider: async () => "token", fetchImpl });
+    await expect(client.readDatabaseUrl()).resolves.toBe("fixture");
+    expect(fetchImpl).toHaveBeenCalledWith("https://vault.example/secrets/CU-LAUNCH-DATABASE-URL?api-version=7.4",
+      expect.objectContaining({ cache: "no-store", redirect: "error" }));
+    await expect(client.readDatabaseUrl()).rejects.toThrow(/^Cannot read the app's database credential\.$/);
+  });
+
   it("re-adds a deleted secret with the replacement value after recovery propagates", async () => {
     vi.useFakeTimers();
     let state = "active";

@@ -38,7 +38,7 @@ function fixture(repair: boolean) {
   const arm = {
     assertOwnedVault: vi.fn(), assertOwnedWebApp: vi.fn(),
     appServicePlanId: vi.fn(), webAppId: vi.fn(), keyVaultId: vi.fn(),
-    putPostgresDatabase: vi.fn(), putWebApp: vi.fn().mockResolvedValue({ identity: { principalId: "web" } }),
+    putPostgresDatabase: vi.fn().mockResolvedValue({ created: false }), putWebApp: vi.fn().mockResolvedValue({ identity: { principalId: "web" } }),
     putUserAssignedIdentity: vi.fn().mockResolvedValue({ principalId: "deploy", clientId: "client" }),
     ensureSystemAssignedIdentity: vi.fn(), putRoleAssignment: vi.fn(),
     putKeyVault: vi.fn().mockResolvedValue({ vaultUri: "https://kv-exampl-cba98765432100.vault.azure.net" }),
@@ -47,9 +47,9 @@ function fixture(repair: boolean) {
   };
   const onTargetCreated = vi.fn();
   const deps = {
-    prisma, arm, withEnvironmentLock,
+    prisma, arm, withEnvironmentLock, provisionLogin: vi.fn().mockResolvedValue("isolated"),
     config: { resourceGroup: "rg", postgresServer: "server" } as AzurePublishConfig,
-    createKeyVaultClient: () => ({ setSecret: vi.fn(), deleteSecret: vi.fn() }),
+    createKeyVaultClient: () => ({ readDatabaseUrl: vi.fn(), setSecret: vi.fn(), deleteSecret: vi.fn() }),
   };
   const provision = (databaseProvider: "postgresql" | "none") => provisionAzureTarget({
     deps, appRequest, repair, onTargetCreated, tags: { appRequestId: appRequest.id, managedBy: "cu-app-portal" },
@@ -62,10 +62,29 @@ function fixture(repair: boolean) {
       { operation: "delete", key: "REMOVE" },
     ],
   });
-  return { provision, save, arm, onTargetCreated, rows, live: () => settings };
+  return { provision, save, arm, onTargetCreated, rows, live: () => settings, provisionLogin: deps.provisionLogin };
 }
 
 describe.each([false, true])("Azure provisioning (repair=%s)", repair => {
+  it("preserves an existing legacy reference until explicit migration", async () => {
+    const f = fixture(repair);
+    f.provisionLogin.mockResolvedValue("legacy");
+    const reference = "@Microsoft.KeyVault(SecretUri=https://kv-exampl-cba98765432100.vault.azure.net/secrets/DATABASE-URL)";
+    f.live().DATABASE_URL = reference;
+    await f.provision("postgresql");
+    expect(f.live().DATABASE_URL).toBe(reference);
+  });
+
+  it.each(["", "postgresql://old", "@Microsoft.KeyVault(SecretUri=https://other.vault.azure.net/secrets/DATABASE-URL)"])(
+    "never manufactures or redirects a legacy credential (%s)", async value => {
+      const f = fixture(repair);
+      f.provisionLogin.mockResolvedValue("legacy");
+      f.live().DATABASE_URL = value;
+      await expect(f.provision("postgresql")).rejects.toThrow(/migration/);
+      expect(f.arm.putAppSettings).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([true, false])("keeps concurrent additions, edits and deletions (save first=%s)", async saveFirst => {
     const f = fixture(repair);
     const entered = signal();

@@ -811,12 +811,13 @@ async function checkAzureAppSettings({
       }),
     });
 
-    mismatchedSettingNames.push(
-      ...requiredSettingNames.filter(
-        (name) => MANAGED_SECRET_SETTING_NAMES.has(name) &&
-          (!vaultUri || appSettings.settings[name] !== keyVaultReference(vaultUri, name)),
-      ),
-    );
+    for (const name of requiredSettingNames) {
+      if (!MANAGED_SECRET_SETTING_NAMES.has(name)) continue;
+      const value = appSettings.settings[name];
+      if (vaultUri && value === keyVaultReference(vaultUri, name)) continue;
+      if (vaultUri && name === "DATABASE_URL" && value === keyVaultReference(vaultUri, "CU_LAUNCH_DATABASE_URL")) continue;
+      mismatchedSettingNames.push(name);
+    }
 
     mismatchedSettingNames.push(
       ...forbiddenAppServiceDeploymentSettingNames(runtime).filter(

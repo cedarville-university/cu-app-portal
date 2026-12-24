@@ -54,7 +54,6 @@ export type DeploymentManifest = {
       };
       database?: {
         provider: "postgresql";
-        adminUser: string;
         sslMode: "require";
       };
     };
@@ -198,7 +197,6 @@ export function buildDeploymentManifest(
           ? {
               database: {
                 provider: "postgresql",
-                adminUser: "portaladmin",
                 sslMode: "require",
               },
             }

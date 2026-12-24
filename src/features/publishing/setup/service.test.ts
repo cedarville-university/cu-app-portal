@@ -1,3 +1,4 @@
+import { fakeDatabaseLogin } from "@/features/publishing/azure/fake-database-login";
 import type { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -144,14 +145,13 @@ function createDeps(
   overrides: Partial<Parameters<typeof preflightPublishingSetup>[1]> = {},
 ) {
   const deps = {
+    provisionLogin: fakeDatabaseLogin,
     withEnvironmentLock: async <T>(_id: string, fn: (db: never) => Promise<T>) =>
       fn({ appEnvironmentVariable: { findMany: async () => [] } } as never),
     config: {
       resourceGroup: "rg-cu-apps-published",
       appServicePlan: "asp-cu-apps-published",
       postgresServer: "psql-cu-apps-published",
-      postgresAdminUser: "portaladmin",
-      postgresAdminPassword: "secret",
       location: "eastus",
       runtimeStack: "NODE|24-lts" as const,
       azureTenantId: "tenant-id",
@@ -168,7 +168,7 @@ function createDeps(
       getAppSettings: vi.fn().mockResolvedValue({
         exists: true,
         settings: {
-          DATABASE_URL: keyVaultReference(vaultUri, "DATABASE_URL"),
+          DATABASE_URL: keyVaultReference(vaultUri, "CU_LAUNCH_DATABASE_URL"),
           AUTH_URL: "https://app-campus-dashboard.azurewebsites.net",
           NEXTAUTH_URL: "https://app-campus-dashboard.azurewebsites.net",
           AUTH_SECRET: keyVaultReference(vaultUri, "AUTH_SECRET"),
@@ -184,7 +184,7 @@ function createDeps(
           EXISTING_CUSTOM_SETTING: "keep-me",
         },
       }),
-      putPostgresDatabase: vi.fn(),
+      putPostgresDatabase: vi.fn().mockResolvedValue({ created: false }),
       putWebApp: vi.fn().mockResolvedValue({
         properties: {
           defaultHostName: "app-campus-dashboard.azurewebsites.net",
@@ -218,7 +218,7 @@ function createDeps(
       ]),
       ensureFederatedIdentityCredential: vi.fn(),
     },
-    createKeyVaultClient: vi.fn(() => ({ setSecret: vi.fn().mockResolvedValue(undefined) })),
+    createKeyVaultClient: vi.fn(() => ({ readDatabaseUrl: vi.fn(), setSecret: vi.fn().mockResolvedValue(undefined) })),
     graph: {
       hasRedirectUri: vi.fn().mockResolvedValue({ exists: true }),
       ensureRedirectUri: vi.fn(),
@@ -277,7 +277,7 @@ describe("publishing setup service", () => {
     expect(deps.arm.putPostgresDatabase).toHaveBeenCalledWith(expect.objectContaining({ databaseName: "original_db", serverName: "original-postgres" }));
     expect(deps.arm.putUserAssignedIdentity).toHaveBeenCalledWith(expect.objectContaining({ name: "original-id" }));
     expect(deps.arm.putKeyVault).toHaveBeenCalledWith(expect.objectContaining({ name: "kv-campus-dashboa-req123" }));
-    expect(vi.mocked(deps.createKeyVaultClient).mock.results[0].value.setSecret).toHaveBeenCalledWith({ name: "DATABASE-URL", value: expect.stringContaining("@original-postgres.postgres.database.azure.com:5432/original_db?") });
+    expect(vi.mocked(deps.createKeyVaultClient).mock.results[0].value.setSecret).toHaveBeenCalledWith({ name: "CU-LAUNCH-DATABASE-URL", value: expect.stringContaining("@original-postgres.postgres.database.azure.com:5432/original_db?") });
     expect(deps.arm.putAppSettings).toHaveBeenCalledWith(expect.objectContaining({ name: "original-web", settings: expect.objectContaining({ AUTH_URL: "https://app-campus-dashboard.azurewebsites.net" }) }));
     expect(deps.github.setActionsSecret).toHaveBeenCalledWith(expect.objectContaining({ secretName: "AZURE_WEBAPP_NAME", secretValue: "original-web" }));
   });
@@ -314,7 +314,7 @@ describe("publishing setup service", () => {
     expect(deps.arm.putPostgresDatabase).toHaveBeenCalledTimes(databaseProvider === "postgresql" ? 1 : 0);
     const settings=vi.mocked(deps.arm.putAppSettings).mock.calls[0][0].settings;
     expect(settings).toMatchObject(mcpSettings);
-    if (databaseProvider === "postgresql") expect(settings.DATABASE_URL).toBe(keyVaultReference(vaultUri,"DATABASE_URL"));
+    if (databaseProvider === "postgresql") expect(settings.DATABASE_URL).toBe(keyVaultReference(vaultUri,"CU_LAUNCH_DATABASE_URL"));
     else expect(settings).not.toHaveProperty("DATABASE_URL");
     expect(settings).not.toHaveProperty("AUTH_SECRET");
     expect(deps.graph.ensureRedirectUri).not.toHaveBeenCalled();
@@ -349,7 +349,7 @@ describe("publishing setup service", () => {
       DATABASE_URL: "postgresql://old", AUTH_SECRET: "old-auth", AUTH_MICROSOFT_ENTRA_ID_SECRET: "old-client", EXISTING_CUSTOM_SETTING: "keep-me",
     } });
     const setSecret = vi.fn().mockResolvedValue(undefined);
-    vi.mocked(deps.createKeyVaultClient).mockReturnValue({ setSecret });
+    vi.mocked(deps.createKeyVaultClient).mockReturnValue({ readDatabaseUrl: vi.fn(), setSecret });
     await repairPublishingSetup("req_123", deps);
     expect(setSecret).toHaveBeenCalledTimes(3);
     const settings = vi.mocked(deps.arm.putAppSettings).mock.calls[0][0].settings;
@@ -380,7 +380,7 @@ describe("publishing setup service", () => {
 
   it("leaves app settings untouched if a managed secret cannot be stored during repair", async () => {
     const deps = createDeps();
-    vi.mocked(deps.createKeyVaultClient).mockReturnValue({ setSecret: vi.fn().mockRejectedValue(new Error("Azure Key Vault request failed: 403")) });
+    vi.mocked(deps.createKeyVaultClient).mockReturnValue({ readDatabaseUrl: vi.fn(), setSecret: vi.fn().mockRejectedValue(new Error("Azure Key Vault request failed: 403")) });
     await expect(repairPublishingSetup("req_123", deps)).rejects.toThrow("Azure Key Vault request failed: 403");
     expect(deps.arm.putAppSettings).not.toHaveBeenCalled();
     expect(prisma.appRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ publishingSetupStatus: "BLOCKED" }) }));
@@ -595,7 +595,7 @@ describe("publishing setup service", () => {
         getAppSettings: vi.fn().mockResolvedValue({
           exists: true,
           settings: {
-            DATABASE_URL: keyVaultReference(vaultUri, "DATABASE_URL"),
+            DATABASE_URL: keyVaultReference(vaultUri, "CU_LAUNCH_DATABASE_URL"),
             NODE_ENV: "production",
           },
         }),
@@ -865,7 +865,7 @@ describe("publishing setup service", () => {
         getAppSettings: vi.fn().mockResolvedValue({
           exists: true,
           settings: {
-            DATABASE_URL: keyVaultReference(vaultUri, "DATABASE_URL"),
+            DATABASE_URL: keyVaultReference(vaultUri, "CU_LAUNCH_DATABASE_URL"),
             AUTH_URL: "https://app-campus-dashboard.azurewebsites.net",
             NEXTAUTH_URL: "https://app-campus-dashboard.azurewebsites.net",
             AUTH_SECRET: keyVaultReference(vaultUri, "AUTH_SECRET"),
@@ -1632,7 +1632,7 @@ describe("publishing setup service", () => {
             exists: true,
             settings: {
               DATABASE_URL:
-                keyVaultReference(vaultUri, "DATABASE_URL"),
+                keyVaultReference(vaultUri, "CU_LAUNCH_DATABASE_URL"),
               AUTH_URL: "https://campus-api.cedarville.edu",
               NEXTAUTH_URL: "https://campus-api.cedarville.edu",
               AUTH_SECRET: keyVaultReference(vaultUri, "AUTH_SECRET"),
@@ -1659,6 +1659,7 @@ describe("publishing setup service", () => {
     const result = await repairPublishingSetup("req_123", deps);
 
     expect(deps.arm.putPostgresDatabase).toHaveBeenCalledWith({
+      create: expect.any(Function),
       resourceGroup: "rg-cu-apps-published",
       serverName: "psql-cu-apps-published",
       databaseName: "db_campus_api_req123",
@@ -1671,7 +1672,7 @@ describe("publishing setup service", () => {
         name: "app-campus-api-req123",
         settings: expect.objectContaining({
           DATABASE_URL:
-            keyVaultReference(vaultUri, "DATABASE_URL"),
+            keyVaultReference(vaultUri, "CU_LAUNCH_DATABASE_URL"),
           AUTH_URL: "https://campus-api.cedarville.edu",
           NEXTAUTH_URL: "https://campus-api.cedarville.edu",
           AUTH_MICROSOFT_ENTRA_ID_ID: "entra-client-id",
@@ -1705,6 +1706,7 @@ describe("publishing setup service", () => {
     await repairPublishingSetup("req_123", deps);
 
     expect(deps.arm.putPostgresDatabase).toHaveBeenCalledWith({
+      create: expect.any(Function),
       resourceGroup: "rg-cu-apps-published",
       serverName: "psql-cu-apps-published",
       databaseName: "db_campus_dashboard_req123",
