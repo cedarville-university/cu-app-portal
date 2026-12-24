@@ -1,0 +1,5 @@
+__pycache__/
+*.json
+!example.json
+*.log
+.env*

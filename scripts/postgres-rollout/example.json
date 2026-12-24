@@ -1,0 +1,26 @@
+{
+  "target": {
+    "appId": "example-app-id",
+    "resourceGroup": "example-group",
+    "server": "example-postgres",
+    "database": "db_example"
+  },
+  "vault": "example-vault",
+  "clientId": "00000000-0000-0000-0000-000000000000",
+  "admin": "example_publisher",
+  "oid": 12345,
+  "peerCount": 1,
+  "maxConnections": 60,
+  "tables": [
+    "AppSetting",
+    "_prisma_migrations"
+  ],
+  "columnCount": 12,
+  "enumNames": [],
+  "ledger": [
+    [
+      "00000000000000_init",
+      "0000000000000000000000000000000000000000000000000000000000000000"
+    ]
+  ]
+}
