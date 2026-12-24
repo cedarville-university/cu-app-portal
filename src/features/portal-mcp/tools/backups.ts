@@ -5,7 +5,7 @@ import {
   downloadInput,
   downloadPath,
   downloadRecord,
-  listDatabaseBackups,
+  listBackupsForPortal,
   listInput,
   requestDatabaseBackup,
   requestInput,
@@ -65,10 +65,11 @@ export function registerBackupTools(
   register(
     "request_app_database_backup",
     "Queue a database backup",
-    "Owner only. Queue an encrypted PostgreSQL backup for a managed app on explicit request. Reuse the UUID for retries.",
+    "Queue one encrypted PostgreSQL backup on explicit request. Owners can back up their apps. Portal administrators can request an audited maintenance backup for another owner without download, key or scheduling privileges. Reuse the UUID for retries.",
     requestInput,
     false,
-    requestDatabaseBackup,
+    (actor, input) =>
+      requestDatabaseBackup(actor, input, context.actor.isAdmin),
   );
   register(
     "set_app_database_backup_schedule",
@@ -81,10 +82,10 @@ export function registerBackupTools(
   register(
     "list_app_database_backups",
     "List database backups",
-    "Owner only. Read schedule and backup history. Follow nextCursor for older backups.",
+    "Owners see their schedule and backup history. For other apps portal administrators see only receipts for their own maintenance requests. Follow nextCursor for older results.",
     listInput,
     true,
-    listDatabaseBackups,
+    (actor, input) => listBackupsForPortal(actor, input, context.actor.isAdmin),
   );
   register(
     "get_app_database_backup_download",

@@ -123,7 +123,12 @@ export async function BackupPanel({
       {backups.map(({ id, createdAt, status, trigger, archive, failure }) => (
         <article key={id}>
           <strong>{(archive?.snapshotAt ?? createdAt).toUTCString()}</strong> ·{" "}
-          {trigger === "MANUAL" ? "On demand" : "Scheduled"} · {status}
+          {trigger === "ADMIN"
+            ? "Administrator backup"
+            : trigger === "MANUAL"
+              ? "On demand"
+              : "Scheduled"}{" "}
+          · {status}
           {failure && (
             <p>
               Contact support with reference {id} ({failure}).

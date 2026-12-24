@@ -1,3 +1,4 @@
+import { adminRequestPrefix, requireBackupAdmin } from "./admin";
 import { ManagedIdentityCredential } from "@azure/identity";
 import { createHash } from "node:crypto";
 import { checkPortalAccess } from "@/features/portal-access/service";
@@ -164,13 +165,38 @@ export async function lockApp(tx: Db, appId: string) {
 }
 
 const active = { status: { in: ["QUEUED", "RUNNING"] } };
-export async function requestDatabaseBackup(
-  actorId: string,
-  raw: z.input<typeof requestInput>,
+// The administrator path only requests a backup and reads its receipt.
+// Never use this delegation for schedules, archive downloads or key release.
+async function requestOwner(
+  db: Db,
+  appId: string,
+  requesterId: string,
+  allowAdmin: boolean,
 ) {
-  const { appId, idempotencyKey: requestKey } = requestInput.parse(raw);
+  if (!allowAdmin) return requesterId;
+  const app = await db.appRequest.findUnique({
+    where: { id: appId },
+    select: { userId: true },
+  });
+  if (!app) throw missing();
+  if (app.userId !== requesterId) await requireBackupAdmin(db, requesterId);
+  return app.userId;
+}
+
+export async function requestDatabaseBackup(
+  requesterId: string,
+  raw: z.input<typeof requestInput>,
+  allowAdmin = false,
+) {
+  const { appId, idempotencyKey } = requestInput.parse(raw);
   return prisma.$transaction(async (tx) => {
     await lockApp(tx, appId);
+    const actorId = await requestOwner(tx, appId, requesterId, allowAdmin);
+    const administrative = actorId !== requesterId;
+    const trigger = administrative ? "ADMIN" : "MANUAL";
+    const requestKey = administrative
+      ? adminRequestPrefix(requesterId) + idempotencyKey
+      : idempotencyKey;
     const { binding } = await authorizeSource(tx, actorId, appId);
     const prior = await tx.databaseBackup.findUnique({
       where: { appId_requestKey: { appId, requestKey } },
@@ -184,7 +210,7 @@ export async function requestDatabaseBackup(
     const count = await tx.databaseBackup.count({
       where: {
         appId,
-        trigger: "MANUAL",
+        trigger: { in: ["MANUAL", "ADMIN"] },
         createdAt: { gt: new Date(Date.now() - 3600000) },
       },
     });
@@ -194,8 +220,22 @@ export async function requestDatabaseBackup(
         "Up to three on-demand backups per hour are available.",
       );
     const result = await tx.databaseBackup.create({
-      data: { appId, actorId, binding, requestKey, trigger: "MANUAL" },
+      data: { appId, actorId, binding, requestKey, trigger },
     });
+    if (administrative) {
+      await tx.auditLog.create({
+        data: {
+          event: "ADMIN_DATABASE_BACKUP_REQUESTED",
+          details: {
+            appId,
+            actorId: requesterId,
+            ownerId: actorId,
+            backupId: result.id,
+            purpose: "MAINTENANCE",
+          },
+        },
+      });
+    }
     return { backupId: result.id, status: result.status, replayed: false };
   });
 }
@@ -309,6 +349,78 @@ const metadata = {
   extensions: true,
   schemaDigest: true,
 };
+export async function listBackupReceipts(
+  adminId: string,
+  raw: z.input<typeof listInput>,
+) {
+  const { appId, cursor } = listInput.parse(raw);
+  await requireBackupAdmin(prisma, adminId);
+  const app = await prisma.appRequest.findUnique({
+    where: { id: appId },
+    select: { userId: true },
+  });
+  if (!app) throw missing();
+  const { binding } = await authorizeSource(prisma, app.userId, appId);
+  const rows = await prisma.databaseBackup.findMany({
+    where: {
+      appId,
+      actorId: app.userId,
+      binding,
+      trigger: "ADMIN",
+      // Escape LIKE wildcards even for imported user IDs.
+      requestKey: {
+        startsWith: adminRequestPrefix(adminId).replace(/[\\%_]/g, "\\\\$&"),
+      },
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: 21,
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    select: {
+      id: true,
+      status: true,
+      trigger: true,
+      createdAt: true,
+      failure: true,
+      archive: {
+        select: {
+          snapshotAt: true,
+          expiresAt: true,
+          bytes: true,
+          digest: true,
+        },
+      },
+    },
+  });
+  return {
+    scope: "ADMIN_REQUESTS" as const,
+    backups: rows
+      .slice(0, 20)
+      .map((row) =>
+        row.archive && row.archive.expiresAt <= new Date()
+          ? { ...row, status: "EXPIRED", archive: null }
+          : row,
+      ),
+    nextCursor: rows.length > 20 ? rows[19].id : null,
+  };
+}
+
+export async function listBackupsForPortal(
+  actorId: string,
+  raw: z.input<typeof listInput>,
+  isAdmin: boolean,
+) {
+  const input = listInput.parse(raw);
+  if (isAdmin) {
+    const app = await prisma.appRequest.findUnique({
+      where: { id: input.appId },
+      select: { userId: true },
+    });
+    if (!app) throw missing();
+    if (app.userId !== actorId) return listBackupReceipts(actorId, input);
+  }
+  return listDatabaseBackups(actorId, input);
+}
+
 export async function listDatabaseBackups(
   actorId: string,
   raw: z.input<typeof listInput>,

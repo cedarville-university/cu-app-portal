@@ -6,7 +6,7 @@ import type {
   PortalMcpServer,
   PortalMcpToolContext,
 } from "@/features/portal-mcp/server";
-it("keeps all backup controls owner-only even for administrators", () => {
+it("keeps the owner backup section private even for administrators", () => {
   expect(
     canOpenAppDetailsSection(
       "backups",

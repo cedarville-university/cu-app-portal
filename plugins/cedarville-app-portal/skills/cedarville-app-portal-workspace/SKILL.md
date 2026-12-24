@@ -11,6 +11,10 @@ For owners of managed PostgreSQL databases, CU Launch prepares read-only credent
 
 Use `get_app_database_backup_download` for the selected app and backup ID. Give the owner downloadUrl for the encrypted archive and recoveryUrl for the separate key. The owner must sign in again with Microsoft, verify the backup, and explicitly confirm on their own trusted device. Never automate confirmation, read the key, or request it in chat. Keep archive data and recovery keys out of chat.
 
+### Administrator maintenance backups
+
+On explicit authorization for a specific app, a portal administrator can request one encrypted maintenance backup for another owner. Confirm the app ID and owner with `admin_list_apps`. Call `request_app_database_backup` with the app ID and a fresh UUID. Reuse that UUID on uncertain retries. The server checks administrator access and records the actual requester. Poll `list_app_database_backups` for the returned backup ID. For a non-owner administrator, `ADMIN_REQUESTS` contains only their own maintenance receipts. Wait for READY and record the snapshot UTC, encrypted bytes, SHA-256 and expiry before proceeding. If missing, expired or failed, stop. A verified cloud copy does not prove a restore. Never request the owner's files, key or schedule changes as an administrator. Backup approval grants no permission to migrate credentials or restore production.
+
 ### Decrypt and restore a backup locally
 
 For local recovery, use the selected backup’s `localRestore` instructions from the download tool. Show only the relevant platform if known. Use its exact filenames and quoted commands, adjusting for any browser renames. The owner runs these commands on an approved isolated device in a new private folder outside cloud sync. Keep key material, plaintext and database records out of chat and logs.

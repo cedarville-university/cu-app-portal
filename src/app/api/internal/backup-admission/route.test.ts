@@ -4,6 +4,8 @@ import { POST } from "./route";
 const fixture = vi.hoisted(() => ({
   verify: vi.fn(),
   findFirst: vi.fn(),
+  pending: vi.fn(),
+  admin: vi.fn(),
   decision: vi.fn(),
 }));
 vi.mock("@/features/app-directory/config", () => ({
@@ -13,7 +15,11 @@ vi.mock("@/features/app-directory/auth", () => ({
   validateAppDirectoryToken: fixture.verify,
 }));
 vi.mock("@/lib/db", () => ({
-  prisma: { appRequest: { findFirst: fixture.findFirst } },
+  prisma: {
+    databaseBackup: { findFirst: fixture.pending },
+    user: { findFirst: fixture.admin },
+    appRequest: { findFirst: fixture.findFirst },
+  },
 }));
 vi.mock("@/features/portal-access/service", () => ({
   checkPortalAccess: fixture.decision,
@@ -53,4 +59,27 @@ it("checks the current owner and admission without returning directory informati
       where: { id: "app", userId: "actor", publishStatus: { not: "DELETED" } },
     }),
   );
+});
+
+it("rechecks administrative authorization before allowing work on an owner backup", async () => {
+  vi.stubEnv("BACKUP_JOB_IDENTITIES", "worker/client");
+  fixture.verify.mockResolvedValue({ objectId: "worker", clientId: "client" });
+  fixture.findFirst.mockResolvedValue({ user: {} });
+  fixture.decision.mockResolvedValue({ allowed: true });
+  fixture.pending
+    .mockResolvedValueOnce({ requestKey: "bad" })
+    .mockResolvedValue({ requestKey: "admin:operator:" + crypto.randomUUID() });
+  expect((await check()).status).toBe(503);
+  expect((await check()).status).toBe(503);
+  expect(fixture.admin).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: { id: "operator", roles: { some: { role: "ADMIN" } } },
+    }),
+  );
+  fixture.admin.mockResolvedValue({ email: "admin@cedarville.edu" });
+  expect((await check()).status).toBe(204);
+  fixture.decision
+    .mockResolvedValueOnce({ allowed: true })
+    .mockResolvedValueOnce({ allowed: false, reason: "denied" });
+  expect((await check()).status).toBe(503);
 });

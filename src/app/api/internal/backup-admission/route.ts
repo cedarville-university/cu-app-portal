@@ -1,3 +1,4 @@
+import { checkPendingAdminBackup } from "@/features/database-backups/admin";
 import { validateAppDirectoryToken } from "@/features/app-directory/auth";
 import { loadAppDirectoryConfig } from "@/features/app-directory/config";
 import { checkPortalAccess } from "@/features/portal-access/service";
@@ -36,6 +37,9 @@ export async function POST(request: Request) {
     });
     if (!app) return status(404);
     const decision = await checkPortalAccess(app.user);
+    // The authenticated worker checks admission before provisioning, export
+    // and archive commit. A revoked requester must not disable the owner's schedule.
+    if (decision.allowed) await checkPendingAdminBackup(prisma, appId, actorId);
     return status(
       decision.allowed ? 204 : decision.reason === "unavailable" ? 503 : 404,
     );

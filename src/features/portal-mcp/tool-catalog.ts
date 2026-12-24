@@ -29,8 +29,8 @@ import { registerAdminFindUsersTool } from "./tools/admin-find-users";
 import { registerAdminGetAppLogsTool } from "./tools/admin-get-app-logs";
 import type { PortalMcpServer, PortalMcpToolContext } from "./server";
 
-export const PORTAL_MCP_SERVER_VERSION = "1.13.3";
-export const PORTAL_CATALOG_REVISION = "2026-12-23.local-restore";
+export const PORTAL_MCP_SERVER_VERSION = "1.13.4";
+export const PORTAL_CATALOG_REVISION = "2026-12-24.admin-backups";
 export const PORTAL_MCP_PROTOCOL_VERSION = "2026-07-28";
 
 // The inventory and registration order travel together. Protocol-level tests

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { prisma } from "@/lib/db";
 import { Client } from "pg";
+import { checkPendingAdminBackup } from "./admin";
 import { grantReadAccess } from "./provision";
 import { exportArchive } from "./export";
 import {
@@ -524,6 +525,119 @@ it.runIf(process.env.BACKUP_TEST_SOCKET)(
           where: { id: stale.backupId },
         }),
       ).toMatchObject({ status: "FAILED", failure: "SOURCE_UNAVAILABLE" });
+      // An administrator can protect another owner's data without gaining access to it.
+      const operator = await prisma.user.create({
+        data: {
+          entraOid: "admin-" + suffix,
+          email: "admin-" + suffix + "@cedarville.edu",
+          displayName: "Admin",
+        },
+      });
+      const adminTools = new Map();
+      registerBackupTools(
+        {
+          registerTool: (name: string, _config: unknown, handler: unknown) =>
+            adminTools.set(name, handler),
+        } as unknown as PortalMcpServer,
+        {
+          actor: { userId: operator.id, isAdmin: true },
+          claimPortalRateLimit: vi.fn(),
+        } as unknown as PortalMcpToolContext,
+      );
+      const adminRequest = { appId, idempotencyKey: crypto.randomUUID() };
+      const queue = () =>
+        adminTools.get("request_app_database_backup")(adminRequest);
+      const receipts = () =>
+        adminTools.get("list_app_database_backups")({ appId });
+      expect((await queue()).isError).toBe(true);
+      expect((await receipts()).isError).toBe(true);
+      const grant = () =>
+        prisma.userRole.create({
+          data: { userId: operator.id, role: "ADMIN" },
+        });
+      const role = await grant();
+      expect((await queue()).structuredContent.code).toBe("RATE_LIMITED");
+      await prisma.databaseBackup.update({
+        where: { id: broken.backupId },
+        data: { createdAt: new Date(Date.now() - 3600001) },
+      });
+      const scheduleBefore = await prisma.databaseBackupSchedule.findUnique({
+        where: { appId },
+      });
+      const adminRuns = await Promise.all([queue(), queue()]);
+      const adminBackup = adminRuns[0].structuredContent.backupId;
+      expect(adminBackup).toBeTruthy();
+      expect(adminRuns[1].structuredContent.backupId).toBe(adminBackup);
+      expect(
+        adminRuns.filter((x) => x.structuredContent.replayed),
+      ).toHaveLength(1);
+      expect(
+        await prisma.auditLog.findMany({
+          where: {
+            event: "ADMIN_DATABASE_BACKUP_REQUESTED",
+            details: { path: ["backupId"], equals: adminBackup },
+          },
+        }),
+      ).toMatchObject([
+        { details: { actorId: operator.id, ownerId: actor.id, appId } },
+      ]);
+      await checkPendingAdminBackup(prisma, appId, actor.id);
+      await prisma.userRole.delete({ where: { id: role.id } });
+      await expect(
+        checkPendingAdminBackup(prisma, appId, actor.id),
+      ).rejects.toThrow();
+      expect((await receipts()).isError).toBe(true);
+      await grant();
+      vi.stubEnv("BACKUP_PASSWORD_" + login, "fixture");
+      await runBackup(adminBackup, opts);
+      const readback = (await receipts()).structuredContent;
+      expect(readback).toMatchObject({
+        scope: "ADMIN_REQUESTS",
+        backups: [{ id: adminBackup, status: "READY", trigger: "ADMIN" }],
+      });
+      expect(readback.backups).toHaveLength(1);
+      expect(readback).not.toHaveProperty("schedule");
+      expect(Object.keys(readback.backups[0].archive).sort()).toEqual([
+        "bytes",
+        "digest",
+        "expiresAt",
+        "snapshotAt",
+      ]);
+      expect(readback.backups[0].archive.digest).toBe(
+        createHash("sha256").update(fixture.bytes).digest("hex"),
+      );
+      expect(
+        await prisma.databaseBackupSchedule.findUnique({ where: { appId } }),
+      ).toEqual(scheduleBefore);
+      const backupRef = { appId, backupId: adminBackup };
+      expect(
+        (await adminTools.get("get_app_database_backup_download")(backupRef))
+          .isError,
+      ).toBe(true);
+      expect(
+        (
+          await adminTools.get("set_app_database_backup_schedule")({
+            ...adminRequest,
+            enabled: false,
+            utcTime: "03:00",
+          })
+        ).isError,
+      ).toBe(true);
+      await expect(beginRelease(operator, backupRef)).rejects.toThrow();
+      expect((await downloadRecord(actor.id, backupRef)).digest).toBe(
+        readback.backups[0].archive.digest,
+      );
+      expect(
+        (await listDatabaseBackups(actor.id, { appId })).backups.find(
+          (row) => row.id === adminBackup,
+        )?.trigger,
+      ).toBe("ADMIN");
+      await expect(
+        requestDatabaseBackup(actor.id, {
+          appId,
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      ).rejects.toMatchObject({ code: "RATE_LIMITED" });
       await prisma.user.update({
         where: { id: actor.id },
         data: { email: suffix + "@example.invalid" },

@@ -1,3 +1,4 @@
+import { AdminBackupPanel } from "@/features/database-backups/admin-panel";
 import { RemovalStatus } from "@/features/collaboration-invites/removal-status";
 import { pendingRevocations } from "@/features/collaboration-invites/remove-collaborator";
 import { removeAndReport } from "@/features/collaboration-invites/removal-actions";
@@ -36,7 +37,7 @@ export async function generateMetadata({
 export default async function AdminAppDetailPage({
   params, searchParams,
 }: {
-  searchParams?: Promise<{ removal?: string }>;
+  searchParams?: Promise<{ removal?: string; backupResult?: string; backupCursor?: string }>;
   params: Promise<{ id: string }>;
 }) {
   const adminUserId = await getAdminUserIdOrNull();
@@ -198,6 +199,11 @@ export default async function AdminAppDetailPage({
           ) : null}
         </div>
       </section>
+
+      {request.azureDatabaseName && request.azurePostgresServer && request.publishStatus !== "DELETED" && (
+        <AdminBackupPanel appId={request.id} adminId={adminUserId} ownerId={request.userId}
+          result={(await searchParams)?.backupResult} cursor={(await searchParams)?.backupCursor} />
+      )}
 
       <section className="card" style={{ marginTop: "1rem" }}>
         <h2>Publishing recovery</h2>

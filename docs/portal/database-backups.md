@@ -2,6 +2,12 @@
 
 App owners open **App details → Advanced → Backups**. On-demand requests enter a durable queue. The scheduler checks every minute, including for interrupted work, even when daily backups are off. The pilot permits three manual requests per hour and one active backup per app. Daily backups use UTC. A missed schedule produces one current backup. Cloud copies expire after 30 days. Azure lifecycle deletion runs asynchronously.
 
+## Administrator maintenance backup
+
+For an app owned by someone else, open **Admin → Apps → select app → Database backup**. Confirm the target and authorize one backup. Refresh status until the exact request shows READY. In Codex use the same request and list tools under an authenticated portal administrator account. Record the ID, UTC snapshot, encrypted length, digest and expiry. READY means the worker downloaded the uploaded ciphertext and verified its length and SHA-256. A separate restore drill is needed to prove recoverability.
+
+The owner’s backup history labels the copy **Administrator backup**. The job retains the owner in `DatabaseBackup.actorId` for owner authorization and custody. The server records the actual requester in the admin request key and a transactional `ADMIN_DATABASE_BACKUP_REQUESTED` audit event. Worker admission rechecks both identities while the request is active. Admins only see their own maintenance receipts. Owner downloads, key access and schedules stay unchanged. The existing one-active-job and three-per-hour app limits include maintenance requests. A backup does not freeze writes or authorize a cutover.
+
 ## Automatic provisioning
 
 Managed PostgreSQL owners see Backups under Advanced. A new app has no schedule. Only an explicit owner change enables daily runs. The Badgeboard schedule remains on hold. A missing server, ambiguous binding or denied identity blocks export. Neither user interface accepts database locations, role names or keys.
